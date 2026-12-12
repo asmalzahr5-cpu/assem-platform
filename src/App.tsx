@@ -23,6 +23,7 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  WifiOff,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
@@ -31,6 +32,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   onSnapshot,
   orderBy,
@@ -52,6 +54,7 @@ import {
   testConnection,
 } from './firebase';
 import { DEFAULT_SETTINGS } from './data/initialData';
+import { PUBLISHED_FANTASY_NOVELS } from './data/publishedFantasyNovels';
 import type {
   AppMessage,
   AppNotification,
@@ -64,6 +67,7 @@ import type {
   MediaFileItem,
   MessageStatus,
   Novel,
+  NovelComment,
   PanelId,
   PanelRect,
   RegisteredUser,
@@ -82,6 +86,7 @@ import { DockWorkspaceModal } from './components/panels/DockWorkspaceModal';
 import { ChatPanel } from './components/panels/ChatPanel';
 import { SettingsPanel } from './components/panels/SettingsPanel';
 import { PdfPickerModal } from './components/panels/PdfPickerModal';
+import { FileReaderModal } from './components/panels/FileReaderModal';
 import {
   FloatingPhotosMiniPanel,
   FloatingVideosMiniPanel,
@@ -91,10 +96,20 @@ import { WhatsAppLayout } from './components/layouts/WhatsAppLayout';
 import { FacebookLayout } from './components/layouts/FacebookLayout';
 import {
   deleteLocalMediaBlob,
+  deleteLocalPdfBlob,
+  deleteLocalVaultFile,
   loadLocalPdfBlob,
   prepareMediaForPost,
   saveLocalPdfBlob,
+  saveLocalVaultFile,
 } from './utils/mediaStorage';
+import {
+  playCallRingtone,
+  playDialTone,
+  playNotificationSound,
+  playUiFeedbackClick,
+  setAmbientSpaceSound,
+} from './utils/soundEngine';
 import {
   clearSlotState,
   loadSavedAccounts,
@@ -111,26 +126,59 @@ function toMs(val: unknown): number {
   return Date.now();
 }
 
-function playSoftChime(kind: 'message' | 'call') {
+interface OfflineSlotCache {
+  cloudPublishedNovels: Novel[];
+  cloudPosts: SocialPost[];
+  novelCommentsMap: Record<string, NovelComment[]>;
+  registeredUsers: RegisteredUser[];
+  chatThreads: DirectChatThread[];
+}
+
+function offlineCacheKey(slotId: string): string {
+  return `assem_offline_cache_v1_${slotId}`;
+}
+
+function loadOfflineSlotCache(slotId: string): OfflineSlotCache {
+  const empty: OfflineSlotCache = {
+    cloudPublishedNovels: [],
+    cloudPosts: [],
+    novelCommentsMap: {},
+    registeredUsers: [],
+    chatThreads: [],
+  };
   try {
-    const ctx = new AudioContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(kind === 'call' ? 660 : 540, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(
-      kind === 'call' ? 880 : 720,
-      ctx.currentTime + 0.16
-    );
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.29);
-    setTimeout(() => void ctx.close().catch(() => {}), 350);
+    const raw = localStorage.getItem(offlineCacheKey(slotId));
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<OfflineSlotCache>;
+    return {
+      cloudPublishedNovels: Array.isArray(parsed.cloudPublishedNovels)
+        ? parsed.cloudPublishedNovels
+        : [],
+      cloudPosts: Array.isArray(parsed.cloudPosts) ? parsed.cloudPosts : [],
+      novelCommentsMap:
+        parsed.novelCommentsMap && typeof parsed.novelCommentsMap === 'object'
+          ? parsed.novelCommentsMap
+          : {},
+      registeredUsers: Array.isArray(parsed.registeredUsers)
+        ? parsed.registeredUsers
+        : [],
+      chatThreads: Array.isArray(parsed.chatThreads) ? parsed.chatThreads : [],
+    };
   } catch {
-    // Audio playback blocked before user gesture
+    return empty;
+  }
+}
+
+function saveOfflineSlotCache(
+  slotId: string,
+  patch: Partial<OfflineSlotCache>
+): void {
+  try {
+    const prev = loadOfflineSlotCache(slotId);
+    const merged: OfflineSlotCache = { ...prev, ...patch };
+    localStorage.setItem(offlineCacheKey(slotId), JSON.stringify(merged));
+  } catch {
+    // Storage quota exceeded or unavailable
   }
 }
 
@@ -145,12 +193,29 @@ export default function App() {
   );
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [pdfPickerOpen, setPdfPickerOpen] = useState(false);
+  const [openedFile, setOpenedFile] = useState<MediaFileItem | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
-  const initial = useMemo(() => loadSlotState(getActiveSlotId()), []);
+  const initialSlotId = useMemo(() => getActiveSlotId(), []);
+  const initial = useMemo(() => loadSlotState(initialSlotId), [initialSlotId]);
+  const initialOfflineCache = useMemo(
+    () => loadOfflineSlotCache(initialSlotId),
+    [initialSlotId]
+  );
 
   const [novels, setNovels] = useState<Novel[]>(initial.novels);
+  const [cloudPublishedNovels, setCloudPublishedNovels] = useState<Novel[]>(
+    initialOfflineCache.cloudPublishedNovels
+  );
+  const [novelCommentsMap, setNovelCommentsMap] = useState<
+    Record<string, NovelComment[]>
+  >(initialOfflineCache.novelCommentsMap);
   const [posts, setPosts] = useState<SocialPost[]>(initial.posts);
-  const [cloudPosts, setCloudPosts] = useState<SocialPost[]>([]);
+  const [cloudPosts, setCloudPosts] = useState<SocialPost[]>(
+    initialOfflineCache.cloudPosts
+  );
   const [files, setFiles] = useState<MediaFileItem[]>(initial.files);
   const [bookmarks, setBookmarks] = useState<string[]>(initial.bookmarks);
   const [notifications, setNotifications] = useState<AppNotification[]>(
@@ -159,24 +224,38 @@ export default function App() {
   const [messages, setMessages] = useState<AppMessage[]>(initial.messages);
   const [settings, setSettings] = useState<AppSettings>(initial.settings);
 
-  // Real Authenticated User, Directory, Chats & Incoming Calls
+  // Real Authenticated User, Directory, Chats & Incoming Calls (With Offline Hydration)
   const [authUser, setAuthUser] = useState<{
     uid: string;
     displayName: string;
     photoUrl?: string;
-  } | null>(null);
-  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
-  const [chatThreads, setChatThreads] = useState<DirectChatThread[]>([]);
+  } | null>(() => {
+    if (!initial.settings.isAuthenticated) return null;
+    const acc = loadSavedAccounts().find((a) => a.slotId === initialSlotId);
+    return {
+      uid: acc?.uid || `offline_${initialSlotId}`,
+      displayName: acc?.displayName || initial.settings.userName || 'عاصم',
+      photoUrl: acc?.photoUrl ?? initial.settings.photoUrl,
+    };
+  });
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(
+    initialOfflineCache.registeredUsers
+  );
+  const [chatThreads, setChatThreads] = useState<DirectChatThread[]>(
+    initialOfflineCache.chatThreads
+  );
   const [selectedChatPeerId, setSelectedChatPeerId] = useState<string | null>(
     null
   );
   const [incomingCall, setIncomingCall] = useState<CallSession | null>(null);
 
   const [activeNovelId, setActiveNovelId] = useState<string>(
-    initial.novels[0]?.id ?? 'warith-al-anqa'
+    PUBLISHED_FANTASY_NOVELS[0]?.id ?? initial.novels[0]?.id ?? 'warith-al-anqa'
   );
   const [activeChapterId, setActiveChapterId] = useState<string>(
-    initial.novels[0]?.chapters[0]?.id ?? 'phoenix-ch-1'
+    PUBLISHED_FANTASY_NOVELS[0]?.chapters[0]?.id ??
+      initial.novels[0]?.chapters[0]?.id ??
+      'phoenix-ch-1'
   );
 
   // Adaptive Edge-to-Edge Viewport Stage Dimensions (Zero Top/Bottom Blank Space on Mobile & Desktop)
@@ -238,12 +317,55 @@ export default function App() {
   // Real WebRTC Call Controller
   const rtc = useWebRTCCall(authUser, settings, showToast);
 
-  // 1. Firebase Auth & Profile/Private-Settings Hydration
+  // Online/Offline Connectivity Listener
   useEffect(() => {
-    void testConnection();
+    const goOnline = () => {
+      setIsOnline(true);
+      void testConnection();
+      showToast('تم استعادة الاتصال بالإنترنت — جاري مزامنة المنصة');
+    };
+    const goOffline = () => {
+      setIsOnline(false);
+      showToast('أنت في وضع عدم الاتصال — جميع الروايات والملفات المحفوظة متاحة');
+    };
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, [showToast]);
+
+  // Ambient Space Sound Sync
+  useEffect(() => {
+    setAmbientSpaceSound(
+      Boolean(settings.ambientSound && settings.isAuthenticated),
+      settings.alertVolume
+    );
+  }, [settings.ambientSound, settings.alertVolume, settings.isAuthenticated]);
+
+  // 1. Firebase Auth & Profile/Private-Settings Hydration (With Offline Entry Support)
+  useEffect(() => {
+    if (navigator.onLine) {
+      void testConnection();
+    }
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
-        setAuthUser(null);
+        if (!navigator.onLine && latestSettingsRef.current.isAuthenticated) {
+          const cachedAcc = loadSavedAccounts().find(
+            (a) => a.slotId === getActiveSlotId()
+          );
+          setAuthUser({
+            uid: cachedAcc?.uid || `offline_${getActiveSlotId()}`,
+            displayName:
+              cachedAcc?.displayName ||
+              latestSettingsRef.current.userName ||
+              'عاصم',
+            photoUrl: cachedAcc?.photoUrl ?? latestSettingsRef.current.photoUrl,
+          });
+        } else {
+          setAuthUser(null);
+        }
         return;
       }
       const isPhoneOrGoogle = fbUser.providerData.some(
@@ -329,9 +451,18 @@ export default function App() {
           assign('towerDensity', ps.towerDensity);
           assign('readerFontSize', ps.readerFontSize);
           assign('readerTheme', ps.readerTheme);
+          assign('readerLineHeight', ps.readerLineHeight);
+          assign('readerFontFamily', ps.readerFontFamily);
           assign('chatNotifications', ps.chatNotifications);
           assign('soundAlerts', ps.soundAlerts);
           assign('communityNotifications', ps.communityNotifications);
+          assign('notificationSound', ps.notificationSound);
+          assign('communitySound', ps.communitySound);
+          assign('callRingtone', ps.callRingtone);
+          assign('alertVolume', ps.alertVolume);
+          assign('ringtoneLoop', ps.ringtoneLoop);
+          assign('dialToneEnabled', ps.dialToneEnabled);
+          assign('uiSoundsEnabled', ps.uiSoundsEnabled);
           assign('enterToSend', ps.enterToSend);
           assign('chatFontSize', ps.chatFontSize);
           assign('videoQuality', ps.videoQuality);
@@ -452,13 +583,14 @@ export default function App() {
           })
           .filter((u) => Boolean(u.uid));
         setRegisteredUsers(list);
+        saveOfflineSlotCache(activeSlotId, { registeredUsers: list });
       },
       () => {
         // Ignore transient permission errors
       }
     );
     return () => unsub();
-  }, [authUser, accountEpoch]);
+  }, [authUser, accountEpoch, activeSlotId]);
 
   // 4. Real-time Direct Chats + Automatic 'delivered' Delivery Tracking
   useEffect(() => {
@@ -501,6 +633,7 @@ export default function App() {
         (a, b) => b.updatedAtMs - a.updatedAtMs
       );
       setChatThreads(sorted);
+      saveOfflineSlotCache(activeSlotId, { chatThreads: sorted });
 
       // Total unread direct messages alert
       const totalUnread = sorted.reduce((acc, t) => {
@@ -511,7 +644,7 @@ export default function App() {
         settings.chatNotifications &&
         settings.soundAlerts
       ) {
-        playSoftChime('message');
+        playNotificationSound(settings.notificationSound, settings.alertVolume);
       }
       prevUnreadCountRef.current = totalUnread;
 
@@ -623,15 +756,51 @@ export default function App() {
           createdAtMs: toMs(data.createdAt),
         };
         setIncomingCall(callObj);
-        if (settings.soundAlerts) {
-          playSoftChime('call');
-        }
       },
       () => {}
     );
 
     return () => unsub();
-  }, [authUser, accountEpoch, settings.allowIncomingCalls, settings.soundAlerts, rtc.activeCall?.callId]);
+  }, [authUser, accountEpoch, settings.allowIncomingCalls, rtc.activeCall?.callId]);
+
+  // Incoming Call Ringtone Loop & Outgoing Dial Tone Effects
+  useEffect(() => {
+    if (!incomingCall || !settings.soundAlerts) return;
+    playCallRingtone(settings.callRingtone, settings.alertVolume);
+    if (!settings.ringtoneLoop) return;
+    const id = window.setInterval(() => {
+      playCallRingtone(settings.callRingtone, settings.alertVolume);
+    }, 2600);
+    return () => window.clearInterval(id);
+  }, [
+    incomingCall?.callId,
+    settings.soundAlerts,
+    settings.callRingtone,
+    settings.alertVolume,
+    settings.ringtoneLoop,
+  ]);
+
+  useEffect(() => {
+    if (
+      rtc.callStatus !== 'ringing' ||
+      !rtc.isCaller ||
+      !settings.dialToneEnabled ||
+      !settings.soundAlerts
+    ) {
+      return;
+    }
+    playDialTone(settings.alertVolume);
+    const id = window.setInterval(() => {
+      playDialTone(settings.alertVolume);
+    }, 2400);
+    return () => window.clearInterval(id);
+  }, [
+    rtc.callStatus,
+    rtc.isCaller,
+    settings.dialToneEnabled,
+    settings.soundAlerts,
+    settings.alertVolume,
+  ]);
 
   // 6. Real-time Shared Community Posts from Firestore
   useEffect(() => {
@@ -681,11 +850,187 @@ export default function App() {
           };
         });
         setCloudPosts(list);
+        saveOfflineSlotCache(activeSlotId, { cloudPosts: list.slice(0, 40) });
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [authUser, accountEpoch, activeSlotId]);
+
+  // 7. Real-time Shared Published Novels Feed (Global Visibility + Offline Cache)
+  useEffect(() => {
+    if (!authUser) return;
+    const qPub = query(
+      collection(db, 'published_novels'),
+      orderBy('createdAt', 'desc'),
+      limit(40)
+    );
+    const unsub = onSnapshot(
+      qPub,
+      (snap) => {
+        const list: Novel[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            const rawChapters = Array.isArray(data.chapters) ? data.chapters : [];
+            const parsedChapters = rawChapters.map((ch: Record<string, unknown>, idx: number) => ({
+              id: String(ch.id || `${d.id}-ch-${idx + 1}`),
+              number: Number(ch.number ?? idx + 1),
+              title: String(ch.title || `الفصل ${idx + 1}`),
+              readMinutes: Number(ch.readMinutes ?? 5),
+              content: Array.isArray(ch.content)
+                ? ch.content.map((p) => String(p))
+                : [String(ch.content ?? '')],
+            }));
+            return {
+              id: String(data.novelId || d.id),
+              title: String(data.title || 'رواية منشورة'),
+              author: String(data.authorName || 'كاتب في عاصم'),
+              authorId: String(data.authorId || ''),
+              gradeLabel: String(data.gradeLabel || 'منشورات المنصة • رواية كاملة'),
+              tagline: String(data.tagline || ''),
+              coverTheme:
+                data.coverTheme === 'cosmos' ||
+                data.coverTheme === 'hope' ||
+                data.coverTheme === 'portal'
+                  ? data.coverTheme
+                  : 'phoenix',
+              chapters: parsedChapters,
+              isPublished: true,
+              publishedAtMs: toMs(data.createdAt),
+              commentsCount: Number(data.commentsCount ?? 0),
+            } as Novel;
+          })
+          .filter((n) => n.chapters.length > 0);
+        setCloudPublishedNovels(list);
+        saveOfflineSlotCache(activeSlotId, { cloudPublishedNovels: list });
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [authUser, accountEpoch, activeSlotId]);
+
+  // 8. Real-time Personal Saved Library Novels Sync (/users/{uid}/saved_novels)
+  useEffect(() => {
+    if (!authUser || authUser.uid.startsWith('offline_')) return;
+    const unsub = onSnapshot(
+      collection(db, 'users', authUser.uid, 'saved_novels'),
+      (snap) => {
+        if (snap.empty) return;
+        setNovels((prev) => {
+          const existingSources = new Set(
+            prev.map((n) => n.sourceNovelId || n.id)
+          );
+          const additions: Novel[] = [];
+          snap.docs.forEach((d) => {
+            const data = d.data();
+            const sourceId = String(data.sourceNovelId || d.id);
+            if (existingSources.has(sourceId)) return;
+            const rawChapters = Array.isArray(data.chapters) ? data.chapters : [];
+            additions.push({
+              id: `saved-${sourceId}`,
+              sourceNovelId: sourceId,
+              title: String(data.title || 'رواية محفوظة'),
+              author: String(data.authorName || 'كاتب في عاصم'),
+              authorId:
+                typeof data.authorId === 'string' ? data.authorId : undefined,
+              gradeLabel: String(data.gradeLabel || 'محفوظة في مكتبتي'),
+              tagline: String(data.tagline || ''),
+              coverTheme:
+                data.coverTheme === 'cosmos' ||
+                data.coverTheme === 'hope' ||
+                data.coverTheme === 'portal'
+                  ? data.coverTheme
+                  : 'phoenix',
+              isPublished: true,
+              isCustom: true,
+              chapters: rawChapters.map((ch: Record<string, unknown>, idx: number) => ({
+                id: String(ch.id || `saved-${sourceId}-ch-${idx + 1}`),
+                number: Number(ch.number ?? idx + 1),
+                title: String(ch.title || `الفصل ${idx + 1}`),
+                readMinutes: Number(ch.readMinutes ?? 5),
+                content: Array.isArray(ch.content)
+                  ? ch.content.map((p) => String(p))
+                  : [String(ch.content ?? '')],
+              })),
+            });
+          });
+          return additions.length ? [...additions, ...prev] : prev;
+        });
       },
       () => {}
     );
     return () => unsub();
   }, [authUser, accountEpoch]);
+
+  // 9. Active Published Novel Live Comments Listener
+  useEffect(() => {
+    if (!authUser || !activeNovelId) return;
+    const isBuiltInOrCloud =
+      PUBLISHED_FANTASY_NOVELS.some((n) => n.id === activeNovelId) ||
+      cloudPublishedNovels.some((n) => n.id === activeNovelId);
+    if (!isBuiltInOrCloud) return;
+
+    const qComments = query(
+      collection(db, 'published_novels', activeNovelId, 'comments'),
+      orderBy('createdAt', 'asc'),
+      limit(100)
+    );
+    const unsub = onSnapshot(
+      qComments,
+      (snap) => {
+        const list: NovelComment[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            novelId: activeNovelId,
+            authorId: String(data.authorId || ''),
+            authorName: String(data.authorName || 'قارئ'),
+            authorPhoto:
+              typeof data.authorPhoto === 'string' ? data.authorPhoto : undefined,
+            text: String(data.text || ''),
+            createdAtMs: toMs(data.createdAt),
+          };
+        });
+        setNovelCommentsMap((prev) => {
+          const next = { ...prev, [activeNovelId]: list };
+          saveOfflineSlotCache(activeSlotId, { novelCommentsMap: next });
+          return next;
+        });
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [authUser, activeNovelId, cloudPublishedNovels, activeSlotId]);
+
+  const displayedPublishedNovels = useMemo(() => {
+    const cloudIds = new Set(cloudPublishedNovels.map((n) => n.id));
+    return [
+      ...cloudPublishedNovels,
+      ...PUBLISHED_FANTASY_NOVELS.filter((n) => !cloudIds.has(n.id)),
+    ];
+  }, [cloudPublishedNovels]);
+
+  const allReadableNovels = useMemo(() => {
+    const map = new Map<string, Novel>();
+    [...displayedPublishedNovels, ...novels].forEach((n) => {
+      if (!map.has(n.id)) map.set(n.id, n);
+    });
+    return Array.from(map.values());
+  }, [displayedPublishedNovels, novels]);
+
+  const savedNovelIds = useMemo(() => {
+    const set = new Set<string>();
+    novels.forEach((n) => {
+      set.add(n.id);
+      if (n.sourceNovelId) set.add(n.sourceNovelId);
+    });
+    return set;
+  }, [novels]);
+
+  const activeNovelComments = useMemo(
+    () => novelCommentsMap[activeNovelId] ?? [],
+    [novelCommentsMap, activeNovelId]
+  );
 
   const displayedPosts = useMemo(() => {
     const cloudIds = new Set(cloudPosts.map((p) => p.id));
@@ -722,13 +1067,11 @@ export default function App() {
       photoUrl: result.photoUrl ?? prev.photoUrl,
     }));
     const fbUser = auth.currentUser;
-    if (fbUser) {
-      setAuthUser({
-        uid: fbUser.uid,
-        displayName: result.userName,
-        photoUrl: result.photoUrl ?? fbUser.photoURL ?? undefined,
-      });
-    }
+    setAuthUser({
+      uid: fbUser?.uid ?? result.uid,
+      displayName: result.userName,
+      photoUrl: result.photoUrl ?? fbUser?.photoURL ?? undefined,
+    });
     setSavedAccounts(
       upsertSavedAccount({
         slotId: activeSlotId,
@@ -772,25 +1115,44 @@ export default function App() {
 
     switchFirebaseSlot(targetSlotId);
     const loaded = loadSlotState(targetSlotId);
+    const targetCache = loadOfflineSlotCache(targetSlotId);
 
     setActiveSlotId(targetSlotId);
     setAddingAccountFromSlot(null);
     setNovels(loaded.novels);
+    setCloudPublishedNovels(targetCache.cloudPublishedNovels);
+    setNovelCommentsMap(targetCache.novelCommentsMap);
     setPosts(loaded.posts);
+    setCloudPosts(targetCache.cloudPosts);
     setFiles(loaded.files);
     setBookmarks(loaded.bookmarks);
     setNotifications(loaded.notifications);
     setMessages(loaded.messages);
     setSettings(loaded.settings);
-    setActiveNovelId(loaded.novels[0]?.id ?? 'warith-al-anqa');
-    setActiveChapterId(loaded.novels[0]?.chapters[0]?.id ?? 'phoenix-ch-1');
-    setCloudPosts([]);
-    setChatThreads([]);
-    setRegisteredUsers([]);
+    setActiveNovelId(
+      PUBLISHED_FANTASY_NOVELS[0]?.id ?? loaded.novels[0]?.id ?? 'warith-al-anqa'
+    );
+    setActiveChapterId(
+      PUBLISHED_FANTASY_NOVELS[0]?.chapters[0]?.id ??
+        loaded.novels[0]?.chapters[0]?.id ??
+        'phoenix-ch-1'
+    );
+    setChatThreads(targetCache.chatThreads);
+    setRegisteredUsers(targetCache.registeredUsers);
     setSelectedChatPeerId(null);
-    setAuthUser(null);
 
     const targetMeta = savedAccounts.find((a) => a.slotId === targetSlotId);
+    if (!navigator.onLine && loaded.settings.isAuthenticated) {
+      setAuthUser({
+        uid: targetMeta?.uid || `offline_${targetSlotId}`,
+        displayName:
+          targetMeta?.displayName || loaded.settings.userName || 'عاصم',
+        photoUrl: targetMeta?.photoUrl ?? loaded.settings.photoUrl,
+      });
+    } else {
+      setAuthUser(null);
+    }
+
     if (targetMeta) {
       setSavedAccounts(
         upsertSavedAccount({ ...targetMeta, lastUsedAt: Date.now() })
@@ -941,9 +1303,18 @@ export default function App() {
         'towerDensity',
         'readerFontSize',
         'readerTheme',
+        'readerLineHeight',
+        'readerFontFamily',
         'chatNotifications',
         'soundAlerts',
         'communityNotifications',
+        'notificationSound',
+        'communitySound',
+        'callRingtone',
+        'alertVolume',
+        'ringtoneLoop',
+        'dialToneEnabled',
+        'uiSoundsEnabled',
         'enterToSend',
         'chatFontSize',
         'videoQuality',
@@ -968,9 +1339,18 @@ export default function App() {
             towerDensity: merged.towerDensity,
             readerFontSize: merged.readerFontSize,
             readerTheme: merged.readerTheme,
+            readerLineHeight: merged.readerLineHeight,
+            readerFontFamily: merged.readerFontFamily,
             chatNotifications: merged.chatNotifications,
             soundAlerts: merged.soundAlerts,
             communityNotifications: merged.communityNotifications,
+            notificationSound: merged.notificationSound,
+            communitySound: merged.communitySound,
+            callRingtone: merged.callRingtone,
+            alertVolume: merged.alertVolume,
+            ringtoneLoop: merged.ringtoneLoop,
+            dialToneEnabled: merged.dialToneEnabled,
+            uiSoundsEnabled: merged.uiSoundsEnabled,
             enterToSend: merged.enterToSend,
             chatFontSize: merged.chatFontSize,
             videoQuality: merged.videoQuality,
@@ -1039,6 +1419,9 @@ export default function App() {
   };
 
   const openFlyingPanel = (panelId: PanelId, sourceEl?: HTMLElement | null) => {
+    if (settings.uiSoundsEnabled) {
+      playUiFeedbackClick(settings.alertVolume);
+    }
     let rect: PanelRect | null = null;
     if (sourceEl) {
       rect = captureRectFromEl(sourceEl);
@@ -1069,10 +1452,194 @@ export default function App() {
 
   const handleSelectNovel = (novelId: string) => {
     setActiveNovelId(novelId);
-    const found = novels.find((n) => n.id === novelId);
+    const found = allReadableNovels.find((n) => n.id === novelId);
     if (found?.chapters[0]) {
       setActiveChapterId(found.chapters[0].id);
     }
+  };
+
+  const handlePublishNovel = async (data: {
+    title: string;
+    gradeLabel: string;
+    tagline: string;
+    coverTheme: CoverTheme;
+    chapters: { title: string; content: string }[];
+  }) => {
+    const novelId = `pub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const parsedChapters = data.chapters.map((ch, idx) => {
+      const paras = ch.content
+        .split(/\n+/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      return {
+        id: `${novelId}-ch-${idx + 1}`,
+        number: idx + 1,
+        title: ch.title.trim() || `الفصل ${idx + 1}`,
+        readMinutes: Math.max(2, Math.ceil(ch.content.length / 550)),
+        content: paras.length ? paras : ['فصل جديد'],
+      };
+    });
+
+    const newNovel: Novel = {
+      id: novelId,
+      title: data.title,
+      author: settings.userName,
+      authorId: authUser?.uid,
+      gradeLabel: data.gradeLabel,
+      tagline: data.tagline,
+      coverTheme: data.coverTheme,
+      chapters: parsedChapters,
+      isPublished: true,
+      publishedAtMs: Date.now(),
+      commentsCount: 0,
+    };
+
+    // Add immediately to published showcase (NOT personal library!)
+    setCloudPublishedNovels((prev) => {
+      const next = [newNovel, ...prev];
+      saveOfflineSlotCache(activeSlotId, { cloudPublishedNovels: next });
+      return next;
+    });
+    setActiveNovelId(newNovel.id);
+    setActiveChapterId(newNovel.chapters[0]?.id ?? newNovel.id);
+
+    if (auth.currentUser) {
+      try {
+        await setDoc(doc(db, 'published_novels', novelId), {
+          novelId,
+          authorId: auth.currentUser.uid,
+          authorName: settings.userName.slice(0, 80),
+          title: newNovel.title.slice(0, 120),
+          gradeLabel: newNovel.gradeLabel.slice(0, 120),
+          tagline: newNovel.tagline.slice(0, 240),
+          coverTheme: newNovel.coverTheme,
+          chapters: newNovel.chapters,
+          commentsCount: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Offline cache already keeps it available locally & Firestore persistent cache will sync
+      }
+    }
+
+    if (settings.soundAlerts) {
+      playNotificationSound(settings.communitySound, settings.alertVolume);
+    }
+    showToast(
+      `تم نشر رواية «${newNovel.title}» للجميع في قائمة الروايات المنشورة`
+    );
+  };
+
+  const handleSaveNovelToLibrary = async (novel: Novel) => {
+    if (savedNovelIds.has(novel.id)) {
+      showToast('هذه الرواية محفوظة بالفعل في مكتبتك');
+      return;
+    }
+    const savedCopy: Novel = {
+      ...novel,
+      id: `saved-${novel.id}`,
+      sourceNovelId: novel.id,
+      isPublished: true,
+      isCustom: true,
+    };
+    setNovels((prev) => [savedCopy, ...prev]);
+
+    if (auth.currentUser) {
+      try {
+        await setDoc(
+          doc(db, 'users', auth.currentUser.uid, 'saved_novels', novel.id),
+          {
+            sourceNovelId: novel.id,
+            title: novel.title.slice(0, 120),
+            authorName: novel.author.slice(0, 80),
+            authorId: novel.authorId ?? '',
+            gradeLabel: novel.gradeLabel.slice(0, 120),
+            tagline: novel.tagline.slice(0, 240),
+            coverTheme: novel.coverTheme,
+            chapters: novel.chapters,
+            savedAt: serverTimestamp(),
+          }
+        );
+      } catch {
+        // Stored locally & offline persistence
+      }
+    }
+    showToast(`تم حفظ «${novel.title}» في مكتبتك الخاصة`);
+  };
+
+  const handleRemoveFromLibrary = async (novelId: string) => {
+    const target = novels.find(
+      (n) => n.id === novelId || n.sourceNovelId === novelId
+    );
+    const sourceId = target?.sourceNovelId || novelId;
+    setNovels((prev) =>
+      prev.filter((n) => n.id !== novelId && n.sourceNovelId !== novelId)
+    );
+    if (auth.currentUser && sourceId) {
+      try {
+        await deleteDoc(
+          doc(db, 'users', auth.currentUser.uid, 'saved_novels', sourceId)
+        );
+      } catch {
+        // Ignore
+      }
+    }
+    showToast('تمت إزالة الرواية من مكتبتك الخاصة');
+  };
+
+  const handleAddNovelComment = async (novelId: string, text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const commentId = `nc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newComment: NovelComment = {
+      id: commentId,
+      novelId,
+      authorId: authUser?.uid ?? `offline_${activeSlotId}`,
+      authorName: settings.userName || 'قارئ',
+      authorPhoto: settings.photoUrl,
+      text: clean,
+      createdAtMs: Date.now(),
+    };
+
+    setNovelCommentsMap((prev) => {
+      const existing = prev[novelId] ?? [];
+      const next = { ...prev, [novelId]: [...existing, newComment] };
+      saveOfflineSlotCache(activeSlotId, { novelCommentsMap: next });
+      return next;
+    });
+
+    if (auth.currentUser) {
+      try {
+        const payload: Record<string, unknown> = {
+          novelId,
+          authorId: auth.currentUser.uid,
+          authorName: settings.userName.slice(0, 80),
+          text: clean.slice(0, 1000),
+          createdAt: serverTimestamp(),
+        };
+        if (settings.photoUrl && settings.photoUrl.length <= 115000) {
+          payload.authorPhoto = settings.photoUrl;
+        }
+        await setDoc(
+          doc(db, 'published_novels', novelId, 'comments', commentId),
+          payload
+        );
+        if (cloudPublishedNovels.some((n) => n.id === novelId)) {
+          await updateDoc(doc(db, 'published_novels', novelId), {
+            commentsCount: increment(1),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      } catch {
+        // Cached locally & queued
+      }
+    }
+
+    if (settings.soundAlerts) {
+      playNotificationSound(settings.communitySound, settings.alertVolume);
+    }
+    showToast('تمت إضافة تعليقك على الرواية');
   };
 
   const handleDownloadNovel = async (novel: Novel) => {
@@ -1430,40 +1997,90 @@ export default function App() {
     );
   };
 
-  const handleUploadMediaFile = (file: File) => {
+  const handleUploadMediaFile = async (file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
     if (ext === 'pdf' || file.type === 'application/pdf') {
       void handleImportBookFile(file);
       return;
     }
-    const type: MediaFileItem['type'] = ['mp3', 'wav', 'ogg'].includes(ext)
+    const type: MediaFileItem['type'] = ['mp3', 'wav', 'ogg', 'm4a'].includes(ext)
       ? 'audio'
-      : ['png', 'jpg', 'jpeg', 'webp'].includes(ext)
+      : ['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)
       ? 'image'
       : ['mp4', 'webm', 'mov', 'm4v', 'mkv'].includes(ext)
       ? 'video'
-      : ['txt', 'md'].includes(ext)
+      : ['txt', 'md', 'json', 'csv'].includes(ext)
       ? 'book'
       : 'doc';
 
+    const id = `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const blobKey = `vault_${id}`;
+    await saveLocalVaultFile(blobKey, file);
+
+    let previewText =
+      type === 'video'
+        ? 'مقطع فيديو مرفوع في خزنة المنصة (قابل للفتح والمشاهدة)'
+        : type === 'audio'
+        ? 'ملف صوتي محفوظ في خزنة المنصة (قابل للتشغيل)'
+        : type === 'image'
+        ? 'صورة محفوظة في خزنة المنصة (قابلة للعرض)'
+        : 'ملف محفوظ في خزنة المنصة (قابل للفتح والقراءة)';
+
+    if ((type === 'book' || type === 'doc') && file.size <= 250000) {
+      try {
+        const snippet = await file.text();
+        if (snippet) previewText = snippet.slice(0, 600);
+      } catch {
+        // Non-text binary doc
+      }
+    }
+
     const sizeKB = Math.max(1, Math.round(file.size / 1024));
     const item: MediaFileItem = {
-      id: `file-${Date.now()}`,
+      id,
       name: file.name,
       type,
       sizeLabel:
         sizeKB > 1024 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${sizeKB} KB`,
       uploadedAt: new Date().toLocaleDateString('en-GB'),
-      previewText:
-        type === 'video'
-          ? 'مقطع فيديو مرفوع في خزنة المنصة'
-          : 'ملف مرفوع محلياً في خزنة المنصة',
+      previewText,
+      blobKey,
+      mimeType: file.type || undefined,
     };
     setFiles((prev) => [item, ...prev]);
-    showToast(`تم رفع «${file.name}»`);
+
+    if (auth.currentUser) {
+      void setDoc(doc(db, 'users', auth.currentUser.uid, 'files', id), {
+        uid: auth.currentUser.uid,
+        name: item.name.slice(0, 140),
+        type: item.type,
+        sizeLabel: item.sizeLabel,
+        uploadedAt: item.uploadedAt,
+        previewText: (item.previewText || '').slice(0, 400),
+        blobKey,
+        mimeType: item.mimeType || '',
+        createdAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+
+    showToast(`تم رفع «${file.name}» وحفظه للفتح في أي وقت`);
   };
 
-  // Search Results Calculation (Novels, Chapters, Posts & Registered Users)
+  const handleDeleteFile = (id: string) => {
+    const target = files.find((f) => f.id === id);
+    if (target?.blobKey) void deleteLocalVaultFile(target.blobKey);
+    if (target?.pdfBlobKey) void deleteLocalPdfBlob(target.pdfBlobKey);
+    setFiles((prev) => prev.filter((f) => f.id !== id));
+    if (openedFile?.id === id) setOpenedFile(null);
+    if (auth.currentUser) {
+      void deleteDoc(
+        doc(db, 'users', auth.currentUser.uid, 'files', id)
+      ).catch(() => {});
+    }
+    showToast('تم حذف الملف');
+  };
+
+  // Search Results Calculation (Published Novels, Library Novels, Chapters, Posts & Registered Users)
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
@@ -1499,16 +2116,17 @@ export default function App() {
     }
 
     if (searchScope === 'all' || searchScope === 'novels') {
-      novels.forEach((n) => {
+      allReadableNovels.forEach((n) => {
         if (
           n.title.toLowerCase().includes(q) ||
-          n.tagline.toLowerCase().includes(q)
+          n.tagline.toLowerCase().includes(q) ||
+          n.author.toLowerCase().includes(q)
         ) {
           results.push({
             id: `sr-n-${n.id}`,
             kind: 'رواية',
             title: n.title,
-            subtitle: n.gradeLabel,
+            subtitle: `${n.author} • ${n.gradeLabel}`,
             onOpen: () => {
               handleSelectNovel(n.id);
               setSearchQuery('');
@@ -1520,7 +2138,7 @@ export default function App() {
     }
 
     if (searchScope === 'all' || searchScope === 'chapters') {
-      novels.forEach((n) => {
+      allReadableNovels.forEach((n) => {
         n.chapters.forEach((ch) => {
           if (
             ch.title.toLowerCase().includes(q) ||
@@ -1563,9 +2181,16 @@ export default function App() {
       });
     }
 
-    return results.slice(0, 7);
+    return results.slice(0, 10);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, searchScope, novels, displayedPosts, registeredUsers, authUser?.uid]);
+  }, [
+    searchQuery,
+    searchScope,
+    allReadableNovels,
+    displayedPosts,
+    registeredUsers,
+    authUser?.uid,
+  ]);
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
   const unreadMsgs = messages.filter((m) => m.unread).length;
@@ -1757,12 +2382,31 @@ export default function App() {
         </div>
       )}
 
+      {/* Offline Status Pill */}
+      {!isOnline && settings.isAuthenticated && isCosmicMode && (
+        <div
+          dir="rtl"
+          className="fixed bottom-3 right-3 z-[65] px-3 py-1.5 rounded-full bg-amber-950/90 border border-amber-400/60 text-amber-200 text-[11px] font-bold flex items-center gap-1.5 shadow-[0_0_20px_rgba(245,158,11,0.35)]"
+        >
+          <WifiOff className="w-3.5 h-3.5 text-amber-300" />
+          <span>وضع عدم الاتصال — رواياتك وملفاتك المحفوظة متاحة</span>
+        </div>
+      )}
+
       {/* Toast Feedback */}
       {toastMsg && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-slate-950/95 border-2 border-cyan-400/70 text-cyan-100 text-xs font-bold shadow-[0_0_24px_rgba(34,211,238,0.45)] whitespace-nowrap">
           {toastMsg}
         </div>
       )}
+
+      {/* Universal File & Book Reader Modal */}
+      <FileReaderModal
+        file={openedFile}
+        settings={settings}
+        onUpdateReaderSettings={handleUpdateSettings}
+        onClose={() => setOpenedFile(null)}
+      />
 
       {/* Device Internal Storage PDF Picker Popup */}
       <PdfPickerModal
@@ -1805,6 +2449,9 @@ export default function App() {
               authUser={authUser}
               settings={settings}
               novels={novels}
+              publishedNovels={displayedPublishedNovels}
+              savedNovelIds={savedNovelIds}
+              novelComments={activeNovelComments}
               activeNovelId={activeNovelId}
               activeChapterId={activeChapterId}
               bookmarks={bookmarks}
@@ -1816,6 +2463,7 @@ export default function App() {
               chatThreads={chatThreads}
               selectedChatPeerId={selectedChatPeerId}
               unreadDirectCount={unreadDirectCount}
+              isOnline={isOnline}
               rtc={rtc}
               onSelectChatPeer={setSelectedChatPeerId}
               onStartDirectCall={(peer, type) =>
@@ -1825,17 +2473,20 @@ export default function App() {
               onSelectChapter={setActiveChapterId}
               onToggleBookmark={handleToggleBookmark}
               onDownloadNovel={handleDownloadNovel}
+              onSaveToLibrary={(n) => void handleSaveNovelToLibrary(n)}
+              onRemoveFromLibrary={(id) => void handleRemoveFromLibrary(id)}
+              onPublishNovel={handlePublishNovel}
+              onAddNovelComment={handleAddNovelComment}
               onImportBookFile={handleImportBookFile}
               onOpenPdfPicker={() => setPdfPickerOpen(true)}
+              onOpenFile={(f) => setOpenedFile(f)}
               onCreateNovel={handleCreateNovel}
               onAddPost={handleAddPost}
               onToggleLike={handleToggleLike}
               onAddComment={handleAddComment}
               onDeletePost={handleDeletePost}
-              onUploadFile={handleUploadMediaFile}
-              onDeleteFile={(id) =>
-                setFiles((prev) => prev.filter((f) => f.id !== id))
-              }
+              onUploadFile={(f) => void handleUploadMediaFile(f)}
+              onDeleteFile={handleDeleteFile}
               onMarkAllRead={() =>
                 setNotifications((prev) =>
                   prev.map((n) => ({ ...n, read: true }))
@@ -1875,6 +2526,9 @@ export default function App() {
               authUser={authUser}
               settings={settings}
               novels={novels}
+              publishedNovels={displayedPublishedNovels}
+              savedNovelIds={savedNovelIds}
+              novelComments={activeNovelComments}
               activeNovelId={activeNovelId}
               activeChapterId={activeChapterId}
               bookmarks={bookmarks}
@@ -1887,6 +2541,7 @@ export default function App() {
               selectedChatPeerId={selectedChatPeerId}
               unreadDirectCount={unreadDirectCount}
               unreadNotifs={unreadNotifs}
+              isOnline={isOnline}
               rtc={rtc}
               onSelectChatPeer={setSelectedChatPeerId}
               onStartDirectCall={(peer, type) =>
@@ -1896,17 +2551,20 @@ export default function App() {
               onSelectChapter={setActiveChapterId}
               onToggleBookmark={handleToggleBookmark}
               onDownloadNovel={handleDownloadNovel}
+              onSaveToLibrary={(n) => void handleSaveNovelToLibrary(n)}
+              onRemoveFromLibrary={(id) => void handleRemoveFromLibrary(id)}
+              onPublishNovel={handlePublishNovel}
+              onAddNovelComment={handleAddNovelComment}
               onImportBookFile={handleImportBookFile}
               onOpenPdfPicker={() => setPdfPickerOpen(true)}
+              onOpenFile={(f) => setOpenedFile(f)}
               onCreateNovel={handleCreateNovel}
               onAddPost={handleAddPost}
               onToggleLike={handleToggleLike}
               onAddComment={handleAddComment}
               onDeletePost={handleDeletePost}
-              onUploadFile={handleUploadMediaFile}
-              onDeleteFile={(id) =>
-                setFiles((prev) => prev.filter((f) => f.id !== id))
-              }
+              onUploadFile={(f) => void handleUploadMediaFile(f)}
+              onDeleteFile={handleDeleteFile}
               onMarkAllRead={() =>
                 setNotifications((prev) =>
                   prev.map((n) => ({ ...n, read: true }))
@@ -2326,6 +2984,9 @@ export default function App() {
                         >
                           <NovelsShowcasePanel
                             novels={novels}
+                            publishedNovels={displayedPublishedNovels}
+                            savedNovelIds={savedNovelIds}
+                            novelComments={activeNovelComments}
                             activeNovelId={activeNovelId}
                             activeChapterId={activeChapterId}
                             bookmarkedIds={bookmarks}
@@ -2334,6 +2995,12 @@ export default function App() {
                             onSelectChapter={setActiveChapterId}
                             onToggleBookmark={handleToggleBookmark}
                             onDownloadNovel={handleDownloadNovel}
+                            onSaveToLibrary={(n) => void handleSaveNovelToLibrary(n)}
+                            onRemoveFromLibrary={(id) =>
+                              void handleRemoveFromLibrary(id)
+                            }
+                            onPublishNovel={handlePublishNovel}
+                            onAddNovelComment={handleAddNovelComment}
                             onUpdateReaderSettings={handleUpdateSettings}
                             onExpand={() =>
                               openFlyingPanel('novels', novelsRef.current)
@@ -2378,6 +3045,12 @@ export default function App() {
                           onDownloadNovel={handleDownloadNovel}
                           onImportBookFile={handleImportBookFile}
                           onOpenPdfPicker={() => setPdfPickerOpen(true)}
+                          onBrowsePublished={() =>
+                            openFlyingPanel('novels', libraryRef.current)
+                          }
+                          onRemoveFromLibrary={(id) =>
+                            void handleRemoveFromLibrary(id)
+                          }
                           onCreateNovel={handleCreateNovel}
                           onExpand={() =>
                             openFlyingPanel('library', libraryRef.current)
@@ -2515,6 +3188,9 @@ export default function App() {
           <NovelsShowcasePanel
             expanded
             novels={novels}
+            publishedNovels={displayedPublishedNovels}
+            savedNovelIds={savedNovelIds}
+            novelComments={activeNovelComments}
             activeNovelId={activeNovelId}
             activeChapterId={activeChapterId}
             bookmarkedIds={bookmarks}
@@ -2523,6 +3199,10 @@ export default function App() {
             onSelectChapter={setActiveChapterId}
             onToggleBookmark={handleToggleBookmark}
             onDownloadNovel={handleDownloadNovel}
+            onSaveToLibrary={(n) => void handleSaveNovelToLibrary(n)}
+            onRemoveFromLibrary={(id) => void handleRemoveFromLibrary(id)}
+            onPublishNovel={handlePublishNovel}
+            onAddNovelComment={handleAddNovelComment}
             onUpdateReaderSettings={handleUpdateSettings}
             onExpand={() => {}}
           />
@@ -2555,6 +3235,8 @@ export default function App() {
             onDownloadNovel={handleDownloadNovel}
             onImportBookFile={handleImportBookFile}
             onOpenPdfPicker={() => setPdfPickerOpen(true)}
+            onBrowsePublished={() => setExpandedPanel('novels')}
+            onRemoveFromLibrary={(id) => void handleRemoveFromLibrary(id)}
             onCreateNovel={handleCreateNovel}
             onExpand={() => {}}
           />
@@ -2629,11 +3311,10 @@ export default function App() {
               currentUid={authUser?.uid ?? ''}
               registeredUsers={registeredUsers}
               rtc={rtc}
-              onUploadFile={handleUploadMediaFile}
+              onUploadFile={(f) => void handleUploadMediaFile(f)}
               onOpenPdfPicker={() => setPdfPickerOpen(true)}
-              onDeleteFile={(id) =>
-                setFiles((prev) => prev.filter((f) => f.id !== id))
-              }
+              onOpenFile={(f) => setOpenedFile(f)}
+              onDeleteFile={handleDeleteFile}
               onMarkAllRead={() =>
                 setNotifications((prev) =>
                   prev.map((n) => ({ ...n, read: true }))

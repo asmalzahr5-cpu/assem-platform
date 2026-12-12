@@ -22,6 +22,8 @@ interface LibraryPanelProps {
   onDownloadNovel: (novel: Novel) => void;
   onImportBookFile: (file: File) => void;
   onOpenPdfPicker?: () => void;
+  onBrowsePublished?: () => void;
+  onRemoveFromLibrary?: (novelId: string) => void;
   onCreateNovel: (data: {
     title: string;
     gradeLabel: string;
@@ -42,6 +44,8 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
   onDownloadNovel,
   onImportBookFile,
   onOpenPdfPicker,
+  onBrowsePublished,
+  onRemoveFromLibrary,
   onCreateNovel,
   onExpand,
   expanded = false,
@@ -302,6 +306,17 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          {onBrowsePublished && (
+            <button
+              type="button"
+              onClick={onBrowsePublished}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-purple-500/20 border border-purple-400/60 hover:bg-purple-500/35 text-purple-100 text-xs font-bold cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4 text-purple-300" />
+              <span>تصفح الروايات المنشورة للحفظ</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() =>
@@ -437,14 +452,14 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onOpenReader(book.id);
                   }}
-                  className="py-1.5 rounded-xl bg-cyan-500/25 border border-cyan-400/50 hover:bg-cyan-500/40 text-cyan-100 text-xs font-bold cursor-pointer"
+                  className="flex-1 py-1.5 rounded-xl bg-cyan-500/25 border border-cyan-400/50 hover:bg-cyan-500/40 text-cyan-100 text-xs font-bold cursor-pointer"
                 >
                   قراءة
                 </button>
@@ -454,10 +469,23 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                     e.stopPropagation();
                     onDownloadNovel(book);
                   }}
-                  className="py-1.5 rounded-xl bg-amber-500/25 border border-amber-400/50 hover:bg-amber-500/40 text-amber-100 text-xs font-bold cursor-pointer"
+                  className="flex-1 py-1.5 rounded-xl bg-amber-500/25 border border-amber-400/50 hover:bg-amber-500/40 text-amber-100 text-xs font-bold cursor-pointer"
                 >
                   تحميل
                 </button>
+                {onRemoveFromLibrary && (book.sourceNovelId || book.isPublished) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveFromLibrary(book.sourceNovelId ?? book.id);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 hover:bg-rose-500/35 text-rose-200 text-xs font-bold cursor-pointer"
+                    title="إزالة من مكتبتي"
+                  >
+                    إزالة
+                  </button>
+                )}
               </div>
             </div>
           );

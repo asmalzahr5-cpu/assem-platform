@@ -25,10 +25,21 @@ import {
 import { auth, testConnection } from '../../firebase';
 import type {
   AppSettings,
+  CallRingtoneId,
   InterfaceLayout,
+  NotificationSoundId,
   Novel,
+  ReaderFontFamilyId,
+  ReaderThemeId,
   SavedAccountProfile,
 } from '../../types';
+import {
+  CALL_RINGTONE_OPTIONS,
+  NOTIFICATION_SOUND_OPTIONS,
+  playCallRingtone,
+  playNotificationSound,
+  setAmbientSpaceSound,
+} from '../../utils/soundEngine';
 import { UserAvatar } from '../Artwork';
 
 interface SettingsPanelProps {
@@ -701,6 +712,116 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onChange={(v) => onUpdateSettings({ soundAlerts: v })}
               />
 
+              {/* Rich Notification & Community Sound Presets + Volume */}
+              <div className="rounded-2xl bg-slate-950/75 border border-cyan-400/30 p-4 space-y-3.5">
+                <div className="flex items-center gap-2">
+                  <Volume2 className="w-4 h-4 text-amber-300" />
+                  <h4 className="font-display font-extrabold text-xs sm:text-sm text-white">
+                    إعدادات أصوات الإشعارات والتنبيهات
+                  </h4>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <span className="text-xs text-sky-200 block">
+                      نغمة إشعارات الدردشة والرسائل
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={settings.notificationSound}
+                        onChange={(e) => {
+                          const id = e.target.value as NotificationSoundId;
+                          onUpdateSettings({ notificationSound: id });
+                          playNotificationSound(id, settings.alertVolume);
+                        }}
+                        className="flex-1 bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                      >
+                        {NOTIFICATION_SOUND_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label} — {opt.desc}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playNotificationSound(
+                            settings.notificationSound,
+                            settings.alertVolume
+                          )
+                        }
+                        className="btn-3d-cyan px-3 py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/55 text-cyan-100 text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        تجربة النغمة
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="text-xs text-sky-200 block">
+                      نغمة إشعارات المجتمع والروايات
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={settings.communitySound}
+                        onChange={(e) => {
+                          const id = e.target.value as NotificationSoundId;
+                          onUpdateSettings({ communitySound: id });
+                          playNotificationSound(id, settings.alertVolume);
+                        }}
+                        className="flex-1 bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                      >
+                        {NOTIFICATION_SOUND_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playNotificationSound(
+                            settings.communitySound,
+                            settings.alertVolume
+                          )
+                        }
+                        className="btn-3d-purple px-3 py-2 rounded-xl bg-purple-500/20 border border-purple-400/55 text-purple-100 text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        تجربة
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-sky-200 font-bold">
+                      مستوى صوت التنبيهات والرنين
+                    </span>
+                    <span className="text-amber-300 font-bold tabular-nums">
+                      {settings.alertVolume}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={settings.alertVolume}
+                    onChange={(e) =>
+                      onUpdateSettings({ alertVolume: Number(e.target.value) })
+                    }
+                    className="w-full accent-amber-400"
+                  />
+                </div>
+              </div>
+
+              <ToggleRow
+                title="أصوات التفاعل والنقر الذكي"
+                desc="تشغيل نقرة صوتية ناعمة عند فتح القوائم والتبديل بينها"
+                checked={settings.uiSoundsEnabled}
+                onChange={(v) => onUpdateSettings({ uiSoundsEnabled: v })}
+              />
+
               <ToggleRow
                 title="إشعارات المجتمع والمنشورات"
                 desc="متابعة الردود والإعجابات الجديدة في قسم التواصل الاجتماعي"
@@ -849,6 +970,57 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 checked={settings.autoEnableCamera}
                 onChange={(v) => onUpdateSettings({ autoEnableCamera: v })}
               />
+
+              {/* Call Ringtone & Dial Tone Controls */}
+              <div className="rounded-2xl bg-slate-950/75 border border-purple-400/35 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-display font-bold text-xs sm:text-sm text-white flex items-center gap-1.5">
+                    <Volume2 className="w-4 h-4 text-amber-300" />
+                    <span>نغمات رنين المكالمات الصوتية والفيديو</span>
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={settings.callRingtone}
+                    onChange={(e) => {
+                      const id = e.target.value as CallRingtoneId;
+                      onUpdateSettings({ callRingtone: id });
+                      playCallRingtone(id, settings.alertVolume);
+                    }}
+                    className="flex-1 min-w-[200px] bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-purple-400"
+                  >
+                    {CALL_RINGTONE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label} — {opt.desc}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      playCallRingtone(settings.callRingtone, settings.alertVolume)
+                    }
+                    className="btn-3d-gold px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
+                  >
+                    تجربة الرنين
+                  </button>
+                </div>
+
+                <ToggleRow
+                  title="تكرار رنين المكالمة الواردة حتى الرد"
+                  desc="إعادة تشغيل نغمة الرنين تلقائياً أثناء رنين المكالمة الواردة"
+                  checked={settings.ringtoneLoop}
+                  onChange={(v) => onUpdateSettings({ ringtoneLoop: v })}
+                />
+
+                <ToggleRow
+                  title="نغمة انتظار الاتصال الصادر (Dial Tone)"
+                  desc="تشغيل صوت انتظار متقطع عند الاتصال بعضو آخر حتى يرد"
+                  checked={settings.dialToneEnabled}
+                  onChange={(v) => onUpdateSettings({ dialToneEnabled: v })}
+                />
+              </div>
 
               {/* Live Hardware Self-Test */}
               <div className="rounded-xl bg-slate-950/75 border border-cyan-400/35 p-4 space-y-3">
@@ -1083,6 +1255,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onChange={(v) => onUpdateSettings({ starsEnabled: v })}
               />
 
+              <ToggleRow
+                title="الأجواء الصوتية الكونية الهادئة"
+                desc="تشغيل خلفية صوتية هادئة ومريحة أثناء التصفح والقراءة"
+                checked={settings.ambientSound}
+                onChange={(v) => {
+                  onUpdateSettings({ ambientSound: v });
+                  setAmbientSpaceSound(v, settings.alertVolume);
+                }}
+              />
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
                 <div className="space-y-2 p-3 rounded-xl bg-slate-900/75 border border-white/10">
                   <div className="flex justify-between text-xs">
@@ -1109,13 +1291,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <span className="text-xs text-sky-200 block">
                     نمط صفحة القارئ
                   </span>
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-4 gap-1.5">
                     {(
                       [
                         ['cosmic', 'كوني'],
                         ['obsidian', 'ليلي'],
                         ['parchment', 'ورقي'],
-                      ] as const
+                        ['emerald', 'زمردي'],
+                      ] as [ReaderThemeId, string][]
                     ).map(([rt, label]) => (
                       <button
                         key={rt}
@@ -1124,6 +1307,56 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
                           settings.readerTheme === rt
                             ? 'bg-amber-500/25 border-amber-400 text-white'
+                            : 'bg-slate-900 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 p-3 rounded-xl bg-slate-900/75 border border-white/10">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-sky-200">تباعد الأسطر في القراءة</span>
+                    <span className="text-amber-300 tabular-nums">
+                      {settings.readerLineHeight}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1.5}
+                    max={2.4}
+                    step={0.1}
+                    value={settings.readerLineHeight}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        readerLineHeight: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs text-sky-200 block">
+                    نوع خط قارئ الروايات والملفات
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['cairo', 'Cairo'],
+                        ['amiri', 'أميري الأدبي'],
+                        ['tajawal', 'Tajawal'],
+                      ] as [ReaderFontFamilyId, string][]
+                    ).map(([ff, label]) => (
+                      <button
+                        key={ff}
+                        type="button"
+                        onClick={() => onUpdateSettings({ readerFontFamily: ff })}
+                        className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                          settings.readerFontFamily === ff
+                            ? 'bg-cyan-500/25 border-cyan-400 text-white'
                             : 'bg-slate-900 border-white/10 text-slate-300'
                         }`}
                       >

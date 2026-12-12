@@ -37,7 +37,7 @@
     },
     "UserPrivateSettings": {
       "title": "UserPrivateSettings",
-      "description": "Owner-only detailed notification, privacy, audio/video, and theme preferences.",
+      "description": "Owner-only detailed notification, sound, reader, audio/video, and theme preferences.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
@@ -49,10 +49,19 @@
         "interfaceLayout": { "type": "string", "enum": ["cosmic", "whatsapp", "facebook"] },
         "towerDensity": { "type": "string", "enum": ["normal", "high"] },
         "readerFontSize": { "type": "number" },
-        "readerTheme": { "type": "string", "enum": ["cosmic", "obsidian", "parchment"] },
+        "readerTheme": { "type": "string", "enum": ["cosmic", "obsidian", "parchment", "emerald"] },
+        "readerLineHeight": { "type": "number" },
+        "readerFontFamily": { "type": "string", "enum": ["cairo", "amiri", "tajawal"] },
         "chatNotifications": { "type": "boolean" },
         "soundAlerts": { "type": "boolean" },
         "communityNotifications": { "type": "boolean" },
+        "notificationSound": { "type": "string", "maxLength": 40 },
+        "communitySound": { "type": "string", "maxLength": 40 },
+        "callRingtone": { "type": "string", "maxLength": 40 },
+        "alertVolume": { "type": "number" },
+        "ringtoneLoop": { "type": "boolean" },
+        "dialToneEnabled": { "type": "boolean" },
+        "uiSoundsEnabled": { "type": "boolean" },
         "enterToSend": { "type": "boolean" },
         "chatFontSize": { "type": "number" },
         "videoQuality": { "type": "string", "enum": ["low", "medium", "high"] },
@@ -185,9 +194,60 @@
       },
       "required": ["userId", "createdAt"]
     },
+    "PublishedNovel": {
+      "title": "PublishedNovel",
+      "description": "Public multi-chapter novel published for all platform members to read, comment, download, or save.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "gradeLabel": { "type": "string", "maxLength": 140 },
+        "tagline": { "type": "string", "maxLength": 240 },
+        "coverTheme": { "type": "string", "enum": ["phoenix", "cosmos", "hope", "portal"] },
+        "chapters": { "type": "array" },
+        "commentsCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "title", "coverTheme", "chapters", "createdAt"]
+    },
+    "NovelComment": {
+      "title": "NovelComment",
+      "description": "Reader comment under a published novel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "novelId": { "type": "string", "maxLength": 128 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorPhoto": { "type": "string", "maxLength": 120000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "novelId", "authorId", "authorName", "text", "createdAt"]
+    },
+    "SavedLibraryNovel": {
+      "title": "SavedLibraryNovel",
+      "description": "Novel explicitly saved into a user's private library.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "novelId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "author": { "type": "string", "maxLength": 80 },
+        "gradeLabel": { "type": "string", "maxLength": 140 },
+        "tagline": { "type": "string", "maxLength": 240 },
+        "coverTheme": { "type": "string", "enum": ["phoenix", "cosmos", "hope", "portal"] },
+        "chapters": { "type": "array" },
+        "sourceNovelId": { "type": "string", "maxLength": 128 },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "novelId", "title", "coverTheme", "chapters", "savedAt"]
+    },
     "UserNovel": {
       "title": "UserNovel",
-      "description": "Custom or imported novel saved by a user.",
+      "description": "Custom or imported novel created by a user in their personal library.",
       "type": "object",
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
@@ -208,9 +268,11 @@
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "minLength": 1, "maxLength": 160 },
-        "fileType": { "type": "string", "enum": ["book", "audio", "image", "video", "doc"] },
+        "fileType": { "type": "string", "enum": ["book", "audio", "image", "video", "doc", "pdf"] },
         "sizeLabel": { "type": "string", "maxLength": 32 },
         "previewText": { "type": "string", "maxLength": 300 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "blobKey": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "name", "fileType", "sizeLabel", "createdAt"]
@@ -260,6 +322,18 @@
     "/posts/{postId}/likes/{likeUserId}": {
       "schema": { "$ref": "#/entities/PostLike" },
       "description": "Per-user likes under a social post."
+    },
+    "/published_novels/{novelId}": {
+      "schema": { "$ref": "#/entities/PublishedNovel" },
+      "description": "Shared published novels visible to all signed-in users."
+    },
+    "/published_novels/{novelId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/NovelComment" },
+      "description": "Comments under any published novel (including built-in fantasy novels)."
+    },
+    "/users/{userId}/saved_novels/{novelId}": {
+      "schema": { "$ref": "#/entities/SavedLibraryNovel" },
+      "description": "Novels explicitly saved by the user into their personal Library."
     },
     "/users/{userId}/novels/{novelId}": {
       "schema": { "$ref": "#/entities/UserNovel" },

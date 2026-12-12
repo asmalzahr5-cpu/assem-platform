@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   BookOpen,
   Film,
+  FolderDown,
   Image as ImageIcon,
   Layers,
   Library,
@@ -10,6 +11,7 @@ import {
   Settings,
   Users,
   Video,
+  WifiOff,
 } from 'lucide-react';
 import type {
   AppMessage,
@@ -21,6 +23,7 @@ import type {
   InterfaceLayout,
   MediaFileItem,
   Novel,
+  NovelComment,
   RegisteredUser,
   SavedAccountProfile,
   SocialPost,
@@ -39,6 +42,9 @@ interface WhatsAppLayoutProps {
   authUser: { uid: string; displayName: string; photoUrl?: string } | null;
   settings: AppSettings;
   novels: Novel[];
+  publishedNovels?: Novel[];
+  savedNovelIds?: Set<string>;
+  novelComments?: NovelComment[];
   activeNovelId: string;
   activeChapterId: string;
   bookmarks: string[];
@@ -50,6 +56,7 @@ interface WhatsAppLayoutProps {
   chatThreads: DirectChatThread[];
   selectedChatPeerId: string | null;
   unreadDirectCount: number;
+  isOnline?: boolean;
   rtc: WebRTCCallController;
   onSelectChatPeer: (peerId: string) => void;
   onStartDirectCall: (peer: RegisteredUser, callType: CallType) => void;
@@ -57,8 +64,19 @@ interface WhatsAppLayoutProps {
   onSelectChapter: (chapterId: string) => void;
   onToggleBookmark: (chapterId: string) => void;
   onDownloadNovel: (novel: Novel) => void;
+  onSaveToLibrary?: (novel: Novel) => void;
+  onRemoveFromLibrary?: (novelId: string) => void;
+  onPublishNovel?: (data: {
+    title: string;
+    gradeLabel: string;
+    tagline: string;
+    coverTheme: CoverTheme;
+    chapters: { title: string; content: string }[];
+  }) => void | Promise<void>;
+  onAddNovelComment?: (novelId: string, text: string) => void | Promise<void>;
   onImportBookFile: (file: File) => void;
   onOpenPdfPicker?: () => void;
+  onOpenFile?: (file: MediaFileItem) => void;
   onCreateNovel: (data: {
     title: string;
     gradeLabel: string;
@@ -97,6 +115,7 @@ type WhatsAppTab =
   | 'videos'
   | 'novels'
   | 'library'
+  | 'files'
   | 'calls'
   | 'settings';
 
@@ -122,6 +141,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
     { id: 'videos', label: 'الفيديو', icon: Film },
     { id: 'novels', label: 'الروايات', icon: BookOpen },
     { id: 'library', label: 'المكتبة', icon: Library },
+    { id: 'files', label: 'الملفات', icon: FolderDown },
     { id: 'calls', label: 'المكالمات', icon: Phone },
     { id: 'settings', label: 'الإعدادات', icon: Settings },
   ];
@@ -160,6 +180,12 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
 
         {/* Quick Interface Switcher + Profile */}
         <div className="flex items-center gap-2 shrink-0">
+          {props.isOnline === false && (
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10.5px] font-bold">
+              <WifiOff className="w-3 h-3" />
+              <span>وضع عدم الاتصال</span>
+            </span>
+          )}
           <div className="hidden md:flex items-center gap-1 bg-[#111b21] border border-[#2a3942] rounded-xl p-1">
             <Layers className="w-3.5 h-3.5 text-[#00a884] mx-1.5" />
             {(
@@ -349,6 +375,9 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
             <NovelsShowcasePanel
               expanded
               novels={props.novels}
+              publishedNovels={props.publishedNovels}
+              savedNovelIds={props.savedNovelIds}
+              novelComments={props.novelComments}
               activeNovelId={props.activeNovelId}
               activeChapterId={props.activeChapterId}
               bookmarkedIds={props.bookmarks}
@@ -357,6 +386,10 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
               onSelectChapter={props.onSelectChapter}
               onToggleBookmark={props.onToggleBookmark}
               onDownloadNovel={props.onDownloadNovel}
+              onSaveToLibrary={props.onSaveToLibrary}
+              onRemoveFromLibrary={props.onRemoveFromLibrary}
+              onPublishNovel={props.onPublishNovel}
+              onAddNovelComment={props.onAddNovelComment}
               onUpdateReaderSettings={props.onUpdateSettings}
               onExpand={() => {}}
             />
@@ -375,8 +408,29 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
               onDownloadNovel={props.onDownloadNovel}
               onImportBookFile={props.onImportBookFile}
               onOpenPdfPicker={props.onOpenPdfPicker}
+              onBrowsePublished={() => setActiveTab('novels')}
+              onRemoveFromLibrary={props.onRemoveFromLibrary}
               onCreateNovel={props.onCreateNovel}
               onExpand={() => {}}
+            />
+          )}
+
+          {activeTab === 'files' && (
+            <DockWorkspaceModal
+              panelId="files"
+              files={props.files}
+              notifications={props.notifications}
+              messages={props.messages}
+              settings={props.settings}
+              currentUid={props.authUser?.uid ?? ''}
+              registeredUsers={props.registeredUsers}
+              rtc={props.rtc}
+              onUploadFile={props.onUploadFile}
+              onOpenPdfPicker={props.onOpenPdfPicker}
+              onOpenFile={props.onOpenFile}
+              onDeleteFile={props.onDeleteFile}
+              onMarkAllRead={props.onMarkAllRead}
+              onReplyMessage={props.onReplyMessage}
             />
           )}
 
@@ -418,6 +472,8 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                 registeredUsers={props.registeredUsers}
                 rtc={props.rtc}
                 onUploadFile={props.onUploadFile}
+                onOpenPdfPicker={props.onOpenPdfPicker}
+                onOpenFile={props.onOpenFile}
                 onDeleteFile={props.onDeleteFile}
                 onMarkAllRead={props.onMarkAllRead}
                 onReplyMessage={props.onReplyMessage}

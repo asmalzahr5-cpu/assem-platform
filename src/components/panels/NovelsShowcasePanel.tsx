@@ -11,13 +11,30 @@ import {
   ChevronRight,
   Type,
   Check,
+  Plus,
+  Send,
+  MessageSquare,
+  Sparkles,
+  BookmarkPlus,
+  BookmarkCheck,
+  X,
 } from 'lucide-react';
-import type { AppSettings, Novel } from '../../types';
-import { BookCoverArt } from '../Artwork';
+import type {
+  AppSettings,
+  CoverTheme,
+  Novel,
+  NovelComment,
+  ReaderFontFamilyId,
+  ReaderThemeId,
+} from '../../types';
+import { BookCoverArt, UserAvatar } from '../Artwork';
 import { loadLocalPdfUrl } from '../../utils/mediaStorage';
 
 interface NovelsShowcasePanelProps {
   novels: Novel[];
+  publishedNovels?: Novel[];
+  savedNovelIds?: Set<string>;
+  novelComments?: NovelComment[];
   activeNovelId: string;
   activeChapterId: string;
   bookmarkedIds: string[];
@@ -26,6 +43,16 @@ interface NovelsShowcasePanelProps {
   onSelectChapter: (chapterId: string) => void;
   onToggleBookmark: (chapterId: string) => void;
   onDownloadNovel: (novel: Novel) => void;
+  onSaveToLibrary?: (novel: Novel) => void;
+  onRemoveFromLibrary?: (novelId: string) => void;
+  onPublishNovel?: (data: {
+    title: string;
+    gradeLabel: string;
+    tagline: string;
+    coverTheme: CoverTheme;
+    chapters: { title: string; content: string }[];
+  }) => void | Promise<void>;
+  onAddNovelComment?: (novelId: string, text: string) => void | Promise<void>;
   onUpdateReaderSettings: (patch: Partial<AppSettings>) => void;
   onExpand: () => void;
   expanded?: boolean;
@@ -33,6 +60,9 @@ interface NovelsShowcasePanelProps {
 
 export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   novels,
+  publishedNovels = [],
+  savedNovelIds = new Set<string>(),
+  novelComments = [],
   activeNovelId,
   activeChapterId,
   bookmarkedIds,
@@ -41,6 +71,10 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   onSelectChapter,
   onToggleBookmark,
   onDownloadNovel,
+  onSaveToLibrary,
+  onRemoveFromLibrary,
+  onPublishNovel,
+  onAddNovelComment,
   onUpdateReaderSettings,
   onExpand,
   expanded = false,
@@ -48,16 +82,53 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [catalogMode, setCatalogMode] = useState<'published' | 'library'>('published');
+  const [showPublishComposer, setShowPublishComposer] = useState(false);
+  const [commentText, setCommentText] = useState('');
+  const [publishing, setPublishing] = useState(false);
 
-  const activeIndex = Math.max(
-    0,
-    novels.findIndex((n) => n.id === activeNovelId)
-  );
-  const novel = novels[activeIndex] ?? novels[0];
-  const chapters = novel.chapters;
+  // Publish Novel Form State
+  const [pubTitle, setPubTitle] = useState('');
+  const [pubGenre, setPubGenre] = useState('فانتازيا وخيال');
+  const [pubTagline, setPubTagline] = useState('');
+  const [pubCoverTheme, setPubCoverTheme] = useState<CoverTheme>('phoenix');
+  const [pubChapters, setPubChapters] = useState<{ title: string; content: string }[]>([
+    { title: 'الفصل الأول: البداية', content: '' },
+  ]);
+
+  const allDisplayNovels = React.useMemo(() => {
+    const map = new Map<string, Novel>();
+    [...publishedNovels, ...novels].forEach((n) => {
+      if (!map.has(n.id)) map.set(n.id, n);
+    });
+    return Array.from(map.values());
+  }, [publishedNovels, novels]);
+
+  const catalogList =
+    catalogMode === 'published' && publishedNovels.length > 0
+      ? publishedNovels
+      : novels;
+
+  const novel =
+    allDisplayNovels.find((n) => n.id === activeNovelId) ??
+    catalogList[0] ??
+    novels[0];
+  const chapters = novel?.chapters ?? [];
   const activeChapter =
     chapters.find((c) => c.id === activeChapterId) ?? chapters[0];
   const chapterIndex = chapters.findIndex((c) => c.id === activeChapter?.id);
+
+  const compactNovels = publishedNovels.length > 0 ? publishedNovels : novels;
+  const compactNovel =
+    compactNovels.find((n) => n.id === activeNovelId) ??
+    allDisplayNovels.find((n) => n.id === activeNovelId) ??
+    compactNovels[0];
+
+  useEffect(() => {
+    if (novel?.isPublished) {
+      setCatalogMode('published');
+    }
+  }, [novel?.id, novel?.isPublished]);
 
   useEffect(() => {
     let active = true;
@@ -80,7 +151,11 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
     };
   }, [expanded, novel?.id, novel?.isPdf, novel?.pdfBlobKey]);
 
-  if (!expanded) {
+  const isSavedInLibrary = Boolean(
+    novel && (savedNovelIds.has(novel.id) || novels.some((ln) => ln.id === novel.id || ln.sourceNovelId === novel.id))
+  );
+
+  if (!expanded && compactNovel) {
     return (
       <div
         onDoubleClick={onExpand}
@@ -94,7 +169,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
             e.stopPropagation();
             onExpand();
           }}
-          aria-label="تكبير الروايات وفصولها"
+          aria-label="تكبير الروايات المنشورة"
           title="تكبير القائمة"
           className="absolute top-2.5 left-2.5 z-20 w-7 h-7 rounded-lg bg-slate-900/75 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 flex items-center justify-center opacity-80 group-hover:opacity-100 transition-all cursor-pointer"
         >
@@ -103,43 +178,43 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
 
         {/* Main Content Matching Screenshot */}
         <div className="flex flex-row-reverse items-center gap-3.5 sm:gap-4 flex-1">
-          {/* Left 3D Tilted Book Cover (visually left in RTL flex-row-reverse) */}
+          {/* Left 3D Tilted Book Cover */}
           <div
             onClick={(e) => {
               e.stopPropagation();
+              onSelectNovel(compactNovel.id);
               onExpand();
             }}
             className="w-[108px] sm:w-[126px] md:w-[138px] aspect-[180/250] shrink-0 book-3d-hero"
           >
             <BookCoverArt
-              theme={novel.coverTheme}
-              title={novel.title}
+              theme={compactNovel.coverTheme}
+              title={compactNovel.title}
               className="w-full h-full"
             />
           </div>
 
           {/* Right Literary Info */}
           <div className="flex-1 min-w-0 flex flex-col items-start text-right space-y-2 py-1">
-            {/* Top Header Pill */}
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/80 border border-amber-400/45 shadow-[0_0_12px_rgba(251,191,36,0.2)]">
               <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span className="font-display font-bold text-xs text-amber-100 whitespace-nowrap">
-                الروايات وفصولها
+                الروايات المنشورة ({compactNovels.length})
               </span>
             </div>
 
-            <div>
-              <h3 className="font-display font-extrabold text-xl sm:text-2xl text-white leading-tight drop-shadow-[0_2px_10px_rgba(56,189,248,0.45)]">
-                {novel.title}
+            <div className="min-w-0 w-full">
+              <h3 className="font-display font-extrabold text-xl sm:text-2xl text-white leading-tight truncate drop-shadow-[0_2px_10px_rgba(56,189,248,0.45)]">
+                {compactNovel.title}
               </h3>
               <p className="text-xs sm:text-sm text-sky-200/85 mt-0.5 truncate">
-                {novel.gradeLabel}
+                {compactNovel.author} • {compactNovel.chapters.length} فصول
               </p>
             </div>
 
             <div className="w-full border-t border-cyan-400/20 pt-2 flex items-center gap-2 text-xs sm:text-sm text-amber-100/90">
               <Feather className="w-4 h-4 text-amber-300 shrink-0" />
-              <span className="truncate">{novel.tagline}</span>
+              <span className="truncate">{compactNovel.tagline}</span>
             </div>
 
             {/* Action Buttons Row */}
@@ -148,6 +223,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
+                  onSelectNovel(compactNovel.id);
                   onExpand();
                 }}
                 className="shimmer-sweep btn-3d-gold flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-display font-bold text-xs sm:text-sm transition-transform cursor-pointer whitespace-nowrap"
@@ -160,7 +236,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onDownloadNovel(novel);
+                  onDownloadNovel(compactNovel);
                 }}
                 aria-label="تحميل الرواية"
                 title="تحميل الرواية"
@@ -168,6 +244,31 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
               >
                 <Download className="w-3.5 h-3.5" />
               </button>
+
+              {onSaveToLibrary && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (!savedNovelIds.has(compactNovel.id)) {
+                      onSaveToLibrary(compactNovel);
+                    }
+                  }}
+                  aria-label="حفظ في مكتبتي"
+                  title={savedNovelIds.has(compactNovel.id) ? 'محفوظة في مكتبتك' : 'حفظ في مكتبتي'}
+                  className={`w-8 h-8 rounded-full border-2 flex items-center justify-center transition-colors cursor-pointer ${
+                    savedNovelIds.has(compactNovel.id)
+                      ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
+                      : 'bg-slate-900/90 hover:bg-emerald-500/20 border-emerald-400/55 text-emerald-200'
+                  }`}
+                >
+                  {savedNovelIds.has(compactNovel.id) ? (
+                    <BookmarkCheck className="w-3.5 h-3.5" />
+                  ) : (
+                    <BookmarkPlus className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              )}
 
               <div className="relative">
                 <button
@@ -184,17 +285,18 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                 {menuOpen && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="absolute left-0 bottom-10 z-30 w-40 rounded-xl bg-slate-950/95 border border-cyan-400/40 p-1.5 shadow-xl text-xs space-y-1"
+                    className="absolute left-0 bottom-10 z-30 w-44 rounded-xl bg-slate-950/95 border border-cyan-400/40 p-1.5 shadow-xl text-xs space-y-1"
                   >
                     <button
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
+                        onSelectNovel(compactNovel.id);
                         onExpand();
                       }}
                       className="w-full text-right px-2.5 py-1.5 rounded-lg hover:bg-cyan-500/20 text-cyan-100 cursor-pointer"
                     >
-                      فتح القارئ الكامل
+                      تصفح ونشر الروايات
                     </button>
                     <button
                       type="button"
@@ -214,7 +316,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
 
               {copiedNotice && (
                 <span className="text-[11px] text-emerald-300 flex items-center gap-1">
-                  <Check className="w-3 h-3" /> تم النسخ
+                  <Check className="w-3 h-3" /> تم
                 </span>
               )}
             </div>
@@ -222,9 +324,9 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
         </div>
 
         {/* Bottom Pagination Dots */}
-        <div className="flex items-center justify-center gap-2 pt-2.5">
-          {novels.map((item) => {
-            const active = item.id === novel.id;
+        <div className="flex items-center justify-center gap-1.5 pt-2.5 overflow-x-auto">
+          {compactNovels.slice(0, 8).map((item) => {
+            const active = item.id === compactNovel.id;
             return (
               <button
                 key={item.id}
@@ -234,10 +336,10 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                   e.stopPropagation();
                   onSelectNovel(item.id);
                 }}
-                className={`rounded-full transition-all cursor-pointer ${
+                className={`rounded-full transition-all cursor-pointer shrink-0 ${
                   active
                     ? 'w-3 h-3 bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.9)]'
-                    : 'w-2.5 h-2.5 bg-slate-400/40 hover:bg-cyan-300/70'
+                    : 'w-2 h-2 bg-slate-400/40 hover:bg-cyan-300/70'
                 }`}
               />
             );
@@ -247,287 +349,688 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
     );
   }
 
-  // EXPANDED FULLSCREEN CHAPTER READER
+  // EXPANDED FULLSCREEN CHAPTER READER & PUBLISHED NOVELS PLATFORM
   const readerSurface =
     settings.readerTheme === 'parchment'
       ? 'bg-[#f8f1e3] text-slate-900 border-amber-500/40'
       : settings.readerTheme === 'obsidian'
       ? 'bg-slate-950/95 text-slate-100 border-slate-700'
+      : settings.readerTheme === 'emerald'
+      ? 'bg-[#071f1a]/95 text-emerald-50 border-emerald-400/35'
       : 'bg-slate-900/70 text-slate-100 border-cyan-400/30';
 
+  const readerFontCss =
+    settings.readerFontFamily === 'amiri'
+      ? "'Amiri', Georgia, serif"
+      : settings.readerFontFamily === 'tajawal'
+      ? "'Tajawal', sans-serif"
+      : "'Cairo', sans-serif";
+
   const isBookmarked = activeChapter && bookmarkedIds.includes(activeChapter.id);
+
+  const handlePublishSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onPublishNovel || !pubTitle.trim()) return;
+    const validChapters = pubChapters
+      .map((c, idx) => ({
+        title: c.title.trim() || `الفصل ${idx + 1}`,
+        content: c.content.trim(),
+      }))
+      .filter((c) => c.content.length > 0);
+    if (validChapters.length === 0) return;
+    setPublishing(true);
+    try {
+      await onPublishNovel({
+        title: pubTitle.trim(),
+        gradeLabel: pubGenre.trim() || 'فانتازيا وخيال',
+        tagline: pubTagline.trim() || 'رواية منشورة على منصة عاصم',
+        coverTheme: pubCoverTheme,
+        chapters: validChapters,
+      });
+      setPubTitle('');
+      setPubTagline('');
+      setPubChapters([{ title: 'الفصل الأول: البداية', content: '' }]);
+      setShowPublishComposer(false);
+      setCatalogMode('published');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleCommentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = commentText.trim();
+    if (!clean || !novel || !onAddNovelComment) return;
+    setCommentText('');
+    await onAddNovelComment(novel.id, clean);
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 h-full">
       {/* Novels & Chapters Sidebar */}
       <div className="lg:col-span-4 space-y-4">
-        <div className="rounded-2xl bg-slate-950/65 border border-cyan-400/25 p-4">
-          <h3 className="font-display font-bold text-sm text-cyan-200 mb-3">
-            الروايات المتوفرة
-          </h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5">
-            {novels.map((item) => {
-              const selected = item.id === novel.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectNovel(item.id)}
-                  className={`flex items-center gap-2.5 p-2 rounded-xl border text-right transition-all cursor-pointer ${
-                    selected
-                      ? 'bg-cyan-500/20 border-amber-400/70 shadow-[0_0_16px_rgba(251,191,36,0.25)]'
-                      : 'bg-slate-900/60 border-white/10 hover:border-cyan-400/40'
-                  }`}
-                >
-                  <div className="w-10 h-14 shrink-0">
-                    <BookCoverArt
-                      theme={item.coverTheme}
-                      title={item.title}
-                      className="w-full h-full"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="font-display font-bold text-xs text-white truncate">
-                      {item.title}
-                    </p>
-                    <p className="text-[11px] text-sky-300/75 truncate">
-                      {item.chapters.length} فصول
-                    </p>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="rounded-2xl bg-slate-950/65 border border-purple-400/25 p-4">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-display font-bold text-sm text-purple-200">
-              فصول «{novel.title}»
-            </h3>
-            <button
-              type="button"
-              onClick={() => onDownloadNovel(novel)}
-              className="flex items-center gap-1 text-xs text-amber-300 hover:text-amber-200 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>تحميل</span>
-            </button>
-          </div>
-          <div className="space-y-2">
-            {chapters.map((ch) => {
-              const active = ch.id === activeChapter?.id;
-              const marked = bookmarkedIds.includes(ch.id);
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => onSelectChapter(ch.id)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-right transition-all cursor-pointer ${
-                    active
-                      ? 'bg-gradient-to-l from-amber-500/25 to-cyan-500/15 border-amber-400/70 text-white'
-                      : 'bg-slate-900/50 border-white/10 hover:border-cyan-400/35 text-slate-300'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="font-display font-bold text-xs sm:text-sm truncate">
-                      {ch.title}
-                    </p>
-                    <p className="text-[11px] opacity-70">
-                      وقت القراءة: {ch.readMinutes} دقائق
-                    </p>
-                  </div>
-                  {marked && (
-                    <Bookmark className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Main Immersive Reader Area */}
-      <div className="lg:col-span-8 flex flex-col gap-4">
-        {/* Reader Controls Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-950/75 border border-cyan-400/25 px-4 py-3">
-          <div className="flex items-center gap-3">
-            <span className="font-display font-bold text-sm text-amber-300">
-              {novel.title}
-            </span>
-            <span className="text-slate-500">•</span>
-            <span className="text-xs text-sky-200">{novel.author}</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Font Size Controls */}
-            <div className="flex items-center gap-1 bg-slate-900/90 border border-white/10 rounded-lg px-2 py-1">
-              <Type className="w-3.5 h-3.5 text-cyan-300" />
+        {/* Catalog Header + Publish Button */}
+        <div className="rounded-2xl bg-slate-950/75 border border-cyan-400/30 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl bg-slate-900 p-1 border border-white/10 text-xs">
               <button
                 type="button"
-                onClick={() =>
-                  onUpdateReaderSettings({
-                    readerFontSize: Math.max(15, settings.readerFontSize - 2),
-                  })
-                }
-                className="px-1.5 text-xs hover:text-cyan-300 cursor-pointer"
+                onClick={() => setCatalogMode('published')}
+                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
+                  catalogMode === 'published'
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
               >
-                -
+                المنشورة ({publishedNovels.length})
               </button>
-              <span className="text-xs tabular-nums px-1">
-                {settings.readerFontSize}
-              </span>
               <button
                 type="button"
-                onClick={() =>
-                  onUpdateReaderSettings({
-                    readerFontSize: Math.min(28, settings.readerFontSize + 2),
-                  })
-                }
-                className="px-1.5 text-xs hover:text-cyan-300 cursor-pointer"
+                onClick={() => setCatalogMode('library')}
+                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
+                  catalogMode === 'library'
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'text-slate-300 hover:text-white'
+                }`}
               >
-                +
+                مكتبتي ({novels.length})
               </button>
             </div>
 
-            {/* Theme Switcher */}
-            <div className="flex items-center gap-1 bg-slate-900/90 border border-white/10 rounded-lg p-1 text-xs">
-              {(
-                [
-                  ['cosmic', 'كوني'],
-                  ['obsidian', 'ليلي'],
-                  ['parchment', 'ورقي'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => onUpdateReaderSettings({ readerTheme: key })}
-                  className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
-                    settings.readerTheme === key
-                      ? 'bg-cyan-500/30 text-white'
-                      : 'text-slate-400 hover:text-white'
+            {onPublishNovel && (
+              <button
+                type="button"
+                onClick={() => setShowPublishComposer((v) => !v)}
+                className="btn-3d-gold flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 font-display font-black text-xs cursor-pointer"
+              >
+                {showPublishComposer ? (
+                  <>
+                    <X className="w-3.5 h-3.5" />
+                    <span>إلغاء</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>نشر رواية للجميع</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          <p className="text-[11px] text-sky-200/80 leading-relaxed">
+            {catalogMode === 'published'
+              ? 'الروايات المنشورة هنا متاحة لكل مستخدم للقراءة المباشرة، التعليق، التحميل، أو الحفظ في مكتبتك الخاصة.'
+              : 'هذه رواياتك المحفوظة أو المضافة في مكتبتك الشخصية فقط.'}
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 max-h-[340px] overflow-y-auto cosmic-scroll pr-0.5">
+            {catalogList.map((item) => {
+              const selected = item.id === novel?.id;
+              const itemSaved = savedNovelIds.has(item.id);
+              return (
+                <div
+                  key={item.id}
+                  onClick={() => onSelectNovel(item.id)}
+                  className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                    selected
+                      ? 'bg-cyan-500/20 border-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.25)]'
+                      : 'bg-slate-900/65 border-white/10 hover:border-cyan-400/45'
                   }`}
                 >
-                  {label}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-10 h-14 shrink-0">
+                      <BookCoverArt
+                        theme={item.coverTheme}
+                        title={item.title}
+                        className="w-full h-full"
+                      />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="font-display font-bold text-xs text-white truncate">
+                          {item.title}
+                        </p>
+                        {item.isPublished && (
+                          <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-[11px] text-sky-300/85 truncate">
+                        {item.author} • {item.chapters.length} فصول
+                      </p>
+                      {itemSaved && catalogMode === 'published' && (
+                        <span className="text-[10px] font-bold text-emerald-300">
+                          ✓ محفوظة في مكتبتك
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Chapters of Selected Novel */}
+        {novel && (
+          <div className="rounded-2xl bg-slate-950/65 border border-purple-400/25 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="font-display font-bold text-sm text-purple-200 truncate">
+                فصول «{novel.title}»
+              </h3>
+              <div className="flex items-center gap-2">
+                {onSaveToLibrary && novel.isPublished && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      isSavedInLibrary
+                        ? onRemoveFromLibrary?.(novel.id)
+                        : onSaveToLibrary(novel)
+                    }
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                      isSavedInLibrary
+                        ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-200'
+                        : 'bg-slate-900 border-cyan-400/45 text-cyan-200 hover:bg-cyan-500/20'
+                    }`}
+                  >
+                    {isSavedInLibrary ? (
+                      <>
+                        <BookmarkCheck className="w-3.5 h-3.5" />
+                        <span>محفوظة في المكتبة</span>
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkPlus className="w-3.5 h-3.5" />
+                        <span>حفظ في مكتبتي</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onDownloadNovel(novel)}
+                  className="flex items-center gap-1 text-xs text-amber-300 hover:text-amber-200 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>تحميل</span>
                 </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 max-h-60 overflow-y-auto cosmic-scroll">
+              {chapters.map((ch) => {
+                const active = ch.id === activeChapter?.id;
+                const marked = bookmarkedIds.includes(ch.id);
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => onSelectChapter(ch.id)}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                      active
+                        ? 'bg-gradient-to-l from-amber-500/25 to-cyan-500/15 border-amber-400/70 text-white'
+                        : 'bg-slate-900/50 border-white/10 hover:border-cyan-400/35 text-slate-300'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-display font-bold text-xs sm:text-sm truncate">
+                        {ch.title}
+                      </p>
+                      <p className="text-[11px] opacity-70">
+                        وقت القراءة: {ch.readMinutes} دقائق
+                      </p>
+                    </div>
+                    {marked && (
+                      <Bookmark className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Main Immersive Reader Area / Publish Composer */}
+      <div className="lg:col-span-8 flex flex-col gap-4">
+        {showPublishComposer && onPublishNovel ? (
+          <form
+            onSubmit={(e) => void handlePublishSubmit(e)}
+            className="rounded-2xl bg-slate-950/85 border-2 border-amber-400/50 p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div>
+                <h3 className="font-display font-black text-lg text-amber-200">
+                  نشر رواية جديدة لجميع أعضاء المنصة
+                </h3>
+                <p className="text-xs text-sky-200/80">
+                  تظهر فوراً في قائمة الروايات المنشورة للجميع وفي البحث العام (ولا تضاف لمكتبتك إلا عند حفظها)
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                required
+                value={pubTitle}
+                onChange={(e) => setPubTitle(e.target.value)}
+                placeholder="عنوان الرواية..."
+                className="bg-slate-900 border border-white/15 rounded-xl px-3.5 py-2 text-sm text-white outline-none focus:border-amber-300"
+              />
+              <input
+                type="text"
+                value={pubGenre}
+                onChange={(e) => setPubGenre(e.target.value)}
+                placeholder="التصنيف الأدبي..."
+                className="bg-slate-900 border border-white/15 rounded-xl px-3.5 py-2 text-sm text-white outline-none focus:border-amber-300"
+              />
+              <select
+                value={pubCoverTheme}
+                onChange={(e) => setPubCoverTheme(e.target.value as CoverTheme)}
+                className="bg-slate-900 border border-white/15 rounded-xl px-3.5 py-2 text-sm text-white outline-none focus:border-amber-300"
+              >
+                <option value="phoenix">غلاف العنقاء الناري</option>
+                <option value="cosmos">غلاف أسرار الكون</option>
+                <option value="hope">غلاف رحلة الأمل</option>
+                <option value="portal">غلاف البوابة الزرقاء</option>
+              </select>
+            </div>
+
+            <input
+              type="text"
+              value={pubTagline}
+              onChange={(e) => setPubTagline(e.target.value)}
+              placeholder="اقتباس أو نبذة قصيرة جذابة عن الرواية..."
+              className="w-full bg-slate-900 border border-white/15 rounded-xl px-3.5 py-2 text-sm text-white outline-none focus:border-amber-300"
+            />
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-display font-bold text-xs text-cyan-200">
+                  فصول الرواية ({pubChapters.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPubChapters((prev) => [
+                      ...prev,
+                      { title: `الفصل ${prev.length + 1}`, content: '' },
+                    ])
+                  }
+                  className="flex items-center gap-1 px-3 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/50 text-cyan-100 text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إضافة فصل آخر</span>
+                </button>
+              </div>
+
+              {pubChapters.map((ch, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-xl bg-slate-900/75 border border-white/10 p-3 space-y-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={ch.title}
+                      onChange={(e) =>
+                        setPubChapters((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, title: e.target.value } : item
+                          )
+                        )
+                      }
+                      placeholder={`عنوان الفصل ${idx + 1}`}
+                      className="flex-1 bg-slate-950 border border-white/15 rounded-lg px-3 py-1.5 text-xs font-bold text-white outline-none focus:border-cyan-400"
+                    />
+                    {pubChapters.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPubChapters((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="px-2 py-1 rounded-lg bg-rose-500/20 text-rose-200 text-xs cursor-pointer"
+                      >
+                        حذف
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    rows={4}
+                    required
+                    value={ch.content}
+                    onChange={(e) =>
+                      setPubChapters((prev) =>
+                        prev.map((item, i) =>
+                          i === idx ? { ...item, content: e.target.value } : item
+                        )
+                      )
+                    }
+                    placeholder="اكتب أحداث هذا الفصل بالتفصيل..."
+                    className="w-full bg-slate-950 border border-white/15 rounded-lg p-3 text-sm text-white outline-none focus:border-cyan-400 resize-y"
+                  />
+                </div>
               ))}
             </div>
 
-            {/* Bookmark */}
-            {activeChapter && (
+            <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => onToggleBookmark(activeChapter.id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
-                  isBookmarked
-                    ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                    : 'bg-slate-900/80 border-white/15 text-slate-300 hover:border-amber-400/50'
-                }`}
+                onClick={() => setShowPublishComposer(false)}
+                className="px-4 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs font-bold text-slate-300 cursor-pointer"
               >
-                <Bookmark
-                  className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-amber-400' : ''}`}
-                />
-                <span>{isBookmarked ? 'محفوظ' : 'حفظ العلامة'}</span>
+                إلغاء
               </button>
-            )}
-          </div>
-        </div>
-
-        {/* PDF Interactive Reader OR Chapter Reading Paper */}
-        {novel.isPdf ? (
-          <div className="flex-1 rounded-2xl border border-cyan-400/35 bg-slate-950/85 p-3 sm:p-4 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
-              <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-200">
-                <FileText className="w-4 h-4 text-rose-300" />
-                <span>عارض ملف PDF: {novel.pdfFileName || novel.title}</span>
-              </div>
-              {pdfUrl && (
-                <a
-                  href={pdfUrl}
-                  download={novel.pdfFileName || `${novel.title}.pdf`}
-                  className="btn-3d-gold px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>تنزيل / حفظ PDF</span>
-                </a>
-              )}
+              <button
+                type="submit"
+                disabled={publishing}
+                className="btn-3d-gold px-6 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-display font-black text-sm cursor-pointer disabled:opacity-55"
+              >
+                {publishing ? 'جاري النشر...' : 'نشر الرواية للجميع'}
+              </button>
             </div>
-
-            {pdfUrl ? (
-              <iframe
-                src={pdfUrl}
-                title={novel.title}
-                className="w-full h-[64vh] min-h-[420px] rounded-xl bg-white border border-white/15"
-              />
-            ) : (
-              <div className="flex-1 min-h-[300px] flex flex-col items-center justify-center text-center p-6 space-y-3">
-                <FileText className="w-10 h-10 text-cyan-300 opacity-80" />
-                <p className="font-display font-bold text-sm text-white">
-                  ملف PDF محفوظ محلياً على هذا الجهاز
-                </p>
-                <p className="text-xs text-slate-300 max-w-md">
-                  إذا لم يظهر المحتوى تلقائياً، أعد اختيار الملف من تخزين الهاتف عبر زر «رفع ملف PDF» في المكتبة.
-                </p>
-              </div>
-            )}
-          </div>
+          </form>
         ) : (
-          activeChapter && (
-            <div
-              className={`flex-1 rounded-2xl border p-6 sm:p-8 shadow-inner transition-colors ${readerSurface}`}
-            >
-              <div className="max-w-3xl mx-auto space-y-6">
-                <div className="border-b border-current/15 pb-4">
-                  <p className="text-xs opacity-70 mb-1">{novel.gradeLabel}</p>
-                  <h3 className="font-display font-extrabold text-2xl sm:text-3xl">
-                    {activeChapter.title}
-                  </h3>
-                </div>
-
-                <div
-                  className="space-y-5 leading-loose"
-                  style={{ fontSize: `${settings.readerFontSize}px` }}
-                >
-                  {activeChapter.content.map((para, idx) => (
-                    <p key={idx}>{para}</p>
-                  ))}
-                </div>
-
-                {/* Next / Prev Chapter Controls */}
-                <div className="flex items-center justify-between pt-6 border-t border-current/15">
-                  <button
-                    type="button"
-                    disabled={chapterIndex <= 0}
-                    onClick={() =>
-                      chapterIndex > 0 &&
-                      onSelectChapter(chapters[chapterIndex - 1].id)
-                    }
-                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-sm font-semibold disabled:opacity-35 cursor-pointer"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                    <span>الفصل السابق</span>
-                  </button>
-
-                  <span className="text-xs opacity-75 tabular-nums">
-                    {chapterIndex + 1} / {chapters.length}
+          novel && (
+            <>
+              {/* Reader Controls Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-950/75 border border-cyan-400/25 px-4 py-3">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <span className="font-display font-bold text-sm text-amber-300">
+                    {novel.title}
                   </span>
+                  <span className="text-slate-500">•</span>
+                  <span className="text-xs text-sky-200">{novel.author}</span>
+                </div>
 
-                  <button
-                    type="button"
-                    disabled={chapterIndex >= chapters.length - 1}
-                    onClick={() =>
-                      chapterIndex < chapters.length - 1 &&
-                      onSelectChapter(chapters[chapterIndex + 1].id)
+                <div className="flex flex-wrap items-center gap-2">
+                  {onSaveToLibrary && novel.isPublished && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isSavedInLibrary
+                          ? onRemoveFromLibrary?.(novel.id)
+                          : onSaveToLibrary(novel)
+                      }
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                        isSavedInLibrary
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                          : 'bg-cyan-500/20 border-cyan-400/60 text-cyan-100 hover:bg-cyan-500/35'
+                      }`}
+                    >
+                      {isSavedInLibrary ? (
+                        <>
+                          <BookmarkCheck className="w-3.5 h-3.5" />
+                          <span>محفوظة بمكتبتك</span>
+                        </>
+                      ) : (
+                        <>
+                          <BookmarkPlus className="w-3.5 h-3.5" />
+                          <span>حفظ في مكتبتي</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  {/* Font Size Controls */}
+                  <div className="flex items-center gap-1 bg-slate-900/90 border border-white/10 rounded-lg px-2 py-1">
+                    <Type className="w-3.5 h-3.5 text-cyan-300" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateReaderSettings({
+                          readerFontSize: Math.max(14, settings.readerFontSize - 2),
+                        })
+                      }
+                      className="px-1.5 text-xs hover:text-cyan-300 cursor-pointer"
+                    >
+                      -
+                    </button>
+                    <span className="text-xs tabular-nums px-1">
+                      {settings.readerFontSize}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateReaderSettings({
+                          readerFontSize: Math.min(32, settings.readerFontSize + 2),
+                        })
+                      }
+                      className="px-1.5 text-xs hover:text-cyan-300 cursor-pointer"
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  {/* Font Family Selector */}
+                  <select
+                    value={settings.readerFontFamily}
+                    onChange={(e) =>
+                      onUpdateReaderSettings({
+                        readerFontFamily: e.target.value as ReaderFontFamilyId,
+                      })
                     }
-                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500/25 border border-amber-400/50 text-sm font-semibold disabled:opacity-35 cursor-pointer"
+                    aria-label="نوع خط القراءة"
+                    className="bg-slate-900/90 border border-white/10 rounded-lg px-2 py-1 text-xs text-white outline-none"
                   >
-                    <span>الفصل التالي</span>
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
+                    <option value="cairo">Cairo</option>
+                    <option value="amiri">أميري</option>
+                    <option value="tajawal">Tajawal</option>
+                  </select>
+
+                  {/* Theme Switcher */}
+                  <div className="flex items-center gap-1 bg-slate-900/90 border border-white/10 rounded-lg p-1 text-xs">
+                    {(
+                      [
+                        ['cosmic', 'كوني'],
+                        ['obsidian', 'ليلي'],
+                        ['parchment', 'ورقي'],
+                        ['emerald', 'زمردي'],
+                      ] as [ReaderThemeId, string][]
+                    ).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => onUpdateReaderSettings({ readerTheme: key })}
+                        className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
+                          settings.readerTheme === key
+                            ? 'bg-cyan-500/30 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Bookmark */}
+                  {activeChapter && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleBookmark(activeChapter.id)}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                        isBookmarked
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-slate-900/80 border-white/15 text-slate-300 hover:border-amber-400/50'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-3.5 h-3.5 ${isBookmarked ? 'fill-amber-400' : ''}`}
+                      />
+                      <span>{isBookmarked ? 'محفوظ' : 'علامة'}</span>
+                    </button>
+                  )}
                 </div>
               </div>
-            </div>
+
+              {/* PDF Interactive Reader OR Chapter Reading Paper */}
+              {novel.isPdf ? (
+                <div className="flex-1 rounded-2xl border border-cyan-400/35 bg-slate-950/85 p-3 sm:p-4 flex flex-col gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-200">
+                      <FileText className="w-4 h-4 text-rose-300" />
+                      <span>عارض ملف PDF: {novel.pdfFileName || novel.title}</span>
+                    </div>
+                    {pdfUrl && (
+                      <a
+                        href={pdfUrl}
+                        download={novel.pdfFileName || `${novel.title}.pdf`}
+                        className="btn-3d-gold px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>تنزيل / حفظ PDF</span>
+                      </a>
+                    )}
+                  </div>
+
+                  {pdfUrl ? (
+                    <iframe
+                      src={pdfUrl}
+                      title={novel.title}
+                      className="w-full h-[64vh] min-h-[420px] rounded-xl bg-white border border-white/15"
+                    />
+                  ) : (
+                    <div className="flex-1 min-h-[300px] flex flex-col items-center justify-center text-center p-6 space-y-3">
+                      <FileText className="w-10 h-10 text-cyan-300 opacity-80" />
+                      <p className="font-display font-bold text-sm text-white">
+                        ملف PDF محفوظ محلياً على هذا الجهاز
+                      </p>
+                      <p className="text-xs text-slate-300 max-w-md">
+                        إذا لم يظهر المحتوى تلقائياً، أعد اختيار الملف من تخزين الهاتف عبر زر «رفع ملف PDF» في المكتبة.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                activeChapter && (
+                  <div
+                    className={`rounded-2xl border p-6 sm:p-8 shadow-inner transition-colors ${readerSurface}`}
+                  >
+                    <div className="max-w-3xl mx-auto space-y-6">
+                      <div className="border-b border-current/15 pb-4">
+                        <p className="text-xs opacity-70 mb-1">{novel.gradeLabel}</p>
+                        <h3 className="font-display font-extrabold text-2xl sm:text-3xl">
+                          {activeChapter.title}
+                        </h3>
+                      </div>
+
+                      <div
+                        className="space-y-5"
+                        style={{
+                          fontSize: `${settings.readerFontSize}px`,
+                          lineHeight: settings.readerLineHeight,
+                          fontFamily: readerFontCss,
+                        }}
+                      >
+                        {activeChapter.content.map((para, idx) => (
+                          <p key={idx}>{para}</p>
+                        ))}
+                      </div>
+
+                      {/* Next / Prev Chapter Controls */}
+                      <div className="flex items-center justify-between pt-6 border-t border-current/15">
+                        <button
+                          type="button"
+                          disabled={chapterIndex <= 0}
+                          onClick={() =>
+                            chapterIndex > 0 &&
+                            onSelectChapter(chapters[chapterIndex - 1].id)
+                          }
+                          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/40 text-sm font-semibold disabled:opacity-35 cursor-pointer"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                          <span>الفصل السابق</span>
+                        </button>
+
+                        <span className="text-xs opacity-75 tabular-nums">
+                          {chapterIndex + 1} / {chapters.length}
+                        </span>
+
+                        <button
+                          type="button"
+                          disabled={chapterIndex >= chapters.length - 1}
+                          onClick={() =>
+                            chapterIndex < chapters.length - 1 &&
+                            onSelectChapter(chapters[chapterIndex + 1].id)
+                          }
+                          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500/25 border border-amber-400/50 text-sm font-semibold disabled:opacity-35 cursor-pointer"
+                        >
+                          <span>الفصل التالي</span>
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              )}
+
+              {/* Reader Comments Section for Published Novels */}
+              {novel.isPublished && onAddNovelComment && (
+                <div className="rounded-2xl bg-slate-950/80 border border-purple-400/35 p-4 sm:p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                    <div className="flex items-center gap-2 text-purple-200">
+                      <MessageSquare className="w-4 h-4" />
+                      <h4 className="font-display font-bold text-sm">
+                        آراء وتعليقات القراء ({novelComments.length})
+                      </h4>
+                    </div>
+                    <span className="text-[11px] text-sky-300/80">
+                      شارك انطباعك حول «{novel.title}»
+                    </span>
+                  </div>
+
+                  <form onSubmit={(e) => void handleCommentSubmit(e)} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={commentText}
+                      onChange={(e) => setCommentText(e.target.value)}
+                      placeholder="اكتب تعليقك أو رأيك حول الرواية..."
+                      className="flex-1 bg-slate-900 border border-white/15 focus:border-cyan-400 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!commentText.trim()}
+                      className="btn-3d-cyan px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-400 text-slate-950 font-display font-bold text-xs flex items-center gap-1.5 disabled:opacity-45 cursor-pointer shrink-0"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>إرسال</span>
+                    </button>
+                  </form>
+
+                  {novelComments.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-3">
+                      كن أول من يترك تعليقاً أو رأياً على هذه الرواية!
+                    </p>
+                  ) : (
+                    <div className="space-y-2.5 max-h-64 overflow-y-auto cosmic-scroll">
+                      {novelComments.map((c) => (
+                        <div
+                          key={c.id}
+                          className="rounded-xl bg-slate-900/75 border border-white/10 p-3 flex items-start gap-2.5"
+                        >
+                          <UserAvatar size="sm" photoUrl={c.authorPhoto} />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-display font-bold text-xs text-white">
+                                {c.authorName}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {new Date(c.createdAtMs).toLocaleDateString('en-GB')}
+                              </span>
+                            </div>
+                            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                              {c.text}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
           )
         )}
       </div>

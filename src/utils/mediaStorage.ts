@@ -17,6 +17,7 @@ export interface SavedPdfEntry {
 const IDB_NAME = 'assem_media_vault_v1';
 const IDB_STORE = 'videos';
 const IDB_PDF_STORE = 'pdfs';
+const IDB_FILES_STORE = 'files';
 
 interface StoredPdfRecord {
   key: string;
@@ -26,9 +27,18 @@ interface StoredPdfRecord {
   blob: Blob;
 }
 
+export interface StoredVaultFileRecord {
+  key: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  addedAt: number;
+  blob: Blob;
+}
+
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 2);
+    const req = indexedDB.open(IDB_NAME, 3);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(IDB_STORE)) {
@@ -36,6 +46,9 @@ function openMediaDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(IDB_PDF_STORE)) {
         db.createObjectStore(IDB_PDF_STORE, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(IDB_FILES_STORE)) {
+        db.createObjectStore(IDB_FILES_STORE, { keyPath: 'key' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -162,6 +175,62 @@ export async function deleteLocalPdfBlob(key: string): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(IDB_PDF_STORE, 'readwrite');
       tx.objectStore(IDB_PDF_STORE).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore
+  }
+}
+
+export async function saveLocalVaultFile(key: string, file: File): Promise<void> {
+  try {
+    const db = await openMediaDb();
+    const record: StoredVaultFileRecord = {
+      key,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size,
+      addedAt: Date.now(),
+      blob: file,
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_FILES_STORE, 'readwrite');
+      tx.objectStore(IDB_FILES_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore if IndexedDB blocked
+  }
+}
+
+export async function loadLocalVaultFile(
+  key: string
+): Promise<StoredVaultFileRecord | null> {
+  try {
+    const db = await openMediaDb();
+    const rec = await new Promise<StoredVaultFileRecord | undefined>((resolve, reject) => {
+      const tx = db.transaction(IDB_FILES_STORE, 'readonly');
+      const req = tx.objectStore(IDB_FILES_STORE).get(key);
+      req.onsuccess = () => resolve(req.result as StoredVaultFileRecord | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return rec ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteLocalVaultFile(key: string): Promise<void> {
+  try {
+    const db = await openMediaDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_FILES_STORE, 'readwrite');
+      tx.objectStore(IDB_FILES_STORE).delete(key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });

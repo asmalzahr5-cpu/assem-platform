@@ -1,6 +1,14 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer, type Firestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  doc,
+  getDocFromServer,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const ACTIVE_SLOT_STORAGE_KEY = 'assem_active_slot_v1';
@@ -24,6 +32,22 @@ function readInitialSlotId(): string {
   return DEFAULT_FIREBASE_SLOT;
 }
 
+function createPersistentDb(slotApp: FirebaseApp): Firestore {
+  try {
+    return initializeFirestore(
+      slotApp,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(slotApp, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
 function getOrInitSlot(slotId: string): SlotBundle {
   const cached = slotCache.get(slotId);
   if (cached) return cached;
@@ -42,7 +66,7 @@ function getOrInitSlot(slotId: string): SlotBundle {
 
   const slotAuth = getAuth(slotApp);
   slotAuth.languageCode = 'ar';
-  const slotDb = getFirestore(slotApp, firebaseConfig.firestoreDatabaseId);
+  const slotDb = createPersistentDb(slotApp);
 
   const bundle = { app: slotApp, db: slotDb, auth: slotAuth };
   slotCache.set(slotId, bundle);

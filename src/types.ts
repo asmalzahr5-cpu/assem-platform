@@ -17,6 +17,27 @@ export type PanelId =
 
 export type InterfaceLayout = 'cosmic' | 'whatsapp' | 'facebook';
 
+export type NotificationSoundId =
+  | 'cosmic-chime'
+  | 'crystal-bell'
+  | 'aurora-drop'
+  | 'neon-pulse'
+  | 'royal-harp'
+  | 'star-spark'
+  | 'cyber-ping'
+  | 'soft-whisper';
+
+export type CallRingtoneId =
+  | 'galactic-symphony'
+  | 'royal-horizon'
+  | 'neon-orbit'
+  | 'golden-harp'
+  | 'crystal-cascade'
+  | 'classic-ring';
+
+export type ReaderThemeId = 'cosmic' | 'obsidian' | 'parchment' | 'emerald';
+export type ReaderFontFamilyId = 'cairo' | 'amiri' | 'tajawal';
+
 export interface PanelRect {
   left: number;
   top: number;
@@ -34,15 +55,30 @@ export interface Chapter {
 
 export type CoverTheme = 'phoenix' | 'cosmos' | 'hope' | 'portal';
 
+export interface NovelComment {
+  id: string;
+  novelId: string;
+  authorId: string;
+  authorName: string;
+  authorPhoto?: string;
+  text: string;
+  createdAtMs: number;
+}
+
 export interface Novel {
   id: string;
   title: string;
   author: string;
+  authorId?: string;
   gradeLabel: string;
   tagline: string;
   coverTheme: CoverTheme;
   chapters: Chapter[];
   isCustom?: boolean;
+  isPublished?: boolean;
+  publishedAtMs?: number;
+  commentsCount?: number;
+  sourceNovelId?: string;
   isPdf?: boolean;
   pdfBlobKey?: string;
   pdfFileName?: string;
@@ -86,6 +122,8 @@ export interface MediaFileItem {
   mediaUrl?: string;
   mediaPosterUrl?: string;
   pdfBlobKey?: string;
+  blobKey?: string;
+  mimeType?: string;
 }
 
 export interface SavedAccountProfile {
@@ -193,7 +231,9 @@ export interface AppSettings {
   interfaceLayout: InterfaceLayout;
   towerDensity: 'normal' | 'high';
   readerFontSize: number;
-  readerTheme: 'cosmic' | 'obsidian' | 'parchment';
+  readerTheme: ReaderThemeId;
+  readerLineHeight: number;
+  readerFontFamily: ReaderFontFamilyId;
   userName: string;
   onlineStatus: string;
   isAuthenticated?: boolean;
@@ -209,10 +249,17 @@ export interface AppSettings {
   readReceiptsEnabled: boolean;
   allowIncomingCalls: 'all' | 'chats' | 'none';
   discoverableInDirectory: boolean;
-  // Notifications & Chat
+  // Notifications & Sounds
   chatNotifications: boolean;
   soundAlerts: boolean;
   communityNotifications: boolean;
+  notificationSound: NotificationSoundId;
+  communitySound: NotificationSoundId;
+  callRingtone: CallRingtoneId;
+  alertVolume: number;
+  ringtoneLoop: boolean;
+  dialToneEnabled: boolean;
+  uiSoundsEnabled: boolean;
   enterToSend: boolean;
   chatFontSize: number;
   // Audio & Video Calls

@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Film,
+  FolderDown,
   Heart,
   Home,
   Image as ImageIcon,
@@ -16,6 +17,7 @@ import {
   Settings,
   Trash2,
   Video,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type {
@@ -28,6 +30,7 @@ import type {
   InterfaceLayout,
   MediaFileItem,
   Novel,
+  NovelComment,
   RegisteredUser,
   SavedAccountProfile,
   SocialPost,
@@ -46,6 +49,9 @@ interface FacebookLayoutProps {
   authUser: { uid: string; displayName: string; photoUrl?: string } | null;
   settings: AppSettings;
   novels: Novel[];
+  publishedNovels?: Novel[];
+  savedNovelIds?: Set<string>;
+  novelComments?: NovelComment[];
   activeNovelId: string;
   activeChapterId: string;
   bookmarks: string[];
@@ -58,6 +64,7 @@ interface FacebookLayoutProps {
   selectedChatPeerId: string | null;
   unreadDirectCount: number;
   unreadNotifs: number;
+  isOnline?: boolean;
   rtc: WebRTCCallController;
   onSelectChatPeer: (peerId: string) => void;
   onStartDirectCall: (peer: RegisteredUser, callType: CallType) => void;
@@ -65,8 +72,19 @@ interface FacebookLayoutProps {
   onSelectChapter: (chapterId: string) => void;
   onToggleBookmark: (chapterId: string) => void;
   onDownloadNovel: (novel: Novel) => void;
+  onSaveToLibrary?: (novel: Novel) => void;
+  onRemoveFromLibrary?: (novelId: string) => void;
+  onPublishNovel?: (data: {
+    title: string;
+    gradeLabel: string;
+    tagline: string;
+    coverTheme: CoverTheme;
+    chapters: { title: string; content: string }[];
+  }) => void | Promise<void>;
+  onAddNovelComment?: (novelId: string, text: string) => void | Promise<void>;
   onImportBookFile: (file: File) => void;
   onOpenPdfPicker?: () => void;
+  onOpenFile?: (file: MediaFileItem) => void;
   onCreateNovel: (data: {
     title: string;
     gradeLabel: string;
@@ -104,6 +122,7 @@ type FacebookTab =
   | 'photos'
   | 'novels'
   | 'library'
+  | 'files'
   | 'messenger'
   | 'calls'
   | 'notifications'
@@ -262,6 +281,12 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
 
         {/* Left: Switcher + Messenger + Notifications + Settings */}
         <div className="flex items-center gap-2 shrink-0">
+          {props.isOnline === false && (
+            <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10.5px] font-bold">
+              <WifiOff className="w-3 h-3" />
+              <span>دون إنترنت</span>
+            </span>
+          )}
           <div className="hidden xl:flex items-center gap-1 bg-[#3a3b3c] rounded-full p-1">
             <Layers className="w-3.5 h-3.5 text-[#1877f2] mx-1.5" />
             {(
@@ -421,8 +446,9 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
               {(
                 [
                   ['messenger', 'الماسنجر والرسائل', MessageCircle, 'text-[#0084ff]'],
-                  ['novels', 'الروايات وفصولها', BookOpen, 'text-amber-400'],
+                  ['novels', 'الروايات المنشورة وفصولها', BookOpen, 'text-amber-400'],
                   ['library', 'مكتبة عاصم زاهر', Library, 'text-cyan-400'],
+                  ['files', 'الملفات والكتب المرفوعة', FolderDown, 'text-emerald-300'],
                   ['photos', 'ألبوم الصور', ImageIcon, 'text-[#45bd62]'],
                   ['videos', 'مقاطع الفيديو', Film, 'text-[#f3425f]'],
                   ['calls', 'مكالمات الصوت والفيديو', Video, 'text-purple-400'],
@@ -447,7 +473,14 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             <section className="lg:col-span-6 space-y-4">
               {/* Stories / Featured Novels Strip */}
               <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">
-                {props.novels.map((novel) => (
+                {Array.from(
+                  new Map(
+                    [...(props.publishedNovels ?? []), ...props.novels].map((n) => [
+                      n.id,
+                      n,
+                    ])
+                  ).values()
+                ).map((novel) => (
                   <button
                     key={novel.id}
                     type="button"
@@ -814,6 +847,9 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
           <NovelsShowcasePanel
             expanded
             novels={props.novels}
+            publishedNovels={props.publishedNovels}
+            savedNovelIds={props.savedNovelIds}
+            novelComments={props.novelComments}
             activeNovelId={props.activeNovelId}
             activeChapterId={props.activeChapterId}
             bookmarkedIds={props.bookmarks}
@@ -822,6 +858,10 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             onSelectChapter={props.onSelectChapter}
             onToggleBookmark={props.onToggleBookmark}
             onDownloadNovel={props.onDownloadNovel}
+            onSaveToLibrary={props.onSaveToLibrary}
+            onRemoveFromLibrary={props.onRemoveFromLibrary}
+            onPublishNovel={props.onPublishNovel}
+            onAddNovelComment={props.onAddNovelComment}
             onUpdateReaderSettings={props.onUpdateSettings}
             onExpand={() => {}}
           />
@@ -840,8 +880,29 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             onDownloadNovel={props.onDownloadNovel}
             onImportBookFile={props.onImportBookFile}
             onOpenPdfPicker={props.onOpenPdfPicker}
+            onBrowsePublished={() => setActiveTab('novels')}
+            onRemoveFromLibrary={props.onRemoveFromLibrary}
             onCreateNovel={props.onCreateNovel}
             onExpand={() => {}}
+          />
+        )}
+
+        {activeTab === 'files' && (
+          <DockWorkspaceModal
+            panelId="files"
+            files={props.files}
+            notifications={props.notifications}
+            messages={props.messages}
+            settings={props.settings}
+            currentUid={props.authUser?.uid ?? ''}
+            registeredUsers={props.registeredUsers}
+            rtc={props.rtc}
+            onUploadFile={props.onUploadFile}
+            onOpenPdfPicker={props.onOpenPdfPicker}
+            onOpenFile={props.onOpenFile}
+            onDeleteFile={props.onDeleteFile}
+            onMarkAllRead={props.onMarkAllRead}
+            onReplyMessage={props.onReplyMessage}
           />
         )}
 
@@ -876,6 +937,8 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             registeredUsers={props.registeredUsers}
             rtc={props.rtc}
             onUploadFile={props.onUploadFile}
+            onOpenPdfPicker={props.onOpenPdfPicker}
+            onOpenFile={props.onOpenFile}
             onDeleteFile={props.onDeleteFile}
             onMarkAllRead={props.onMarkAllRead}
             onReplyMessage={props.onReplyMessage}
@@ -893,6 +956,8 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             registeredUsers={props.registeredUsers}
             rtc={props.rtc}
             onUploadFile={props.onUploadFile}
+            onOpenPdfPicker={props.onOpenPdfPicker}
+            onOpenFile={props.onOpenFile}
             onDeleteFile={props.onDeleteFile}
             onMarkAllRead={props.onMarkAllRead}
             onReplyMessage={props.onReplyMessage}

@@ -3,7 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
+  increment,
   onSnapshot,
   orderBy,
   query,
@@ -100,7 +100,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     useState<DirectChatMessage | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
-  const myUid = currentUser?.uid ?? auth.currentUser?.uid ?? '';
+  const myUid = auth.currentUser?.uid ?? currentUser?.uid ?? '';
 
   // Other registered users (excluding self, respecting discoverable preference)
   const visibleUsers = useMemo(() => {
@@ -295,16 +295,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     e?.preventDefault();
     const cleanText = draft.trim();
     if (!cleanText || !selectedPeer || !myUid || sending) return;
+    if (!auth.currentUser) {
+      onToast('إرسال الرسائل الخاصة يتطلب الاتصال بالإنترنت');
+      return;
+    }
     if (cleanText.length > 4000) {
       onToast('الرسالة طويلة جداً (الحد الأقصى 4000 حرف)');
       return;
     }
 
     setSending(true);
-    const chatId = buildChatId(myUid, selectedPeer.uid);
-    const isMyUserA = myUid < selectedPeer.uid;
-    const userA = isMyUserA ? myUid : selectedPeer.uid;
-    const userB = isMyUserA ? selectedPeer.uid : myUid;
+    const activeUid = auth.currentUser.uid;
+    const chatId = buildChatId(activeUid, selectedPeer.uid);
+    const isMyUserA = activeUid < selectedPeer.uid;
+    const userA = isMyUserA ? activeUid : selectedPeer.uid;
+    const userB = isMyUserA ? selectedPeer.uid : activeUid;
     const myName = (currentUser?.displayName || settings.userName || 'مستخدم').slice(0, 80);
     const peerName = (selectedPeer.displayName || 'مستخدم').slice(0, 80);
     const myPhoto = safePhoto(currentUser?.photoUrl || settings.photoUrl);
@@ -312,12 +317,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
     try {
       const chatRef = doc(db, 'chats', chatId);
-      const existingSnap = await getDoc(chatRef);
-      const prevData = existingSnap.exists() ? existingSnap.data() : null;
-
-      const prevUnreadA = Number(prevData?.unreadForA ?? 0);
-      const prevUnreadB = Number(prevData?.unreadForB ?? 0);
-
       const chatPayload: Record<string, unknown> = {
         chatId,
         userA,
@@ -325,30 +324,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         userAName: isMyUserA ? myName : peerName,
         userBName: isMyUserA ? peerName : myName,
         lastMessageText: cleanText.slice(0, 480),
-        lastMessageSenderId: myUid,
+        lastMessageSenderId: activeUid,
         lastMessageStatus: 'sent',
-        unreadForA: isMyUserA ? 0 : prevUnreadA + 1,
-        unreadForB: isMyUserA ? prevUnreadB + 1 : 0,
+        unreadForA: isMyUserA ? 0 : increment(1),
+        unreadForB: isMyUserA ? increment(1) : 0,
         updatedAt: serverTimestamp(),
       };
+      if (!activeThreadRef.current) {
+        chatPayload.createdAt = serverTimestamp();
+      }
 
       const photoA = isMyUserA ? myPhoto : peerPhoto;
       const photoB = isMyUserA ? peerPhoto : myPhoto;
       if (photoA) chatPayload.userAPhoto = photoA;
       if (photoB) chatPayload.userBPhoto = photoB;
 
-      if (!existingSnap.exists()) {
-        chatPayload.createdAt = serverTimestamp();
-        await setDoc(chatRef, chatPayload);
-      } else {
-        await updateDoc(chatRef, chatPayload);
-      }
+      await setDoc(chatRef, chatPayload, { merge: true });
 
       const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       await setDoc(doc(db, 'chats', chatId, 'messages', msgId), {
         id: msgId,
         chatId,
-        senderId: myUid,
+        senderId: activeUid,
         recipientId: selectedPeer.uid,
         senderName: myName,
         text: cleanText,

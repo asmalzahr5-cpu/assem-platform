@@ -43,6 +43,7 @@ interface DockWorkspaceModalProps {
   rtc: WebRTCCallController;
   onUploadFile: (file: File) => void;
   onOpenPdfPicker?: () => void;
+  onOpenFile?: (file: MediaFileItem) => void;
   onDeleteFile: (id: string) => void;
   onMarkAllRead: () => void;
   onReplyMessage: (msgId: string, text: string) => void;
@@ -59,6 +60,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
   rtc,
   onUploadFile,
   onOpenPdfPicker,
+  onOpenFile,
   onDeleteFile,
   onMarkAllRead,
   onReplyMessage,
@@ -616,7 +618,8 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
               return (
                 <div
                   key={file.id}
-                  className="rounded-xl bg-slate-950/75 border border-cyan-400/25 p-4 flex items-start justify-between gap-3"
+                  onClick={() => onOpenFile?.(file)}
+                  className="rounded-xl bg-slate-950/75 border border-cyan-400/25 hover:border-amber-300/60 p-4 flex items-start justify-between gap-3 cursor-pointer transition-colors"
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center shrink-0">
@@ -636,14 +639,28 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
                       )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteFile(file.id)}
-                    aria-label="حذف الملف"
-                    className="p-2 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer shrink-0"
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex items-center gap-1.5 shrink-0"
                   >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                    {onOpenFile && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenFile(file)}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/50 text-cyan-100 text-xs font-bold cursor-pointer"
+                      >
+                        فتح / قراءة
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDeleteFile(file.id)}
+                      aria-label="حذف الملف"
+                      className="p-2 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               );
             })}

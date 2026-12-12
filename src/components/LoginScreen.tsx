@@ -9,14 +9,18 @@ import {
   ShieldCheck,
   ArrowLeft,
   ArrowRight,
-  Sparkles,
   User,
   BookOpen,
-  Crown,
   CheckCircle2,
   RefreshCw,
   Camera,
   KeyRound,
+  Search,
+  ChevronDown,
+  Globe,
+  WifiOff,
+  Crown,
+  Sparkles,
 } from 'lucide-react';
 import {
   RecaptchaVerifier,
@@ -40,6 +44,7 @@ import {
 } from '../firebase';
 import { AssemLogo3D, UserAvatar } from './Artwork';
 import type { SavedAccountProfile } from '../types';
+import { WORLD_COUNTRIES, type WorldCountry } from '../data/worldCountries';
 
 export interface OnboardingResult {
   uid: string;
@@ -144,8 +149,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  const [countryCode, setCountryCode] = useState('+966');
+  const [selectedCountry, setSelectedCountry] = useState<WorldCountry>(
+    WORLD_COUNTRIES[0]
+  );
+  const [countryPickerOpen, setCountryPickerOpen] = useState(false);
+  const [countrySearch, setCountrySearch] = useState('');
+  const countryDropdownRef = useRef<HTMLDivElement | null>(null);
   const [phone, setPhone] = useState('');
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -172,6 +185,31 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!countryPickerOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        countryDropdownRef.current &&
+        !countryDropdownRef.current.contains(e.target as Node)
+      ) {
+        setCountryPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [countryPickerOpen]);
+
+  useEffect(() => {
     if (resendTimer <= 0) return;
     const t = setTimeout(() => setResendTimer((v) => v - 1), 1000);
     return () => clearTimeout(t);
@@ -184,7 +222,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     };
   }, []);
 
-  const formattedPhone = `${countryCode}${phone.trim().replace(/^0+/, '').replace(/\s+/g, '')}`;
+  const filteredCountries = React.useMemo(() => {
+    const q = countrySearch.trim().toLowerCase();
+    if (!q) return WORLD_COUNTRIES;
+    return WORLD_COUNTRIES.filter(
+      (c) =>
+        c.nameAr.toLowerCase().includes(q) ||
+        c.nameEn.toLowerCase().includes(q) ||
+        c.dial.includes(q) ||
+        c.iso.toLowerCase().includes(q)
+    );
+  }, [countrySearch]);
+
+  const formattedPhone = `${selectedCountry.dial}${phone.trim().replace(/^0+/, '').replace(/\s+/g, '')}`;
 
   const hydrateExistingProfileOrProceed = async (
     fbUser: FirebaseUser,
@@ -224,6 +274,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+
+    if (!isOnline) {
+      setErrorMsg('أنت غير متصل بالإنترنت حالياً. أدخل عبر حسابك المحفوظ بالأسفل أو اتصل بالشبكة لإتمام الدخول.');
+      return;
+    }
 
     const cleanEmail = email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -317,6 +372,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     if (e) e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+
+    if (!isOnline) {
+      setErrorMsg('أنت غير متصل بالإنترنت حالياً. أدخل عبر حسابك المحفوظ بالأسفل أو اتصل بالشبكة لإرسال رمز SMS.');
+      return;
+    }
 
     if (phone.replace(/\D/g, '').length < 7) {
       setErrorMsg('يُرجى إدخال رقم هاتف صحيح.');
@@ -562,6 +622,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           </div>
         )}
 
+        {!isOnline && (
+          <div className="mb-3 rounded-2xl bg-amber-500/15 border border-amber-400/55 px-3.5 py-2.5 flex items-start gap-2.5 text-right">
+            <WifiOff className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-display font-bold text-xs text-amber-100">
+                أنت غير متصل بالإنترنت حالياً
+              </p>
+              <p className="text-[11px] text-amber-200/85 leading-relaxed">
+                {savedAccounts.length > 0
+                  ? 'يمكنك الدخول مباشرة بحسابك المحفوظ بالأسفل لتصفح رواياتك المحفوظة وملفاتك دون إنترنت.'
+                  : 'يتطلب إنشاء حساب جديد أو تلقي رمز التحقق اتصالاً بالإنترنت.'}
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Step Progress Indicator */}
         <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-cyan-400/25">
           {[
@@ -768,28 +844,97 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </form>
               ) : (
                 <form onSubmit={handleSendPhoneSms} className="space-y-3">
-                  <label className="block space-y-1">
-                    <span className="text-xs font-semibold text-purple-200">
-                      رقم الهاتف (يصلك رمز SMS حقيقي من 6 أرقام)
+                  <div className="block space-y-1">
+                    <span className="text-xs font-semibold text-purple-200 flex items-center gap-1.5">
+                      <Globe className="w-3.5 h-3.5 text-cyan-300" />
+                      <span>رقم الهاتف ورمز الدولة العالمي (يصلك رمز SMS حقيقي)</span>
                     </span>
                     <div
                       dir="ltr"
-                      className="flex items-center gap-2 rounded-2xl bg-slate-950/90 border-2 border-purple-400/55 focus-within:border-amber-300 px-3 py-2.5"
+                      ref={countryDropdownRef}
+                      className="relative flex items-center gap-2 rounded-2xl bg-slate-950/90 border-2 border-purple-400/55 focus-within:border-amber-300 px-3 py-2.5"
                     >
-                      <select
-                        value={countryCode}
-                        onChange={(e) => setCountryCode(e.target.value)}
-                        aria-label="مفتاح الدولة"
-                        className="bg-slate-900 border border-white/15 rounded-xl px-2 py-1.5 text-xs font-bold text-amber-200 outline-none"
+                      <button
+                        type="button"
+                        onClick={() => setCountryPickerOpen((v) => !v)}
+                        aria-label="اختيار رمز الدولة"
+                        className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 border border-white/15 rounded-xl px-2.5 py-1.5 text-xs font-bold text-amber-200 shrink-0 cursor-pointer"
                       >
-                        <option value="+966">+966</option>
-                        <option value="+971">+971</option>
-                        <option value="+965">+965</option>
-                        <option value="+974">+974</option>
-                        <option value="+20">+20</option>
-                        <option value="+962">+962</option>
-                        <option value="+1">+1</option>
-                      </select>
+                        <span className="text-sm">{selectedCountry.flag}</span>
+                        <span>{selectedCountry.dial}</span>
+                        <ChevronDown className="w-3.5 h-3.5 text-cyan-300" />
+                      </button>
+
+                      {countryPickerOpen && (
+                        <div
+                          dir="rtl"
+                          className="absolute left-0 right-0 top-full mt-2 z-50 rounded-2xl bg-slate-950/95 border-2 border-cyan-400/65 shadow-[0_20px_50px_rgba(0,0,0,0.9)] backdrop-blur-xl overflow-hidden"
+                        >
+                          {/* Top Sticky Search Inside World Country Picker */}
+                          <div className="sticky top-0 z-10 p-2.5 bg-slate-900/95 border-b border-cyan-400/30">
+                            <div className="flex items-center gap-2 rounded-xl bg-slate-950 border border-cyan-400/45 focus-within:border-amber-300 px-3 py-1.5">
+                              <Search className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                              <input
+                                type="text"
+                                autoFocus
+                                value={countrySearch}
+                                onChange={(e) => setCountrySearch(e.target.value)}
+                                placeholder="ابحث باسم الدولة أو الرمز (+966, مصر, USA)..."
+                                className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-400 outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="max-h-60 overflow-y-auto cosmic-scroll p-1.5 space-y-1">
+                            {filteredCountries.length === 0 ? (
+                              <p className="text-xs text-slate-400 text-center py-4">
+                                لم يتم العثور على دولة مطابقة.
+                              </p>
+                            ) : (
+                              filteredCountries.map((country) => {
+                                const isSel =
+                                  country.iso === selectedCountry.iso &&
+                                  country.dial === selectedCountry.dial;
+                                return (
+                                  <button
+                                    key={`${country.iso}-${country.dial}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedCountry(country);
+                                      setCountryPickerOpen(false);
+                                      setCountrySearch('');
+                                    }}
+                                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs transition-colors cursor-pointer ${
+                                      isSel
+                                        ? 'bg-cyan-500/25 border border-amber-300/60 text-white'
+                                        : 'hover:bg-white/10 text-slate-200'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="text-base shrink-0">
+                                        {country.flag}
+                                      </span>
+                                      <span className="font-bold truncate">
+                                        {country.nameAr}
+                                      </span>
+                                      <span className="text-[10px] text-slate-400 truncate hidden sm:inline">
+                                        ({country.nameEn})
+                                      </span>
+                                    </div>
+                                    <span
+                                      dir="ltr"
+                                      className="font-bold text-amber-300 shrink-0 tabular-nums"
+                                    >
+                                      {country.dial}
+                                    </span>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      )}
+
                       <input
                         type="tel"
                         inputMode="tel"
@@ -797,11 +942,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         placeholder="55 123 4567"
-                        className="flex-1 bg-transparent text-sm text-white placeholder:text-slate-400 outline-none"
+                        className="flex-1 bg-transparent text-sm text-white placeholder:text-slate-400 outline-none min-w-0"
                       />
                       <Phone className="w-4 h-4 text-purple-300 shrink-0" />
                     </div>
-                  </label>
+                  </div>
 
                   {errorMsg && (
                     <p className="text-xs text-rose-200 bg-rose-950/75 border border-rose-400/50 rounded-xl px-3 py-2 leading-relaxed">
@@ -831,9 +976,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
               <button
                 type="button"
-                disabled={loading}
+                disabled={loading || !isOnline}
                 onClick={handleGoogleLogin}
-                className="w-full py-2.5 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/50 text-white font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all"
+                className="w-full py-2.5 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/50 text-white font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all disabled:opacity-50"
               >
                 <span className="w-5 h-5 rounded-full bg-white text-slate-950 font-black text-xs flex items-center justify-center">
                   G
@@ -844,15 +989,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               {savedAccounts.length > 0 && onSwitchSavedAccount && (
                 <div className="pt-2 border-t border-white/10 space-y-2">
                   <p className="text-[11px] font-bold text-cyan-200">
-                    أو التبديل السريع لحساب مسجل مسبقاً:
+                    {isOnline
+                      ? 'أو التبديل السريع لحساب مسجل مسبقاً:'
+                      : 'الدخول دون إنترنت بالحسابات المحفوظة:'}
                   </p>
-                  <div className="space-y-1.5 max-h-32 overflow-y-auto cosmic-scroll">
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto cosmic-scroll">
                     {savedAccounts.map((acc) => (
                       <button
                         key={acc.slotId}
                         type="button"
                         onClick={() => onSwitchSavedAccount(acc.slotId)}
-                        className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-slate-950/80 hover:bg-cyan-500/20 border border-cyan-400/35 text-right cursor-pointer transition-colors"
+                        className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-slate-950/80 hover:bg-cyan-500/20 border border-cyan-400/45 text-right cursor-pointer transition-colors"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <UserAvatar
@@ -873,7 +1020,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                           </div>
                         </div>
                         <span className="text-[11px] font-bold text-amber-300 shrink-0">
-                          دخول فوري
+                          {isOnline ? 'دخول فوري' : 'دخول دون نت'}
                         </span>
                       </button>
                     ))}
