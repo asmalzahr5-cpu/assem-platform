@@ -1,0 +1,262 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Cairo', sans-serif;
+    --font-body: 'Tajawal', 'Cairo', sans-serif;
+  }
+
+  html,
+  body {
+    font-family: var(--font-body);
+    background-color: #030616;
+    color: #f8fafc;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Cosmic 3D Perspective Stage */
+.cosmic-perspective {
+  perspective: 1120px;
+  perspective-origin: 50% 45%;
+  transform-style: preserve-3d;
+}
+
+/* Thick Extruded 3D Tilted Sidebar Matching Original Reference Image */
+.sidebar-3d-tilt {
+  transform: rotateY(19deg) rotateX(1.8deg) translateZ(16px);
+  transform-origin: left center;
+  transform-style: preserve-3d;
+  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.55s ease;
+  box-shadow:
+    -5px 6px 0 rgba(14, 116, 144, 0.96),
+    -10px 12px 0 rgba(10, 46, 98, 0.95),
+    -15px 18px 0 rgba(5, 19, 52, 0.94),
+    -20px 28px 56px rgba(1, 4, 18, 0.95),
+    0 0 40px rgba(34, 211, 238, 0.52),
+    inset 0 2px 2px rgba(224, 242, 254, 0.58),
+    inset 0 -3px 14px rgba(168, 85, 247, 0.25);
+}
+
+.sidebar-3d-tilt:hover {
+  transform: rotateY(10deg) rotateX(0.5deg) translateZ(26px);
+}
+
+/* Thick 3D Extruded Depth Cards */
+.card-3d-depth {
+  transform: rotateX(2.4deg) translateZ(10px);
+  transform-style: preserve-3d;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.card-3d-depth:hover {
+  transform: rotateX(0deg) translateZ(20px);
+}
+
+/* Thick Chamfered Neon Glass Panel with Physical 3D Slab Edge & Rim Lighting (Zero Backdrop-Filter Lag) */
+.cosmic-panel {
+  background:
+    radial-gradient(circle at 12% 10%, rgba(56, 189, 248, 0.16) 0%, transparent 42%),
+    radial-gradient(circle at 88% 90%, rgba(168, 85, 247, 0.18) 0%, transparent 48%),
+    linear-gradient(155deg, rgba(14, 26, 78, 0.96) 0%, rgba(24, 14, 70, 0.97) 52%, rgba(6, 13, 44, 0.98) 100%);
+  contain: layout style;
+}
+
+.cosmic-panel-cyan {
+  border: 2.5px solid rgba(56, 189, 248, 0.92);
+  box-shadow:
+    0 5px 0 rgba(14, 116, 144, 0.98),
+    0 10px 0 rgba(10, 42, 92, 0.95),
+    0 15px 0 rgba(4, 16, 46, 0.92),
+    0 26px 56px rgba(2, 6, 23, 0.92),
+    0 0 38px rgba(34, 211, 238, 0.48),
+    inset 0 2px 2px rgba(224, 242, 254, 0.55),
+    inset 0 -3px 14px rgba(56, 189, 248, 0.24);
+}
+
+.cosmic-panel-purple {
+  border: 2.5px solid rgba(192, 132, 252, 0.92);
+  box-shadow:
+    0 5px 0 rgba(107, 33, 168, 0.98),
+    0 10px 0 rgba(59, 7, 100, 0.95),
+    0 15px 0 rgba(24, 6, 52, 0.92),
+    0 26px 56px rgba(2, 6, 23, 0.92),
+    0 0 38px rgba(168, 85, 247, 0.5),
+    inset 0 2px 2px rgba(243, 232, 255, 0.52),
+    inset 0 -3px 14px rgba(192, 132, 252, 0.24);
+}
+
+.cosmic-panel-gold {
+  border: 2.5px solid rgba(251, 191, 36, 0.95);
+  box-shadow:
+    0 5px 0 rgba(180, 83, 9, 0.98),
+    0 10px 0 rgba(113, 63, 18, 0.95),
+    0 15px 0 rgba(48, 18, 4, 0.92),
+    0 26px 58px rgba(2, 6, 23, 0.92),
+    0 0 42px rgba(245, 158, 11, 0.55),
+    inset 0 2px 2px rgba(254, 249, 195, 0.6),
+    inset 0 -3px 14px rgba(251, 191, 36, 0.24);
+}
+
+/* Tactile 3D Extruded Buttons */
+.btn-3d-gold {
+  box-shadow:
+    0 4px 0 rgba(146, 64, 14, 0.98),
+    0 7px 14px rgba(0, 0, 0, 0.65),
+    0 0 22px rgba(251, 191, 36, 0.55),
+    inset 0 1.5px 1px rgba(254, 249, 195, 0.7);
+}
+.btn-3d-gold:active {
+  transform: translateY(2px);
+  box-shadow:
+    0 2px 0 rgba(146, 64, 14, 0.98),
+    0 0 16px rgba(251, 191, 36, 0.45);
+}
+
+.btn-3d-cyan {
+  box-shadow:
+    0 4px 0 rgba(14, 116, 144, 0.98),
+    0 7px 14px rgba(0, 0, 0, 0.65),
+    0 0 20px rgba(34, 211, 238, 0.5),
+    inset 0 1.5px 1px rgba(224, 242, 254, 0.65);
+}
+.btn-3d-cyan:active {
+  transform: translateY(2px);
+  box-shadow:
+    0 2px 0 rgba(14, 116, 144, 0.98),
+    0 0 14px rgba(34, 211, 238, 0.4);
+}
+
+.btn-3d-purple {
+  box-shadow:
+    0 4px 0 rgba(88, 28, 135, 0.98),
+    0 7px 14px rgba(0, 0, 0, 0.65),
+    0 0 20px rgba(168, 85, 247, 0.52),
+    inset 0 1.5px 1px rgba(243, 232, 255, 0.55);
+}
+.btn-3d-purple:active {
+  transform: translateY(2px);
+  box-shadow:
+    0 2px 0 rgba(88, 28, 135, 0.98),
+    0 0 14px rgba(168, 85, 247, 0.4);
+}
+
+/* Hexagonal Dock Item */
+.hex-dock-btn {
+  clip-path: polygon(25% 4%, 75% 4%, 98% 50%, 75% 96%, 25% 96%, 2% 50%);
+}
+
+/* Chamfered Plaque */
+.chamfer-banner {
+  clip-path: polygon(24px 0%, calc(100% - 24px) 0%, 100% 50%, calc(100% - 24px) 100%, 24px 100%, 0% 50%);
+}
+
+/* Dramatic 3D Book Cover Hero Tilt with Physical Page Thickness */
+.book-3d-hero {
+  transform: perspective(820px) rotateY(19deg) rotateX(3deg) translateZ(16px);
+  transform-style: preserve-3d;
+  box-shadow:
+    -5px 4px 0 rgba(251, 191, 36, 0.38),
+    -10px 8px 0 rgba(124, 45, 18, 0.96),
+    -18px 24px 40px rgba(0, 0, 0, 0.9),
+    0 0 38px rgba(249, 115, 22, 0.68);
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.book-3d-hero:hover {
+  transform: perspective(820px) rotateY(6deg) rotateX(0deg) translateZ(24px) scale(1.04);
+}
+
+/* Custom Cosmic Scrollbar */
+.cosmic-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cosmic-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.45);
+  border-radius: 999px;
+}
+
+.cosmic-scroll::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.78), rgba(168, 85, 247, 0.78));
+  border-radius: 999px;
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+  }
+}
+
+.shimmer-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.shimmer-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  transform: translateX(-140%) skewX(-20deg);
+  pointer-events: none;
+}
+
+.shimmer-sweep:hover::after {
+  animation: shimmerSweep 1.1s ease-out 1;
+}
+
+@keyframes cosmicFloatA {
+  0%, 100% {
+    transform: translate3d(0, 0px, 14px) rotateX(3deg);
+  }
+  50% {
+    transform: translate3d(0, -5px, 20px) rotateX(1deg);
+  }
+}
+
+@keyframes cosmicFloatB {
+  0%, 100% {
+    transform: translate3d(0, -3px, 16px) rotateX(2deg);
+  }
+  50% {
+    transform: translate3d(0, 3px, 12px) rotateX(4deg);
+  }
+}
+
+.cosmic-float-a {
+  animation: cosmicFloatA 6.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cosmic-float-b {
+  animation: cosmicFloatB 7.1s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cosmic-float-a:hover,
+.cosmic-float-b:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer-sweep::after,
+  .cosmic-float-a,
+  .cosmic-float-b {
+    animation: none;
+  }
+}
+

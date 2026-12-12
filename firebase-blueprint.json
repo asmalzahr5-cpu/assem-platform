@@ -1,0 +1,273 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public profile and live presence for an authenticated platform member.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "role": { "type": "string", "maxLength": 60 },
+        "favoriteGenre": { "type": "string", "maxLength": 80 },
+        "photoDataUrl": { "type": "string", "maxLength": 120000 },
+        "showCrown": { "type": "boolean" },
+        "onlineStatus": { "type": "string", "maxLength": 40 },
+        "isOnline": { "type": "boolean" },
+        "discoverable": { "type": "boolean" },
+        "allowIncomingCalls": { "type": "string", "enum": ["all", "chats", "none"] },
+        "readReceiptsEnabled": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "showCrown", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private contact details (PII) strictly restricted to the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "UserPrivateSettings": {
+      "title": "UserPrivateSettings",
+      "description": "Owner-only detailed notification, privacy, audio/video, and theme preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "flightSpeed": { "type": "string", "enum": ["slow", "ultra-slow", "normal"] },
+        "glowIntensity": { "type": "number" },
+        "starsEnabled": { "type": "boolean" },
+        "ambientSound": { "type": "boolean" },
+        "cosmicTheme": { "type": "string", "enum": ["cosmic-classic", "obsidian-pro", "royal-gold"] },
+        "interfaceLayout": { "type": "string", "enum": ["cosmic", "whatsapp", "facebook"] },
+        "towerDensity": { "type": "string", "enum": ["normal", "high"] },
+        "readerFontSize": { "type": "number" },
+        "readerTheme": { "type": "string", "enum": ["cosmic", "obsidian", "parchment"] },
+        "chatNotifications": { "type": "boolean" },
+        "soundAlerts": { "type": "boolean" },
+        "communityNotifications": { "type": "boolean" },
+        "enterToSend": { "type": "boolean" },
+        "chatFontSize": { "type": "number" },
+        "videoQuality": { "type": "string", "enum": ["low", "medium", "high"] },
+        "echoCancellation": { "type": "boolean" },
+        "noiseSuppression": { "type": "boolean" },
+        "autoEnableCamera": { "type": "boolean" },
+        "preferredMicId": { "type": "string", "maxLength": 160 },
+        "preferredCamId": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Direct 1-on-1 conversation summary between two registered users.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "maxLength": 260 },
+        "userA": { "type": "string", "maxLength": 128 },
+        "userB": { "type": "string", "maxLength": 128 },
+        "userAName": { "type": "string", "maxLength": 80 },
+        "userBName": { "type": "string", "maxLength": 80 },
+        "userAPhoto": { "type": "string", "maxLength": 120000 },
+        "userBPhoto": { "type": "string", "maxLength": 120000 },
+        "lastMessageText": { "type": "string", "maxLength": 500 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageStatus": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "unreadForA": { "type": "number" },
+        "unreadForB": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "userA", "userB", "unreadForA", "unreadForB", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Persistent private chat message with real sent/delivered/read delivery tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "chatId": { "type": "string", "maxLength": 260 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "status": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "deliveredAt": { "type": "string", "format": "date-time" },
+        "readAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "chatId", "senderId", "recipientId", "senderName", "text", "status", "createdAt", "updatedAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "WebRTC peer-to-peer audio/video call signaling document.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string", "maxLength": 128 },
+        "callerId": { "type": "string", "maxLength": 128 },
+        "callerName": { "type": "string", "maxLength": 80 },
+        "callerPhoto": { "type": "string", "maxLength": 120000 },
+        "calleeId": { "type": "string", "maxLength": 128 },
+        "calleeName": { "type": "string", "maxLength": 80 },
+        "calleePhoto": { "type": "string", "maxLength": 120000 },
+        "callType": { "type": "string", "enum": ["audio", "video"] },
+        "status": { "type": "string", "enum": ["ringing", "active", "ended", "declined", "missed"] },
+        "offerType": { "type": "string", "maxLength": 20 },
+        "offerSdp": { "type": "string", "maxLength": 32000 },
+        "answerType": { "type": "string", "maxLength": 20 },
+        "answerSdp": { "type": "string", "maxLength": 32000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callId", "callerId", "callerName", "calleeId", "calleeName", "callType", "status", "offerType", "offerSdp", "createdAt", "updatedAt"]
+    },
+    "IceCandidateItem": {
+      "title": "IceCandidateItem",
+      "description": "WebRTC ICE network candidate exchanged via Firestore signaling.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "candidate": { "type": "string", "maxLength": 4000 },
+        "sdpMid": { "type": "string", "maxLength": 64 },
+        "sdpMLineIndex": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "candidate", "createdAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "Community post shared inside the platform.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorPhoto": { "type": "string", "maxLength": 120000 },
+        "verified": { "type": "boolean" },
+        "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mediaUrl": { "type": "string", "maxLength": 650000 },
+        "mediaPosterUrl": { "type": "string", "maxLength": 140000 },
+        "mediaName": { "type": "string", "maxLength": 180 },
+        "hasLocalBlob": { "type": "boolean" },
+        "likesCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "verified", "content", "category", "likesCount", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Comment on a community post.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "text", "createdAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "Atomic like marker keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "UserNovel": {
+      "title": "UserNovel",
+      "description": "Custom or imported novel saved by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "gradeLabel": { "type": "string", "maxLength": 120 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "coverTheme": { "type": "string", "enum": ["phoenix", "cosmos", "hope", "portal"] },
+        "firstChapterTitle": { "type": "string", "maxLength": 140 },
+        "firstChapterBody": { "type": "string", "maxLength": 40000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "coverTheme", "firstChapterTitle", "firstChapterBody", "createdAt"]
+    },
+    "UserFile": {
+      "title": "UserFile",
+      "description": "Uploaded file metadata entry for a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fileType": { "type": "string", "enum": ["book", "audio", "image", "video", "doc"] },
+        "sizeLabel": { "type": "string", "maxLength": 32 },
+        "previewText": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "fileType", "sizeLabel", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public user profile documents and live directory."
+    },
+    "/users/{userId}/private/contact": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only PII documents."
+    },
+    "/users/{userId}/private/settings": {
+      "schema": { "$ref": "#/entities/UserPrivateSettings" },
+      "description": "Owner-only platform settings preferences."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "1-on-1 user conversation threads."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Persistent messages inside a 1-on-1 chat."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "WebRTC call signaling sessions."
+    },
+    "/calls/{callId}/callerCandidates/{candId}": {
+      "schema": { "$ref": "#/entities/IceCandidateItem" },
+      "description": "ICE candidates from the caller."
+    },
+    "/calls/{callId}/calleeCandidates/{candId}": {
+      "schema": { "$ref": "#/entities/IceCandidateItem" },
+      "description": "ICE candidates from the callee."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Public community social posts."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments under a social post."
+    },
+    "/posts/{postId}/likes/{likeUserId}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Per-user likes under a social post."
+    },
+    "/users/{userId}/novels/{novelId}": {
+      "schema": { "$ref": "#/entities/UserNovel" },
+      "description": "User's custom and imported novels."
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/UserFile" },
+      "description": "User's uploaded media file records."
+    }
+  }
+}

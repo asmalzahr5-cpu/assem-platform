@@ -1,0 +1,2657 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Bell,
+  Mail,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  BookOpen,
+  Users,
+  CloudUpload,
+  Headphones,
+  MessageSquare,
+  MessageCircle,
+  Video,
+  Phone,
+  PhoneOff,
+  CheckCircle2,
+  LayoutGrid,
+  Library,
+  FolderDown,
+  HelpCircle,
+  Film,
+  Image as ImageIcon,
+  Layers,
+} from 'lucide-react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  auth,
+  createFreshSlotId,
+  db,
+  getActiveSlotId,
+  handleFirestoreError,
+  OperationType,
+  switchFirebaseSlot,
+  testConnection,
+} from './firebase';
+import { DEFAULT_SETTINGS } from './data/initialData';
+import type {
+  AppMessage,
+  AppNotification,
+  AppSettings,
+  CallSession,
+  CallType,
+  CoverTheme,
+  DirectChatThread,
+  InterfaceLayout,
+  MediaFileItem,
+  MessageStatus,
+  Novel,
+  PanelId,
+  PanelRect,
+  RegisteredUser,
+  SavedAccountProfile,
+  SocialPost,
+} from './types';
+import { CosmicBackground } from './components/CosmicBackground';
+import { AssemLogo3D, UserAvatar } from './components/Artwork';
+import { LoginScreen, type OnboardingResult } from './components/LoginScreen';
+import { FlyingPanelOverlay } from './components/FlyingPanelOverlay';
+import { SidebarPanel } from './components/panels/SidebarPanel';
+import { NovelsShowcasePanel } from './components/panels/NovelsShowcasePanel';
+import { SocialPanel } from './components/panels/SocialPanel';
+import { LibraryPanel } from './components/panels/LibraryPanel';
+import { DockWorkspaceModal } from './components/panels/DockWorkspaceModal';
+import { ChatPanel } from './components/panels/ChatPanel';
+import { SettingsPanel } from './components/panels/SettingsPanel';
+import { PdfPickerModal } from './components/panels/PdfPickerModal';
+import {
+  FloatingPhotosMiniPanel,
+  FloatingVideosMiniPanel,
+  MediaGalleryWorkspace,
+} from './components/panels/MediaShowcasePanels';
+import { WhatsAppLayout } from './components/layouts/WhatsAppLayout';
+import { FacebookLayout } from './components/layouts/FacebookLayout';
+import {
+  deleteLocalMediaBlob,
+  loadLocalPdfBlob,
+  prepareMediaForPost,
+  saveLocalPdfBlob,
+} from './utils/mediaStorage';
+import {
+  clearSlotState,
+  loadSavedAccounts,
+  loadSlotState,
+  removeSavedAccount,
+  saveSlotState,
+  upsertSavedAccount,
+} from './utils/accountsVault';
+import { useWebRTCCall } from './hooks/useWebRTCCall';
+
+function toMs(val: unknown): number {
+  if (val instanceof Timestamp) return val.toMillis();
+  if (typeof val === 'number') return val;
+  return Date.now();
+}
+
+function playSoftChime(kind: 'message' | 'call') {
+  try {
+    const ctx = new AudioContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(kind === 'call' ? 660 : 540, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(
+      kind === 'call' ? 880 : 720,
+      ctx.currentTime + 0.16
+    );
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.29);
+    setTimeout(() => void ctx.close().catch(() => {}), 350);
+  } catch {
+    // Audio playback blocked before user gesture
+  }
+}
+
+export default function App() {
+  const [activeSlotId, setActiveSlotId] = useState<string>(() => getActiveSlotId());
+  const [accountEpoch, setAccountEpoch] = useState(0);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountProfile[]>(() =>
+    loadSavedAccounts()
+  );
+  const [addingAccountFromSlot, setAddingAccountFromSlot] = useState<string | null>(
+    null
+  );
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [pdfPickerOpen, setPdfPickerOpen] = useState(false);
+
+  const initial = useMemo(() => loadSlotState(getActiveSlotId()), []);
+
+  const [novels, setNovels] = useState<Novel[]>(initial.novels);
+  const [posts, setPosts] = useState<SocialPost[]>(initial.posts);
+  const [cloudPosts, setCloudPosts] = useState<SocialPost[]>([]);
+  const [files, setFiles] = useState<MediaFileItem[]>(initial.files);
+  const [bookmarks, setBookmarks] = useState<string[]>(initial.bookmarks);
+  const [notifications, setNotifications] = useState<AppNotification[]>(
+    initial.notifications
+  );
+  const [messages, setMessages] = useState<AppMessage[]>(initial.messages);
+  const [settings, setSettings] = useState<AppSettings>(initial.settings);
+
+  // Real Authenticated User, Directory, Chats & Incoming Calls
+  const [authUser, setAuthUser] = useState<{
+    uid: string;
+    displayName: string;
+    photoUrl?: string;
+  } | null>(null);
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>([]);
+  const [chatThreads, setChatThreads] = useState<DirectChatThread[]>([]);
+  const [selectedChatPeerId, setSelectedChatPeerId] = useState<string | null>(
+    null
+  );
+  const [incomingCall, setIncomingCall] = useState<CallSession | null>(null);
+
+  const [activeNovelId, setActiveNovelId] = useState<string>(
+    initial.novels[0]?.id ?? 'warith-al-anqa'
+  );
+  const [activeChapterId, setActiveChapterId] = useState<string>(
+    initial.novels[0]?.chapters[0]?.id ?? 'phoenix-ch-1'
+  );
+
+  // Adaptive Edge-to-Edge Viewport Stage Dimensions (Zero Top/Bottom Blank Space on Mobile & Desktop)
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    h: typeof window !== 'undefined' ? window.innerHeight : 900,
+  }));
+
+  useEffect(() => {
+    const updateSize = () =>
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, []);
+
+  const isPortrait = viewport.w < 900;
+  const stageW = isPortrait ? 680 : 1280;
+  const stageScale = isPortrait
+    ? viewport.w / stageW
+    : Math.min(viewport.w / stageW, viewport.h / 870);
+  const stageH = isPortrait
+    ? Math.max(850, Math.round(viewport.h / stageScale))
+    : Math.max(820, Math.round(viewport.h / stageScale));
+
+  // Search State
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchScope, setSearchScope] = useState<
+    'all' | 'novels' | 'chapters' | 'posts' | 'users'
+  >('all');
+  const [filterDropdownOpen, setFilterDropdownOpen] = useState(false);
+  const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+
+  // Flying Panel State
+  const [expandedPanel, setExpandedPanel] = useState<PanelId | null>(null);
+  const [originRect, setOriginRect] = useState<PanelRect | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Refs for capturing exact screen-space bounding boxes before flying expansion
+  const sidebarRef = useRef<HTMLDivElement | null>(null);
+  const novelsRef = useRef<HTMLDivElement | null>(null);
+  const socialRef = useRef<HTMLDivElement | null>(null);
+  const libraryRef = useRef<HTMLDivElement | null>(null);
+  const photosRef = useRef<HTMLDivElement | null>(null);
+  const videosRef = useRef<HTMLDivElement | null>(null);
+  const prevUnreadCountRef = useRef(0);
+  const ackThreadInFlightRef = useRef<Set<string>>(new Set());
+  const toastTimerRef = useRef<number | null>(null);
+  const settingsSyncTimerRef = useRef<number | null>(null);
+  const pendingPatchRef = useRef<Partial<AppSettings>>({});
+  const latestSettingsRef = useRef<AppSettings>(settings);
+  latestSettingsRef.current = settings;
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3000);
+  }, []);
+
+  // Real WebRTC Call Controller
+  const rtc = useWebRTCCall(authUser, settings, showToast);
+
+  // 1. Firebase Auth & Profile/Private-Settings Hydration
+  useEffect(() => {
+    void testConnection();
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!fbUser) {
+        setAuthUser(null);
+        return;
+      }
+      const isPhoneOrGoogle = fbUser.providerData.some(
+        (p) => p.providerId === 'phone' || p.providerId === 'google.com'
+      );
+      if (!fbUser.emailVerified && !isPhoneOrGoogle) {
+        return;
+      }
+
+      let resolvedName = fbUser.displayName || latestSettingsRef.current.userName || 'عاصم';
+      let resolvedPhoto = fbUser.photoURL ?? latestSettingsRef.current.photoUrl;
+      let resolvedRole = latestSettingsRef.current.role || 'قارئ وكاتب';
+      let resolvedCrown = latestSettingsRef.current.showCrown !== false;
+      let resolvedStatus = latestSettingsRef.current.onlineStatus || 'متصل الآن';
+      const cType: 'email' | 'phone' = fbUser.phoneNumber ? 'phone' : 'email';
+      const cVal = fbUser.email ?? fbUser.phoneNumber ?? latestSettingsRef.current.contactValue ?? '';
+
+      try {
+        const [pubSnap, privSnap] = await Promise.all([
+          getDoc(doc(db, 'users', fbUser.uid)),
+          getDoc(doc(db, 'users', fbUser.uid, 'private', 'settings')),
+        ]);
+
+        const patch: Partial<AppSettings> = {
+          isAuthenticated: true,
+          contactType: cType,
+          contactValue: cVal || undefined,
+        };
+
+        if (pubSnap.exists()) {
+          const data = pubSnap.data();
+          resolvedName = String(
+            data.displayName || fbUser.displayName || resolvedName
+          );
+          if (typeof data.photoDataUrl === 'string' && data.photoDataUrl) {
+            resolvedPhoto = data.photoDataUrl;
+          }
+          resolvedRole = String(data.role || 'قارئ وكاتب');
+          resolvedCrown = data.showCrown !== false;
+          resolvedStatus = String(data.onlineStatus || 'متصل الآن');
+
+          patch.userName = resolvedName;
+          patch.bio = String(data.bio || 'قارئ في منصة عاصم');
+          patch.role = resolvedRole;
+          patch.favoriteGenre = String(
+            data.favoriteGenre || 'الخيال والفانتازيا'
+          );
+          patch.showCrown = resolvedCrown;
+          patch.onlineStatus = resolvedStatus;
+          patch.photoUrl = resolvedPhoto;
+          if (typeof data.discoverable === 'boolean') {
+            patch.discoverableInDirectory = data.discoverable;
+          }
+          if (
+            data.allowIncomingCalls === 'all' ||
+            data.allowIncomingCalls === 'chats' ||
+            data.allowIncomingCalls === 'none'
+          ) {
+            patch.allowIncomingCalls = data.allowIncomingCalls;
+          }
+          if (typeof data.readReceiptsEnabled === 'boolean') {
+            patch.readReceiptsEnabled = data.readReceiptsEnabled;
+          }
+          if (typeof data.isOnline === 'boolean') {
+            patch.showOnlineStatus = data.isOnline;
+          }
+        }
+
+        if (privSnap.exists()) {
+          const ps = privSnap.data();
+          const assign = <K extends keyof AppSettings>(
+            key: K,
+            val: unknown
+          ) => {
+            if (val !== undefined) patch[key] = val as AppSettings[K];
+          };
+          assign('flightSpeed', ps.flightSpeed);
+          assign('glowIntensity', ps.glowIntensity);
+          assign('starsEnabled', ps.starsEnabled);
+          assign('ambientSound', ps.ambientSound);
+          assign('cosmicTheme', ps.cosmicTheme);
+          assign('interfaceLayout', ps.interfaceLayout);
+          assign('towerDensity', ps.towerDensity);
+          assign('readerFontSize', ps.readerFontSize);
+          assign('readerTheme', ps.readerTheme);
+          assign('chatNotifications', ps.chatNotifications);
+          assign('soundAlerts', ps.soundAlerts);
+          assign('communityNotifications', ps.communityNotifications);
+          assign('enterToSend', ps.enterToSend);
+          assign('chatFontSize', ps.chatFontSize);
+          assign('videoQuality', ps.videoQuality);
+          assign('echoCancellation', ps.echoCancellation);
+          assign('noiseSuppression', ps.noiseSuppression);
+          assign('autoEnableCamera', ps.autoEnableCamera);
+          assign('preferredMicId', ps.preferredMicId);
+          assign('preferredCamId', ps.preferredCamId);
+        }
+
+        setSettings((prev) => ({ ...prev, ...patch }));
+      } catch {
+        setSettings((prev) => ({
+          ...prev,
+          isAuthenticated: true,
+          contactType: cType,
+          contactValue: cVal || prev.contactValue,
+        }));
+      }
+
+      setAuthUser({
+        uid: fbUser.uid,
+        displayName: resolvedName,
+        photoUrl: resolvedPhoto,
+      });
+
+      setSavedAccounts(
+        upsertSavedAccount({
+          slotId: getActiveSlotId(),
+          uid: fbUser.uid,
+          displayName: resolvedName,
+          contactType: cType,
+          contactValue: cVal,
+          photoUrl: resolvedPhoto,
+          role: resolvedRole,
+          showCrown: resolvedCrown,
+          onlineStatus: resolvedStatus,
+          lastUsedAt: Date.now(),
+        })
+      );
+    });
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountEpoch]);
+
+  // 2. Real-time Presence Heartbeat (Online/LastSeen in Firestore)
+  useEffect(() => {
+    if (!authUser) return;
+    const uid = authUser.uid;
+    const userRef = doc(db, 'users', uid);
+
+    const pushPresence = (online: boolean) => {
+      void updateDoc(userRef, {
+        isOnline: online && settings.showOnlineStatus,
+        lastSeenAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    };
+
+    pushPresence(true);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        pushPresence(true);
+      }
+    }, 45000);
+
+    const onVisChange = () => {
+      pushPresence(document.visibilityState === 'visible');
+    };
+    const onUnload = () => {
+      pushPresence(false);
+    };
+
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('beforeunload', onUnload);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('beforeunload', onUnload);
+    };
+  }, [authUser, accountEpoch, settings.showOnlineStatus]);
+
+  // 3. Real-time Registered Users Directory
+  useEffect(() => {
+    if (!authUser) {
+      setRegisteredUsers([]);
+      return;
+    }
+    const unsub = onSnapshot(
+      query(collection(db, 'users'), limit(60)),
+      (snap) => {
+        const list: RegisteredUser[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            return {
+              uid: String(data.uid || d.id),
+              displayName: String(data.displayName || 'مستخدم مسجل'),
+              bio: String(data.bio || ''),
+              role: String(data.role || 'قارئ'),
+              favoriteGenre: String(data.favoriteGenre || 'الأدب'),
+              photoDataUrl:
+                typeof data.photoDataUrl === 'string' && data.photoDataUrl
+                  ? data.photoDataUrl
+                  : undefined,
+              showCrown: data.showCrown !== false,
+              onlineStatus: String(data.onlineStatus || 'متصل الآن'),
+              isOnline: Boolean(data.isOnline),
+              discoverable: data.discoverable !== false,
+              allowIncomingCalls:
+                data.allowIncomingCalls === 'none' ||
+                data.allowIncomingCalls === 'chats'
+                  ? data.allowIncomingCalls
+                  : 'all',
+              readReceiptsEnabled: data.readReceiptsEnabled !== false,
+              lastSeenMs: data.lastSeenAt ? toMs(data.lastSeenAt) : undefined,
+            };
+          })
+          .filter((u) => Boolean(u.uid));
+        setRegisteredUsers(list);
+      },
+      () => {
+        // Ignore transient permission errors
+      }
+    );
+    return () => unsub();
+  }, [authUser, accountEpoch]);
+
+  // 4. Real-time Direct Chats + Automatic 'delivered' Delivery Tracking
+  useEffect(() => {
+    if (!authUser) {
+      setChatThreads([]);
+      return;
+    }
+    const uid = authUser.uid;
+    const mapA = new Map<string, DirectChatThread>();
+    const mapB = new Map<string, DirectChatThread>();
+
+    const parseThread = (d: { id: string; data: () => Record<string, unknown> }): DirectChatThread => {
+      const data = d.data();
+      return {
+        chatId: String(data.chatId || d.id),
+        userA: String(data.userA || ''),
+        userB: String(data.userB || ''),
+        userAName: String(data.userAName || 'مستخدم'),
+        userBName: String(data.userBName || 'مستخدم'),
+        userAPhoto:
+          typeof data.userAPhoto === 'string' ? data.userAPhoto : undefined,
+        userBPhoto:
+          typeof data.userBPhoto === 'string' ? data.userBPhoto : undefined,
+        lastMessageText: String(data.lastMessageText || ''),
+        lastMessageSenderId: String(data.lastMessageSenderId || ''),
+        lastMessageStatus:
+          (data.lastMessageStatus as MessageStatus) || 'sent',
+        unreadForA: Number(data.unreadForA ?? 0),
+        unreadForB: Number(data.unreadForB ?? 0),
+        updatedAtMs: toMs(data.updatedAt),
+      };
+    };
+
+    const mergeAndSyncDelivered = () => {
+      const merged = new Map<string, DirectChatThread>([
+        ...mapA.entries(),
+        ...mapB.entries(),
+      ]);
+      const sorted = Array.from(merged.values()).sort(
+        (a, b) => b.updatedAtMs - a.updatedAtMs
+      );
+      setChatThreads(sorted);
+
+      // Total unread direct messages alert
+      const totalUnread = sorted.reduce((acc, t) => {
+        return acc + (t.userA === uid ? t.unreadForA : t.unreadForB);
+      }, 0);
+      if (
+        totalUnread > prevUnreadCountRef.current &&
+        settings.chatNotifications &&
+        settings.soundAlerts
+      ) {
+        playSoftChime('message');
+      }
+      prevUnreadCountRef.current = totalUnread;
+
+      // Auto-mark newly arrived 'sent' messages as 'delivered' for online recipient (deduplicated)
+      sorted.forEach((t) => {
+        if (
+          t.lastMessageSenderId !== uid &&
+          t.lastMessageStatus === 'sent' &&
+          !ackThreadInFlightRef.current.has(t.chatId)
+        ) {
+          ackThreadInFlightRef.current.add(t.chatId);
+          void (async () => {
+            try {
+              const qSent = query(
+                collection(db, 'chats', t.chatId, 'messages'),
+                where('recipientId', '==', uid),
+                where('status', '==', 'sent')
+              );
+              const snap = await getDocs(qSent);
+              await Promise.all(
+                snap.docs.map((mDoc) =>
+                  updateDoc(mDoc.ref, {
+                    status: 'delivered',
+                    deliveredAt: serverTimestamp(),
+                    updatedAt: serverTimestamp(),
+                  })
+                )
+              );
+              await updateDoc(doc(db, 'chats', t.chatId), {
+                lastMessageStatus: 'delivered',
+                updatedAt: serverTimestamp(),
+              });
+            } catch {
+              // Non-blocking background ack
+            } finally {
+              ackThreadInFlightRef.current.delete(t.chatId);
+            }
+          })();
+        }
+      });
+    };
+
+    const unsubA = onSnapshot(
+      query(collection(db, 'chats'), where('userA', '==', uid)),
+      (snap) => {
+        mapA.clear();
+        snap.docs.forEach((d) => mapA.set(d.id, parseThread(d)));
+        mergeAndSyncDelivered();
+      },
+      () => {}
+    );
+
+    const unsubB = onSnapshot(
+      query(collection(db, 'chats'), where('userB', '==', uid)),
+      (snap) => {
+        mapB.clear();
+        snap.docs.forEach((d) => mapB.set(d.id, parseThread(d)));
+        mergeAndSyncDelivered();
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubA();
+      unsubB();
+    };
+  }, [authUser, accountEpoch, settings.chatNotifications, settings.soundAlerts]);
+
+  // 5. Real-time Incoming WebRTC Call Listener
+  useEffect(() => {
+    if (!authUser) {
+      setIncomingCall(null);
+      return;
+    }
+    const qCalls = query(
+      collection(db, 'calls'),
+      where('calleeId', '==', authUser.uid),
+      where('status', '==', 'ringing')
+    );
+
+    const unsub = onSnapshot(
+      qCalls,
+      (snap) => {
+        if (snap.empty || settings.allowIncomingCalls === 'none') {
+          setIncomingCall(null);
+          return;
+        }
+        const first = snap.docs[0];
+        const data = first.data();
+        // Don't interrupt if already on this call
+        if (rtc.activeCall?.callId === first.id) {
+          setIncomingCall(null);
+          return;
+        }
+        const callObj: CallSession = {
+          callId: String(data.callId || first.id),
+          callerId: String(data.callerId || ''),
+          callerName: String(data.callerName || 'عضو المنصة'),
+          callerPhoto:
+            typeof data.callerPhoto === 'string' ? data.callerPhoto : undefined,
+          calleeId: String(data.calleeId || authUser.uid),
+          calleeName: String(data.calleeName || authUser.displayName),
+          calleePhoto:
+            typeof data.calleePhoto === 'string' ? data.calleePhoto : undefined,
+          callType: data.callType === 'video' ? 'video' : 'audio',
+          status: 'ringing',
+          offerType: String(data.offerType || 'offer'),
+          offerSdp: String(data.offerSdp || ''),
+          createdAtMs: toMs(data.createdAt),
+        };
+        setIncomingCall(callObj);
+        if (settings.soundAlerts) {
+          playSoftChime('call');
+        }
+      },
+      () => {}
+    );
+
+    return () => unsub();
+  }, [authUser, accountEpoch, settings.allowIncomingCalls, settings.soundAlerts, rtc.activeCall?.callId]);
+
+  // 6. Real-time Shared Community Posts from Firestore
+  useEffect(() => {
+    if (!authUser) {
+      setCloudPosts([]);
+      return;
+    }
+    const qPosts = query(
+      collection(db, 'posts'),
+      orderBy('createdAt', 'desc'),
+      limit(60)
+    );
+    const unsub = onSnapshot(
+      qPosts,
+      (snap) => {
+        const list: SocialPost[] = snap.docs.map((d) => {
+          const data = d.data();
+          const ms = toMs(data.createdAt);
+          const dateObj = new Date(ms);
+          return {
+            id: d.id,
+            authorId: String(data.authorId || ''),
+            author: String(data.authorName || 'مستخدم'),
+            authorPhoto:
+              typeof data.authorPhoto === 'string' ? data.authorPhoto : undefined,
+            verified: Boolean(data.verified),
+            timestamp: `${dateObj.toLocaleDateString('en-GB')} .. ${dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
+            content: String(data.content || ''),
+            category: String(data.category || 'عام'),
+            mediaType:
+              data.mediaType === 'image' || data.mediaType === 'video'
+                ? data.mediaType
+                : undefined,
+            mediaUrl:
+              typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+            mediaPosterUrl:
+              typeof data.mediaPosterUrl === 'string'
+                ? data.mediaPosterUrl
+                : undefined,
+            mediaName:
+              typeof data.mediaName === 'string' ? data.mediaName : undefined,
+            hasLocalBlob: Boolean(data.hasLocalBlob),
+            views: 1,
+            likes: Number(data.likesCount ?? 0),
+            likedByMe: false,
+            comments: [],
+          };
+        });
+        setCloudPosts(list);
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [authUser, accountEpoch]);
+
+  const displayedPosts = useMemo(() => {
+    const cloudIds = new Set(cloudPosts.map((p) => p.id));
+    return [...cloudPosts, ...posts.filter((p) => !cloudIds.has(p.id))];
+  }, [cloudPosts, posts]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveSlotState(activeSlotId, {
+        novels,
+        posts,
+        files,
+        bookmarks,
+        notifications,
+        messages,
+        settings,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [activeSlotId, novels, posts, files, bookmarks, notifications, messages, settings]);
+
+  const handleOnboardingComplete = (result: OnboardingResult) => {
+    setAddingAccountFromSlot(null);
+    setSettings((prev) => ({
+      ...prev,
+      isAuthenticated: true,
+      contactType: result.contactType,
+      contactValue: result.contactValue,
+      userName: result.userName,
+      bio: result.bio,
+      role: result.role,
+      favoriteGenre: result.favoriteGenre,
+      showCrown: result.showCrown,
+      photoUrl: result.photoUrl ?? prev.photoUrl,
+    }));
+    const fbUser = auth.currentUser;
+    if (fbUser) {
+      setAuthUser({
+        uid: fbUser.uid,
+        displayName: result.userName,
+        photoUrl: result.photoUrl ?? fbUser.photoURL ?? undefined,
+      });
+    }
+    setSavedAccounts(
+      upsertSavedAccount({
+        slotId: activeSlotId,
+        uid: result.uid,
+        displayName: result.userName,
+        contactType: result.contactType,
+        contactValue: result.contactValue,
+        photoUrl: result.photoUrl,
+        role: result.role,
+        showCrown: result.showCrown,
+        onlineStatus: 'متصل الآن',
+        lastUsedAt: Date.now(),
+      })
+    );
+    showToast(`أهلاً بك يا ${result.userName} في عالمك المزدهر`);
+  };
+
+  const handleSwitchAccount = async (targetSlotId: string) => {
+    if (targetSlotId === activeSlotId && settings.isAuthenticated) {
+      showToast('هذا هو الحساب النشط حالياً');
+      return;
+    }
+    setAccountMenuOpen(false);
+    setExpandedPanel(null);
+    if (settingsSyncTimerRef.current) {
+      window.clearTimeout(settingsSyncTimerRef.current);
+      settingsSyncTimerRef.current = null;
+    }
+    pendingPatchRef.current = {};
+    await rtc.hangUp();
+
+    saveSlotState(activeSlotId, {
+      novels,
+      posts,
+      files,
+      bookmarks,
+      notifications,
+      messages,
+      settings,
+    });
+
+    switchFirebaseSlot(targetSlotId);
+    const loaded = loadSlotState(targetSlotId);
+
+    setActiveSlotId(targetSlotId);
+    setAddingAccountFromSlot(null);
+    setNovels(loaded.novels);
+    setPosts(loaded.posts);
+    setFiles(loaded.files);
+    setBookmarks(loaded.bookmarks);
+    setNotifications(loaded.notifications);
+    setMessages(loaded.messages);
+    setSettings(loaded.settings);
+    setActiveNovelId(loaded.novels[0]?.id ?? 'warith-al-anqa');
+    setActiveChapterId(loaded.novels[0]?.chapters[0]?.id ?? 'phoenix-ch-1');
+    setCloudPosts([]);
+    setChatThreads([]);
+    setRegisteredUsers([]);
+    setSelectedChatPeerId(null);
+    setAuthUser(null);
+
+    const targetMeta = savedAccounts.find((a) => a.slotId === targetSlotId);
+    if (targetMeta) {
+      setSavedAccounts(
+        upsertSavedAccount({ ...targetMeta, lastUsedAt: Date.now() })
+      );
+      showToast(`تم التبديل إلى حساب «${targetMeta.displayName}»`);
+    }
+    setAccountEpoch((v) => v + 1);
+  };
+
+  const handleStartAddAccount = async () => {
+    setAccountMenuOpen(false);
+    setExpandedPanel(null);
+    if (settingsSyncTimerRef.current) {
+      window.clearTimeout(settingsSyncTimerRef.current);
+      settingsSyncTimerRef.current = null;
+    }
+    pendingPatchRef.current = {};
+    await rtc.hangUp();
+
+    const prevSlot = activeSlotId;
+    saveSlotState(prevSlot, {
+      novels,
+      posts,
+      files,
+      bookmarks,
+      notifications,
+      messages,
+      settings,
+    });
+
+    const freshSlot = createFreshSlotId();
+    switchFirebaseSlot(freshSlot);
+    const freshState = loadSlotState(freshSlot);
+
+    setAddingAccountFromSlot(prevSlot);
+    setActiveSlotId(freshSlot);
+    setNovels(freshState.novels);
+    setPosts(freshState.posts);
+    setFiles(freshState.files);
+    setBookmarks(freshState.bookmarks);
+    setNotifications(freshState.notifications);
+    setMessages(freshState.messages);
+    setSettings({ ...freshState.settings, isAuthenticated: false });
+    setCloudPosts([]);
+    setChatThreads([]);
+    setRegisteredUsers([]);
+    setSelectedChatPeerId(null);
+    setAuthUser(null);
+    setAccountEpoch((v) => v + 1);
+  };
+
+  const handleCancelAddAccount = () => {
+    if (!addingAccountFromSlot) return;
+    const prevSlot = addingAccountFromSlot;
+    setAddingAccountFromSlot(null);
+    void handleSwitchAccount(prevSlot);
+  };
+
+  const handleRemoveSavedAccount = (slotId: string) => {
+    if (slotId === activeSlotId) return;
+    setSavedAccounts(removeSavedAccount(slotId));
+    clearSlotState(slotId);
+    showToast('تمت إزالة الحساب من قائمة التبديل السريع');
+  };
+
+  const handleUpdateSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+
+    if (patch.userName !== undefined || patch.photoUrl !== undefined) {
+      setAuthUser((prev) =>
+        prev
+          ? {
+              ...prev,
+              displayName: patch.userName ?? prev.displayName,
+              photoUrl: patch.photoUrl ?? prev.photoUrl,
+            }
+          : prev
+      );
+    }
+
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+    if (settingsSyncTimerRef.current) {
+      window.clearTimeout(settingsSyncTimerRef.current);
+    }
+
+    settingsSyncTimerRef.current = window.setTimeout(() => {
+      const fbUser = auth.currentUser;
+      const queued = pendingPatchRef.current;
+      pendingPatchRef.current = {};
+      if (!fbUser || Object.keys(queued).length === 0) return;
+
+      const publicKeys: (keyof AppSettings)[] = [
+        'userName',
+        'bio',
+        'role',
+        'favoriteGenre',
+        'showCrown',
+        'photoUrl',
+        'onlineStatus',
+        'showOnlineStatus',
+        'discoverableInDirectory',
+        'allowIncomingCalls',
+        'readReceiptsEnabled',
+      ];
+      if (publicKeys.some((k) => k in queued)) {
+        const path = `users/${fbUser.uid}`;
+        const payload: Record<string, unknown> = {
+          uid: fbUser.uid,
+          updatedAt: serverTimestamp(),
+        };
+        if (queued.userName !== undefined) payload.displayName = queued.userName.slice(0, 80);
+        if (queued.bio !== undefined) payload.bio = queued.bio.slice(0, 240);
+        if (queued.role !== undefined) payload.role = queued.role.slice(0, 60);
+        if (queued.favoriteGenre !== undefined)
+          payload.favoriteGenre = queued.favoriteGenre.slice(0, 80);
+        if (queued.showCrown !== undefined) payload.showCrown = queued.showCrown;
+        if (queued.photoUrl !== undefined)
+          payload.photoDataUrl = queued.photoUrl.slice(0, 118000);
+        if (queued.onlineStatus !== undefined)
+          payload.onlineStatus = queued.onlineStatus.slice(0, 40);
+        if (queued.showOnlineStatus !== undefined)
+          payload.isOnline = queued.showOnlineStatus;
+        if (queued.discoverableInDirectory !== undefined)
+          payload.discoverable = queued.discoverableInDirectory;
+        if (queued.allowIncomingCalls !== undefined)
+          payload.allowIncomingCalls = queued.allowIncomingCalls;
+        if (queued.readReceiptsEnabled !== undefined)
+          payload.readReceiptsEnabled = queued.readReceiptsEnabled;
+
+        void setDoc(doc(db, 'users', fbUser.uid), payload, { merge: true }).catch(
+          (err) => {
+            try {
+              handleFirestoreError(err, OperationType.WRITE, path);
+            } catch {
+              // Logged
+            }
+          }
+        );
+      }
+
+      const privateKeys: (keyof AppSettings)[] = [
+        'flightSpeed',
+        'glowIntensity',
+        'starsEnabled',
+        'ambientSound',
+        'cosmicTheme',
+        'interfaceLayout',
+        'towerDensity',
+        'readerFontSize',
+        'readerTheme',
+        'chatNotifications',
+        'soundAlerts',
+        'communityNotifications',
+        'enterToSend',
+        'chatFontSize',
+        'videoQuality',
+        'echoCancellation',
+        'noiseSuppression',
+        'autoEnableCamera',
+        'preferredMicId',
+        'preferredCamId',
+      ];
+      if (privateKeys.some((k) => k in queued)) {
+        const merged = { ...latestSettingsRef.current, ...queued };
+        void setDoc(
+          doc(db, 'users', fbUser.uid, 'private', 'settings'),
+          {
+            uid: fbUser.uid,
+            flightSpeed: merged.flightSpeed,
+            glowIntensity: merged.glowIntensity,
+            starsEnabled: merged.starsEnabled,
+            ambientSound: merged.ambientSound,
+            cosmicTheme: merged.cosmicTheme,
+            interfaceLayout: merged.interfaceLayout,
+            towerDensity: merged.towerDensity,
+            readerFontSize: merged.readerFontSize,
+            readerTheme: merged.readerTheme,
+            chatNotifications: merged.chatNotifications,
+            soundAlerts: merged.soundAlerts,
+            communityNotifications: merged.communityNotifications,
+            enterToSend: merged.enterToSend,
+            chatFontSize: merged.chatFontSize,
+            videoQuality: merged.videoQuality,
+            echoCancellation: merged.echoCancellation,
+            noiseSuppression: merged.noiseSuppression,
+            autoEnableCamera: merged.autoEnableCamera,
+            preferredMicId: (merged.preferredMicId || '').slice(0, 150),
+            preferredCamId: (merged.preferredCamId || '').slice(0, 150),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ).catch(() => {});
+      }
+    }, 500);
+  }, []);
+
+  const handleResetLocalCache = () => {
+    clearSlotState(activeSlotId);
+    setSettings((prev) => ({
+      ...DEFAULT_SETTINGS,
+      isAuthenticated: prev.isAuthenticated,
+      userName: prev.userName,
+      photoUrl: prev.photoUrl,
+      contactType: prev.contactType,
+      contactValue: prev.contactValue,
+    }));
+    showToast('تم مسح ذاكرة التخزين المحلية بنجاح دون المساس بسجل السحابة');
+  };
+
+  const handleLogout = async () => {
+    setExpandedPanel(null);
+    setAccountMenuOpen(false);
+    await rtc.hangUp();
+    if (auth.currentUser) {
+      try {
+        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
+          isOnline: false,
+          lastSeenAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Ignore
+      }
+    }
+    try {
+      await signOut(auth);
+    } catch {
+      // Ignore signOut edge cases
+    }
+    setAuthUser(null);
+    setSettings((prev) => ({
+      ...prev,
+      isAuthenticated: false,
+    }));
+  };
+
+  const captureRectFromEl = (el: HTMLElement | null): PanelRect | null => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return {
+      left: r.left,
+      top: r.top,
+      width: r.width,
+      height: r.height,
+    };
+  };
+
+  const openFlyingPanel = (panelId: PanelId, sourceEl?: HTMLElement | null) => {
+    let rect: PanelRect | null = null;
+    if (sourceEl) {
+      rect = captureRectFromEl(sourceEl);
+    } else if (panelId === 'sidebar') {
+      rect = captureRectFromEl(sidebarRef.current);
+    } else if (panelId === 'novels') {
+      rect = captureRectFromEl(novelsRef.current);
+    } else if (panelId === 'social') {
+      rect = captureRectFromEl(socialRef.current);
+    } else if (panelId === 'library') {
+      rect = captureRectFromEl(libraryRef.current);
+    } else if (panelId === 'photos') {
+      rect = captureRectFromEl(photosRef.current);
+    } else if (panelId === 'videos') {
+      rect = captureRectFromEl(videosRef.current);
+    }
+    setOriginRect(rect);
+    setExpandedPanel(panelId);
+  };
+
+  const handleStartDirectCall = async (
+    peer: RegisteredUser,
+    callType: CallType
+  ) => {
+    await rtc.startCall(peer, callType);
+    setExpandedPanel(callType === 'video' ? 'video' : 'voice');
+  };
+
+  const handleSelectNovel = (novelId: string) => {
+    setActiveNovelId(novelId);
+    const found = novels.find((n) => n.id === novelId);
+    if (found?.chapters[0]) {
+      setActiveChapterId(found.chapters[0].id);
+    }
+  };
+
+  const handleDownloadNovel = async (novel: Novel) => {
+    if (novel.isPdf && novel.pdfBlobKey) {
+      const pdfBlob = await loadLocalPdfBlob(novel.pdfBlobKey);
+      if (pdfBlob) {
+        const url = URL.createObjectURL(pdfBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = novel.pdfFileName || `${novel.title.replace(/\s+/g, '_')}.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast(`تم تنزيل ملف PDF «${novel.title}»`);
+        return;
+      }
+    }
+    const text = [
+      `${novel.title} — ${novel.author}`,
+      novel.gradeLabel,
+      `«${novel.tagline}»`,
+      '',
+      ...novel.chapters.flatMap((ch) => [
+        `==============================`,
+        ch.title,
+        `==============================`,
+        ...ch.content,
+        '',
+      ]),
+    ].join('\n');
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${novel.title.replace(/\s+/g, '_')}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`تم تنزيل رواية «${novel.title}»`);
+  };
+
+  const handleImportBookFile = async (file: File) => {
+    const isPdf =
+      file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
+    if (isPdf) {
+      const pdfKey = `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      await saveLocalPdfBlob(pdfKey, file);
+      const cleanTitle = file.name.replace(/\.pdf$/i, '') || 'كتاب PDF';
+      const id = `pdf-novel-${Date.now()}`;
+      const newNovel: Novel = {
+        id,
+        title: cleanTitle,
+        author: settings.userName,
+        gradeLabel: 'مكتبة عاصم • كتاب PDF من الهاتف',
+        tagline: `ملف PDF (${Math.max(1, Math.round(file.size / 1024))} KB)`,
+        coverTheme: 'cosmos',
+        isCustom: true,
+        isPdf: true,
+        pdfBlobKey: pdfKey,
+        pdfFileName: file.name,
+        chapters: [
+          {
+            id: `${id}-ch-1`,
+            number: 1,
+            title: 'عرض ملف PDF',
+            readMinutes: 5,
+            content: [
+              `تم استيراد ملف PDF «${file.name}» من تخزين جهازك وحفظه للقراءة المباشرة.`,
+            ],
+          },
+        ],
+      };
+
+      const sizeKB = Math.max(1, Math.round(file.size / 1024));
+      const mediaFile: MediaFileItem = {
+        id: `file-${Date.now()}`,
+        name: file.name,
+        type: 'pdf',
+        sizeLabel:
+          sizeKB > 1024 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${sizeKB} KB`,
+        uploadedAt: new Date().toLocaleDateString('en-GB'),
+        previewText: 'ملف PDF مرفوع من تخزين الهاتف الداخلي',
+        pdfBlobKey: pdfKey,
+      };
+
+      setNovels((prev) => [newNovel, ...prev]);
+      setFiles((prev) => [mediaFile, ...prev]);
+      setActiveNovelId(newNovel.id);
+      setActiveChapterId(newNovel.chapters[0].id);
+      showToast(`تم استيراد ملف PDF «${newNovel.title}» بنجاح`);
+      return;
+    }
+
+    try {
+      const content = await file.text();
+      const cleanTitle = file.name.replace(/\.(txt|md|json)$/i, '');
+      const paragraphs = content
+        .split(/\n\s*\n/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const id = `custom-${Date.now()}`;
+      const newNovel: Novel = {
+        id,
+        title: cleanTitle || 'رواية مستوردة',
+        author: settings.userName,
+        gradeLabel: 'مكتبة عاصم • مستورد من الملفات',
+        tagline: paragraphs[0]?.slice(0, 64) || 'عمل أدبي مستورد',
+        coverTheme: 'portal',
+        isCustom: true,
+        chapters: [
+          {
+            id: `${id}-ch-1`,
+            number: 1,
+            title: 'الفصل الأول',
+            readMinutes: Math.max(2, Math.ceil(paragraphs.length / 3)),
+            content: paragraphs.length ? paragraphs : [content || 'محتوى فارغ'],
+          },
+        ],
+      };
+      setNovels((prev) => [newNovel, ...prev]);
+      setActiveNovelId(newNovel.id);
+      setActiveChapterId(newNovel.chapters[0].id);
+      showToast(`تم استيراد «${newNovel.title}» إلى المكتبة`);
+    } catch {
+      showToast('تعذر قراءة الملف المحدد');
+    }
+  };
+
+  const handleImportPdfFilesFromModal = async (pickedFiles: File[]) => {
+    for (const f of pickedFiles) {
+      await handleImportBookFile(f);
+    }
+    setPdfPickerOpen(false);
+    if (settings.interfaceLayout === 'cosmic') {
+      openFlyingPanel('novels', libraryRef.current);
+    }
+  };
+
+  const handleOpenExistingPdf = (pdfKey: string, fileName: string) => {
+    const existing = novels.find((n) => n.pdfBlobKey === pdfKey);
+    if (existing) {
+      setActiveNovelId(existing.id);
+      setActiveChapterId(existing.chapters[0]?.id ?? existing.id);
+    } else {
+      const id = `pdf-novel-${Date.now()}`;
+      const created: Novel = {
+        id,
+        title: fileName.replace(/\.pdf$/i, '') || 'كتاب PDF',
+        author: settings.userName,
+        gradeLabel: 'مكتبة عاصم • كتاب PDF محفوظ',
+        tagline: fileName,
+        coverTheme: 'cosmos',
+        isCustom: true,
+        isPdf: true,
+        pdfBlobKey: pdfKey,
+        pdfFileName: fileName,
+        chapters: [
+          {
+            id: `${id}-ch-1`,
+            number: 1,
+            title: 'عرض ملف PDF',
+            readMinutes: 5,
+            content: [`ملف PDF: ${fileName}`],
+          },
+        ],
+      };
+      setNovels((prev) => [created, ...prev]);
+      setActiveNovelId(created.id);
+      setActiveChapterId(created.chapters[0].id);
+    }
+    if (settings.interfaceLayout === 'cosmic') {
+      openFlyingPanel('novels', libraryRef.current);
+    } else {
+      showToast(`تم تحديد ملف PDF «${fileName}» — افتح قسم الروايات لقراءته`);
+    }
+  };
+
+  const handleCreateNovel = (data: {
+    title: string;
+    gradeLabel: string;
+    tagline: string;
+    chapterTitle: string;
+    chapterBody: string;
+    coverTheme: CoverTheme;
+  }) => {
+    const id = `novel-${Date.now()}`;
+    const newNovel: Novel = {
+      id,
+      title: data.title,
+      author: settings.userName,
+      gradeLabel: data.gradeLabel,
+      tagline: data.tagline,
+      coverTheme: data.coverTheme,
+      isCustom: true,
+      chapters: [
+        {
+          id: `${id}-ch-1`,
+          number: 1,
+          title: data.chapterTitle,
+          readMinutes: Math.max(2, Math.ceil(data.chapterBody.length / 600)),
+          content: data.chapterBody
+            .split(/\n+/)
+            .map((p) => p.trim())
+            .filter(Boolean),
+        },
+      ],
+    };
+    setNovels((prev) => [newNovel, ...prev]);
+    setActiveNovelId(newNovel.id);
+    setActiveChapterId(newNovel.chapters[0].id);
+    showToast(`تمت إضافة «${newNovel.title}» بنجاح`);
+  };
+
+  const handleAddPost = async (
+    content: string,
+    category = 'عام',
+    mediaFile?: File | null
+  ) => {
+    const now = new Date();
+    const dateStr = now.toLocaleDateString('en-GB');
+    const timeStr = now.toLocaleTimeString('ar-EG', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const postId = `post_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+    let preparedMedia:
+      | Awaited<ReturnType<typeof prepareMediaForPost>>
+      | undefined;
+    if (mediaFile) {
+      try {
+        preparedMedia = await prepareMediaForPost(mediaFile, postId);
+      } catch {
+        showToast('تعذر معالجة الملف المرفق، تم نشر النص فقط');
+      }
+    }
+
+    if (auth.currentUser) {
+      try {
+        const payload: Record<string, unknown> = {
+          authorId: auth.currentUser.uid,
+          authorName: settings.userName.slice(0, 80),
+          verified: true,
+          content: content.slice(0, 1950),
+          category: category.slice(0, 50),
+          likesCount: 0,
+          createdAt: serverTimestamp(),
+        };
+        if (settings.photoUrl && settings.photoUrl.length <= 115000) {
+          payload.authorPhoto = settings.photoUrl;
+        }
+        if (preparedMedia) {
+          payload.mediaType = preparedMedia.mediaType;
+          payload.mediaName = preparedMedia.mediaName;
+          if (preparedMedia.mediaUrl && preparedMedia.mediaUrl.length <= 640000) {
+            payload.mediaUrl = preparedMedia.mediaUrl;
+          }
+          if (
+            preparedMedia.mediaPosterUrl &&
+            preparedMedia.mediaPosterUrl.length <= 135000
+          ) {
+            payload.mediaPosterUrl = preparedMedia.mediaPosterUrl;
+          }
+          if (preparedMedia.hasLocalBlob) {
+            payload.hasLocalBlob = true;
+          }
+        }
+        await setDoc(doc(db, 'posts', postId), payload);
+        showToast(
+          preparedMedia
+            ? preparedMedia.mediaType === 'video'
+              ? 'تم نشر المنشور والفيديو بنجاح'
+              : 'تم نشر المنشور والصورة بنجاح'
+            : 'تم نشر منشورك في المجتمع'
+        );
+        return;
+      } catch {
+        // Fallback to local state if offline
+      }
+    }
+
+    const newPost: SocialPost = {
+      id: postId,
+      author: settings.userName,
+      verified: true,
+      timestamp: `${dateStr} .. ${timeStr}`,
+      content,
+      category,
+      mediaType: preparedMedia?.mediaType,
+      mediaUrl: preparedMedia?.mediaUrl ?? preparedMedia?.localPreviewUrl,
+      mediaPosterUrl: preparedMedia?.mediaPosterUrl,
+      mediaName: preparedMedia?.mediaName,
+      hasLocalBlob: preparedMedia?.hasLocalBlob,
+      views: 1,
+      likes: 0,
+      likedByMe: false,
+      comments: [],
+    };
+    setPosts((prev) => [newPost, ...prev]);
+    showToast('تم نشر منشورك في المجتمع');
+  };
+
+  const handleToggleLike = (postId: string) => {
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? {
+              ...p,
+              likedByMe: !p.likedByMe,
+              likes: p.likedByMe ? Math.max(0, p.likes - 1) : p.likes + 1,
+            }
+          : p
+      )
+    );
+  };
+
+  const handleAddComment = (postId: string, text: string) => {
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? {
+              ...p,
+              comments: [
+                ...p.comments,
+                {
+                  id: `c-${Date.now()}`,
+                  author: settings.userName,
+                  verified: true,
+                  timeLabel: 'الآن',
+                  text,
+                },
+              ],
+            }
+          : p
+      )
+    );
+  };
+
+  const handleDeletePost = async (postId: string) => {
+    if (auth.currentUser && cloudPosts.some((p) => p.id === postId)) {
+      try {
+        await deleteDoc(doc(db, 'posts', postId));
+      } catch {
+        // Ignore
+      }
+    }
+    void deleteLocalMediaBlob(postId);
+    setPosts((prev) => prev.filter((p) => p.id !== postId));
+  };
+
+  const handleToggleBookmark = (chapterId: string) => {
+    setBookmarks((prev) =>
+      prev.includes(chapterId)
+        ? prev.filter((id) => id !== chapterId)
+        : [...prev, chapterId]
+    );
+  };
+
+  const handleUploadMediaFile = (file: File) => {
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (ext === 'pdf' || file.type === 'application/pdf') {
+      void handleImportBookFile(file);
+      return;
+    }
+    const type: MediaFileItem['type'] = ['mp3', 'wav', 'ogg'].includes(ext)
+      ? 'audio'
+      : ['png', 'jpg', 'jpeg', 'webp'].includes(ext)
+      ? 'image'
+      : ['mp4', 'webm', 'mov', 'm4v', 'mkv'].includes(ext)
+      ? 'video'
+      : ['txt', 'md'].includes(ext)
+      ? 'book'
+      : 'doc';
+
+    const sizeKB = Math.max(1, Math.round(file.size / 1024));
+    const item: MediaFileItem = {
+      id: `file-${Date.now()}`,
+      name: file.name,
+      type,
+      sizeLabel:
+        sizeKB > 1024 ? `${(sizeKB / 1024).toFixed(1)} MB` : `${sizeKB} KB`,
+      uploadedAt: new Date().toLocaleDateString('en-GB'),
+      previewText:
+        type === 'video'
+          ? 'مقطع فيديو مرفوع في خزنة المنصة'
+          : 'ملف مرفوع محلياً في خزنة المنصة',
+    };
+    setFiles((prev) => [item, ...prev]);
+    showToast(`تم رفع «${file.name}»`);
+  };
+
+  // Search Results Calculation (Novels, Chapters, Posts & Registered Users)
+  const searchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const results: {
+      id: string;
+      kind: 'رواية' | 'فصل' | 'منشور' | 'مستخدم';
+      title: string;
+      subtitle: string;
+      onOpen: () => void;
+    }[] = [];
+
+    if (searchScope === 'all' || searchScope === 'users') {
+      registeredUsers
+        .filter((u) => u.uid !== authUser?.uid && u.discoverable !== false)
+        .forEach((u) => {
+          if (
+            u.displayName.toLowerCase().includes(q) ||
+            (u.role ?? '').toLowerCase().includes(q)
+          ) {
+            results.push({
+              id: `sr-u-${u.uid}`,
+              kind: 'مستخدم',
+              title: u.displayName,
+              subtitle: u.isOnline ? 'متصل الآن — فتح الدردشة' : u.role || 'عضو مسجل',
+              onOpen: () => {
+                setSelectedChatPeerId(u.uid);
+                setSearchQuery('');
+                openFlyingPanel('chat');
+              },
+            });
+          }
+        });
+    }
+
+    if (searchScope === 'all' || searchScope === 'novels') {
+      novels.forEach((n) => {
+        if (
+          n.title.toLowerCase().includes(q) ||
+          n.tagline.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: `sr-n-${n.id}`,
+            kind: 'رواية',
+            title: n.title,
+            subtitle: n.gradeLabel,
+            onOpen: () => {
+              handleSelectNovel(n.id);
+              setSearchQuery('');
+              openFlyingPanel('novels');
+            },
+          });
+        }
+      });
+    }
+
+    if (searchScope === 'all' || searchScope === 'chapters') {
+      novels.forEach((n) => {
+        n.chapters.forEach((ch) => {
+          if (
+            ch.title.toLowerCase().includes(q) ||
+            ch.content.some((c) => c.toLowerCase().includes(q))
+          ) {
+            results.push({
+              id: `sr-c-${ch.id}`,
+              kind: 'فصل',
+              title: ch.title,
+              subtitle: n.title,
+              onOpen: () => {
+                setActiveNovelId(n.id);
+                setActiveChapterId(ch.id);
+                setSearchQuery('');
+                openFlyingPanel('novels');
+              },
+            });
+          }
+        });
+      });
+    }
+
+    if (searchScope === 'all' || searchScope === 'posts') {
+      displayedPosts.forEach((p) => {
+        if (
+          p.content.toLowerCase().includes(q) ||
+          p.author.toLowerCase().includes(q)
+        ) {
+          results.push({
+            id: `sr-p-${p.id}`,
+            kind: 'منشور',
+            title: `بقلم: ${p.author}`,
+            subtitle: p.content.slice(0, 56) + '...',
+            onOpen: () => {
+              setSearchQuery('');
+              openFlyingPanel('social');
+            },
+          });
+        }
+      });
+    }
+
+    return results.slice(0, 7);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery, searchScope, novels, displayedPosts, registeredUsers, authUser?.uid]);
+
+  const unreadNotifs = notifications.filter((n) => !n.read).length;
+  const unreadMsgs = messages.filter((m) => m.unread).length;
+  const unreadDirectCount = useMemo(() => {
+    if (!authUser) return 0;
+    return chatThreads.reduce(
+      (sum, t) =>
+        sum + (t.userA === authUser.uid ? t.unreadForA : t.unreadForB),
+      0
+    );
+  }, [chatThreads, authUser]);
+
+  const panelMeta: Record<
+    PanelId,
+    { title: string; accent: 'cyan' | 'purple' | 'gold'; icon: React.ReactNode }
+  > = {
+    sidebar: {
+      title: 'القائمة الرئيسية',
+      accent: 'cyan',
+      icon: <LayoutGrid className="w-5 h-5 text-cyan-300" />,
+    },
+    novels: {
+      title: 'الروايات وفصولها — القارئ التفاعلي',
+      accent: 'gold',
+      icon: <BookOpen className="w-5 h-5 text-amber-300" />,
+    },
+    social: {
+      title: 'تواصل اجتماعي والمنشورات',
+      accent: 'purple',
+      icon: <Users className="w-5 h-5 text-purple-300" />,
+    },
+    library: {
+      title: 'مكتبة الروايات — مكتبة عاصم زاهر',
+      accent: 'cyan',
+      icon: <Library className="w-5 h-5 text-amber-300" />,
+    },
+    photos: {
+      title: 'قائمة الصور المحلقة — معرض المجتمع',
+      accent: 'cyan',
+      icon: <ImageIcon className="w-5 h-5 text-cyan-300" />,
+    },
+    videos: {
+      title: 'قائمة الفيديو المحلقة — مسرح العرض',
+      accent: 'purple',
+      icon: <Film className="w-5 h-5 text-fuchsia-300" />,
+    },
+    chat: {
+      title: 'الدردشة الخاصة والمستخدمون المسجلون',
+      accent: 'cyan',
+      icon: <MessageCircle className="w-5 h-5 text-cyan-300" />,
+    },
+    files: {
+      title: 'ملفات ووسائط المنصة',
+      accent: 'cyan',
+      icon: <FolderDown className="w-5 h-5 text-cyan-300" />,
+    },
+    settings: {
+      title: 'الإعدادات الكاملة للمنصة والحساب',
+      accent: 'purple',
+      icon: <Settings className="w-5 h-5 text-purple-300" />,
+    },
+    help: {
+      title: 'المساعدة والدعم',
+      accent: 'cyan',
+      icon: <HelpCircle className="w-5 h-5 text-sky-300" />,
+    },
+    voice: {
+      title: 'مكالمات صوتية مباشرة',
+      accent: 'cyan',
+      icon: <Phone className="w-5 h-5 text-cyan-300" />,
+    },
+    video: {
+      title: 'مكالمات فيديو مباشرة',
+      accent: 'cyan',
+      icon: <Video className="w-5 h-5 text-sky-300" />,
+    },
+    support: {
+      title: 'الدعم الفني المباشر',
+      accent: 'cyan',
+      icon: <Headphones className="w-5 h-5 text-cyan-300" />,
+    },
+    notifications: {
+      title: 'مركز الإشعارات',
+      accent: 'gold',
+      icon: <Bell className="w-5 h-5 text-amber-300" />,
+    },
+    messages: {
+      title: 'البريد الوارد',
+      accent: 'cyan',
+      icon: <Mail className="w-5 h-5 text-cyan-300" />,
+    },
+  };
+
+  // Bottom 7 Hexagonal Dock Items Matching Reference Image Left-to-Right Order
+  const dockItems: {
+    id: PanelId;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    hero?: boolean;
+  }[] = [
+    { id: 'support', label: 'الدعم الفني', icon: Headphones },
+    { id: 'files', label: 'رفع الملفات', icon: CloudUpload },
+    { id: 'social', label: 'المجتمع', icon: Users },
+    { id: 'novels', label: 'الروايات', icon: BookOpen, hero: true },
+    { id: 'chat', label: 'المنشورات والدردشة', icon: MessageSquare },
+    { id: 'video', label: 'مكالمات فيديو', icon: Video },
+    { id: 'voice', label: 'مكالمات صوتية', icon: Phone },
+  ];
+
+  const isCosmicMode = settings.interfaceLayout === 'cosmic';
+
+  return (
+    <div className="relative h-dvh w-screen bg-[#030616] overflow-hidden">
+      {/* 1. Real Three.js WebGL 3D Cosmic World (Paused & Hidden When WhatsApp/Facebook Layout Is Active) */}
+      {isCosmicMode && (
+        <CosmicBackground
+          starsEnabled={settings.starsEnabled}
+          glowIntensity={settings.glowIntensity}
+          cosmicTheme={settings.cosmicTheme}
+          towerDensity={settings.towerDensity}
+          paused={expandedPanel !== null || !isCosmicMode}
+        />
+      )}
+
+      {/* Year-2050 Holographic HUD Corner Reticles */}
+      <div className="fixed inset-0 z-10 pointer-events-none">
+        <div className="absolute top-2 left-2 w-6 h-6 border-t-2 border-l-2 border-cyan-400/50 rounded-tl-md" />
+        <div className="absolute top-2 right-2 w-6 h-6 border-t-2 border-r-2 border-cyan-400/50 rounded-tr-md" />
+        <div className="absolute bottom-2 left-2 w-6 h-6 border-b-2 border-l-2 border-purple-400/50 rounded-bl-md" />
+        <div className="absolute bottom-2 right-2 w-6 h-6 border-b-2 border-r-2 border-purple-400/50 rounded-br-md" />
+      </div>
+
+      {/* Incoming Real WebRTC Call Alert Banner */}
+      {incomingCall && (
+        <div
+          dir="rtl"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[75] w-[92%] max-w-md cosmic-panel cosmic-panel-cyan rounded-2xl p-4 flex items-center justify-between gap-3 shadow-[0_0_40px_rgba(34,211,238,0.65)]"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <UserAvatar
+              size="md"
+              withCrown
+              photoUrl={incomingCall.callerPhoto}
+            />
+            <div className="min-w-0">
+              <p className="font-display font-extrabold text-sm text-white truncate">
+                {incomingCall.callerName}
+              </p>
+              <p className="text-xs text-cyan-300 animate-pulse">
+                {incomingCall.callType === 'video'
+                  ? 'مكالمة فيديو واردة...'
+                  : 'مكالمة صوتية واردة...'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                const targetPanel =
+                  incomingCall.callType === 'video' ? 'video' : 'voice';
+                const callRef = incomingCall;
+                setIncomingCall(null);
+                await rtc.acceptCall(callRef);
+                setExpandedPanel(targetPanel);
+              }}
+              className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 flex items-center justify-center shadow-[0_0_16px_rgba(16,185,129,0.6)] cursor-pointer"
+              title="قبول المكالمة"
+            >
+              {incomingCall.callType === 'video' ? (
+                <Video className="w-4 h-4" />
+              ) : (
+                <Phone className="w-4 h-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const callRef = incomingCall;
+                setIncomingCall(null);
+                void rtc.declineCall(callRef);
+              }}
+              className="w-10 h-10 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center shadow-[0_0_16px_rgba(244,63,94,0.6)] cursor-pointer"
+              title="رفض المكالمة"
+            >
+              <PhoneOff className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Feedback */}
+      {toastMsg && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-full bg-slate-950/95 border-2 border-cyan-400/70 text-cyan-100 text-xs font-bold shadow-[0_0_24px_rgba(34,211,238,0.45)] whitespace-nowrap">
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Device Internal Storage PDF Picker Popup */}
+      <PdfPickerModal
+        isOpen={pdfPickerOpen}
+        onClose={() => setPdfPickerOpen(false)}
+        onSelectNewPdfFiles={handleImportPdfFilesFromModal}
+        onOpenExistingPdf={handleOpenExistingPdf}
+      />
+
+      {/* 2. Smooth Transition Between Real 3D Auth Portal & Exact 3D Single-Screen Platform */}
+      <AnimatePresence mode="wait">
+        {!settings.isAuthenticated ? (
+          <motion.div
+            key={`auth-gate-${activeSlotId}-${accountEpoch}`}
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 1.03 }}
+            transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
+            className="relative z-20 h-dvh w-screen overflow-y-auto cosmic-scroll"
+          >
+            <LoginScreen
+              initialName={settings.userName}
+              savedAccounts={savedAccounts}
+              isAddingAccount={Boolean(addingAccountFromSlot)}
+              onSwitchSavedAccount={(slotId) => void handleSwitchAccount(slotId)}
+              onCancelAddAccount={handleCancelAddAccount}
+              onComplete={handleOnboardingComplete}
+            />
+          </motion.div>
+        ) : settings.interfaceLayout === 'whatsapp' ? (
+          <motion.div
+            key="whatsapp-platform"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3 }}
+            className="relative z-10 h-dvh w-screen overflow-hidden"
+          >
+            <WhatsAppLayout
+              authUser={authUser}
+              settings={settings}
+              novels={novels}
+              activeNovelId={activeNovelId}
+              activeChapterId={activeChapterId}
+              bookmarks={bookmarks}
+              posts={displayedPosts}
+              files={files}
+              notifications={notifications}
+              messages={messages}
+              registeredUsers={registeredUsers}
+              chatThreads={chatThreads}
+              selectedChatPeerId={selectedChatPeerId}
+              unreadDirectCount={unreadDirectCount}
+              rtc={rtc}
+              onSelectChatPeer={setSelectedChatPeerId}
+              onStartDirectCall={(peer, type) =>
+                void handleStartDirectCall(peer, type)
+              }
+              onSelectNovel={handleSelectNovel}
+              onSelectChapter={setActiveChapterId}
+              onToggleBookmark={handleToggleBookmark}
+              onDownloadNovel={handleDownloadNovel}
+              onImportBookFile={handleImportBookFile}
+              onOpenPdfPicker={() => setPdfPickerOpen(true)}
+              onCreateNovel={handleCreateNovel}
+              onAddPost={handleAddPost}
+              onToggleLike={handleToggleLike}
+              onAddComment={handleAddComment}
+              onDeletePost={handleDeletePost}
+              onUploadFile={handleUploadMediaFile}
+              onDeleteFile={(id) =>
+                setFiles((prev) => prev.filter((f) => f.id !== id))
+              }
+              onMarkAllRead={() =>
+                setNotifications((prev) =>
+                  prev.map((n) => ({ ...n, read: true }))
+                )
+              }
+              onReplyMessage={(msgId, text) => {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === msgId
+                      ? { ...m, unread: false, preview: `تم الرد: ${text}` }
+                      : m
+                  )
+                );
+                showToast('تم إرسال ردك بنجاح');
+              }}
+              savedAccounts={savedAccounts}
+              activeSlotId={activeSlotId}
+              onSwitchAccount={(slotId) => void handleSwitchAccount(slotId)}
+              onAddAccount={() => void handleStartAddAccount()}
+              onRemoveSavedAccount={handleRemoveSavedAccount}
+              onUpdateSettings={handleUpdateSettings}
+              onResetLocalCache={handleResetLocalCache}
+              onLogout={handleLogout}
+              onToast={showToast}
+            />
+          </motion.div>
+        ) : settings.interfaceLayout === 'facebook' ? (
+          <motion.div
+            key="facebook-platform"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.3 }}
+            className="relative z-10 h-dvh w-screen overflow-hidden"
+          >
+            <FacebookLayout
+              authUser={authUser}
+              settings={settings}
+              novels={novels}
+              activeNovelId={activeNovelId}
+              activeChapterId={activeChapterId}
+              bookmarks={bookmarks}
+              posts={displayedPosts}
+              files={files}
+              notifications={notifications}
+              messages={messages}
+              registeredUsers={registeredUsers}
+              chatThreads={chatThreads}
+              selectedChatPeerId={selectedChatPeerId}
+              unreadDirectCount={unreadDirectCount}
+              unreadNotifs={unreadNotifs}
+              rtc={rtc}
+              onSelectChatPeer={setSelectedChatPeerId}
+              onStartDirectCall={(peer, type) =>
+                void handleStartDirectCall(peer, type)
+              }
+              onSelectNovel={handleSelectNovel}
+              onSelectChapter={setActiveChapterId}
+              onToggleBookmark={handleToggleBookmark}
+              onDownloadNovel={handleDownloadNovel}
+              onImportBookFile={handleImportBookFile}
+              onOpenPdfPicker={() => setPdfPickerOpen(true)}
+              onCreateNovel={handleCreateNovel}
+              onAddPost={handleAddPost}
+              onToggleLike={handleToggleLike}
+              onAddComment={handleAddComment}
+              onDeletePost={handleDeletePost}
+              onUploadFile={handleUploadMediaFile}
+              onDeleteFile={(id) =>
+                setFiles((prev) => prev.filter((f) => f.id !== id))
+              }
+              onMarkAllRead={() =>
+                setNotifications((prev) =>
+                  prev.map((n) => ({ ...n, read: true }))
+                )
+              }
+              onReplyMessage={(msgId, text) => {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === msgId
+                      ? { ...m, unread: false, preview: `تم الرد: ${text}` }
+                      : m
+                  )
+                );
+                showToast('تم إرسال ردك بنجاح');
+              }}
+              savedAccounts={savedAccounts}
+              activeSlotId={activeSlotId}
+              onSwitchAccount={(slotId) => void handleSwitchAccount(slotId)}
+              onAddAccount={() => void handleStartAddAccount()}
+              onRemoveSavedAccount={handleRemoveSavedAccount}
+              onUpdateSettings={handleUpdateSettings}
+              onResetLocalCache={handleResetLocalCache}
+              onLogout={handleLogout}
+              onToast={showToast}
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="main-platform"
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+            className="relative z-10 h-dvh w-screen overflow-hidden flex items-center justify-center"
+          >
+            {/* Edge-to-Edge Proportional 3D Stage (Zero Top/Bottom Gaps on Mobile & Desktop) */}
+            <div
+              style={{
+                width: stageW,
+                height: stageH,
+                transform: `scale(${stageScale})`,
+                transformOrigin: 'center center',
+              }}
+              className="shrink-0 flex flex-col justify-between px-3.5 py-2.5 select-none"
+            >
+              {/* Top Header Row */}
+              <header
+                dir="ltr"
+                className="relative z-30 w-full flex items-center justify-between gap-2.5 shrink-0"
+              >
+                {/* Visually Left: User Profile & Multi-Account Switcher + Notifications + Mail + Chat Button */}
+                <div className="flex items-center gap-2 relative">
+                  <button
+                    type="button"
+                    onClick={() => setAccountMenuOpen((v) => !v)}
+                    dir="rtl"
+                    className="cosmic-panel cosmic-panel-cyan rounded-2xl px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:border-amber-300/80 transition-colors"
+                    title="تبديل الحسابات وإعدادات الملف الشخصي"
+                  >
+                    <div className="text-right">
+                      <div className="flex items-center gap-1">
+                        <span className="font-display font-extrabold text-sm text-white">
+                          {settings.userName}
+                        </span>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-sky-400 fill-sky-400/20" />
+                      </div>
+                      <div className="flex items-center gap-1 text-[10px] text-emerald-300">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
+                        <span>{settings.onlineStatus}</span>
+                      </div>
+                    </div>
+                    <UserAvatar
+                      size="sm"
+                      withCrown={settings.showCrown !== false}
+                      photoUrl={settings.photoUrl}
+                    />
+                  </button>
+
+                  {accountMenuOpen && (
+                    <div
+                      dir="rtl"
+                      className="absolute left-0 top-14 z-50 w-64 cosmic-panel cosmic-panel-cyan rounded-2xl p-2.5 space-y-2 shadow-2xl"
+                    >
+                      <div className="flex items-center justify-between px-1.5 pb-1 border-b border-white/10">
+                        <span className="text-[11px] font-extrabold text-cyan-200">
+                          الحسابات والتبديل السريع
+                        </span>
+                        <span className="text-[10px] text-slate-400 tabular-nums">
+                          {savedAccounts.length || 1}
+                        </span>
+                      </div>
+
+                      <div className="space-y-1 max-h-44 overflow-y-auto cosmic-scroll">
+                        {savedAccounts.map((acc) => {
+                          const isActive = acc.slotId === activeSlotId;
+                          return (
+                            <button
+                              key={acc.slotId}
+                              type="button"
+                              onClick={() => void handleSwitchAccount(acc.slotId)}
+                              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-right cursor-pointer transition-colors ${
+                                isActive
+                                  ? 'bg-cyan-500/25 border border-amber-300/60 text-white'
+                                  : 'bg-slate-900/75 hover:bg-cyan-500/15 border border-white/10 text-slate-200'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <UserAvatar
+                                  size="sm"
+                                  withCrown={acc.showCrown !== false}
+                                  photoUrl={acc.photoUrl}
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-display font-bold text-xs text-white truncate">
+                                    {acc.displayName}
+                                  </p>
+                                  <p
+                                    dir="ltr"
+                                    className="text-[10px] text-sky-300/80 truncate"
+                                  >
+                                    {acc.contactValue || 'حساب نشط'}
+                                  </p>
+                                </div>
+                              </div>
+                              <span
+                                className={`text-[10px] font-bold shrink-0 ${
+                                  isActive ? 'text-emerald-300' : 'text-amber-300'
+                                }`}
+                              >
+                                {isActive ? 'نشط' : 'تبديل'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="pt-1 border-t border-white/10 space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleStartAddAccount()}
+                          className="btn-3d-gold w-full py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-display font-black text-xs cursor-pointer"
+                        >
+                          + إضافة حساب جديد
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            setAccountMenuOpen(false);
+                            openFlyingPanel('settings', e.currentTarget);
+                          }}
+                          className="w-full py-1.5 rounded-xl bg-slate-900/90 hover:bg-cyan-500/20 border border-cyan-400/40 text-cyan-100 text-xs font-bold cursor-pointer"
+                        >
+                          إعدادات الحساب والواجهة
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={(e) =>
+                      openFlyingPanel('notifications', e.currentTarget)
+                    }
+                    aria-label="الإشعارات"
+                    title="مركز الإشعارات"
+                    className="btn-3d-gold relative w-10 h-10 rounded-full bg-slate-950/90 border-2 border-amber-400/75 hover:border-amber-300 flex items-center justify-center text-amber-300 cursor-pointer transition-transform hover:scale-105"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {unreadNotifs > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow">
+                        {unreadNotifs}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => openFlyingPanel('messages', e.currentTarget)}
+                    aria-label="البريد الوارد"
+                    title="البريد الوارد"
+                    className="btn-3d-gold relative w-10 h-10 rounded-full bg-slate-950/90 border-2 border-amber-400/75 hover:border-amber-300 flex items-center justify-center text-amber-300 cursor-pointer transition-transform hover:scale-105"
+                  >
+                    <Mail className="w-4 h-4" />
+                    {unreadMsgs > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow">
+                        {unreadMsgs}
+                      </span>
+                    )}
+                  </button>
+
+                  {/* Direct Multi-User Chat Button Next to Notifications & Inbox */}
+                  <button
+                    type="button"
+                    onClick={(e) => openFlyingPanel('chat', e.currentTarget)}
+                    aria-label="الدردشة المباشرة"
+                    title="الدردشة الخاصة والمستخدمون المسجلون"
+                    className="btn-3d-cyan relative w-10 h-10 rounded-full bg-gradient-to-br from-slate-900 to-indigo-950 border-2 border-cyan-400/85 hover:border-amber-300 flex items-center justify-center text-cyan-300 hover:text-amber-200 cursor-pointer transition-transform hover:scale-105"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    {unreadDirectCount > 0 && (
+                      <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow">
+                        {unreadDirectCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                {/* Visually Right: Top Search Bar + Quick Interface Layout Switcher + Golden Settings Gear */}
+                <div className="flex items-center gap-2 relative">
+                  <div
+                    dir="rtl"
+                    className={`relative ${isPortrait ? 'w-[185px]' : 'w-[245px]'}`}
+                  >
+                    <div className="flex items-center gap-2 rounded-full bg-slate-950/85 border-2 border-cyan-400/65 focus-within:border-amber-300/85 px-3 py-1.5 shadow-[0_4px_0_rgba(12,74,110,0.85),0_0_20px_rgba(34,211,238,0.25)]">
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="ابحث في الروايات والمستخدمين..."
+                        className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-300/80 outline-none min-w-0"
+                      />
+                      <Search className="w-4 h-4 text-cyan-300 shrink-0" />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setLayoutMenuOpen((v) => !v)}
+                    aria-label="تغيير تصميم الواجهة"
+                    title="تبديل الواجهة (الأصلي / واتساب / فيسبوك)"
+                    className="btn-3d-cyan w-10 h-10 rounded-full bg-slate-950/90 border-2 border-cyan-400/80 hover:border-amber-300 flex items-center justify-center text-cyan-300 cursor-pointer transition-transform hover:scale-105"
+                  >
+                    <Layers className="w-4 h-4" />
+                  </button>
+
+                  {layoutMenuOpen && (
+                    <div
+                      dir="rtl"
+                      className="absolute right-0 top-12 z-50 w-52 cosmic-panel cosmic-panel-cyan rounded-2xl p-2 space-y-1 shadow-2xl"
+                    >
+                      <p className="px-2 py-1 text-[10px] font-bold text-cyan-200 border-b border-white/10">
+                        تغيير نمط الواجهة
+                      </p>
+                      {(
+                        [
+                          ['cosmic', 'الخيار الأصلي (الكوني 3D)'],
+                          ['whatsapp', 'واجهة واتساب'],
+                          ['facebook', 'واجهة فيسبوك'],
+                        ] as [InterfaceLayout, string][]
+                      ).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => {
+                            setLayoutMenuOpen(false);
+                            handleUpdateSettings({ interfaceLayout: mode });
+                            showToast(`تم التحويل إلى ${label}`);
+                          }}
+                          className={`w-full text-right px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                            settings.interfaceLayout === mode
+                              ? 'bg-cyan-500/30 text-white'
+                              : 'text-slate-200 hover:bg-white/10'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={(e) => openFlyingPanel('settings', e.currentTarget)}
+                    aria-label="الإعدادات"
+                    title="الإعدادات الكاملة"
+                    className="btn-3d-gold w-10 h-10 rounded-full bg-slate-950/90 border-2 border-amber-400/85 hover:border-amber-300 flex items-center justify-center text-amber-300 cursor-pointer transition-transform hover:rotate-45"
+                  >
+                    <Settings className="w-5 h-5" />
+                  </button>
+                </div>
+              </header>
+
+              {/* Center Hero & Main 3-Region Dashboard + Levitating Photos/Videos Panels */}
+              <div
+                className={`flex-1 min-h-0 flex flex-col justify-between ${
+                  isPortrait ? 'gap-2.5 pt-8 pb-2' : 'gap-2 -mt-2 pb-1'
+                }`}
+              >
+                {/* Centerpiece Hero Logo ("عاصم — لعالم مزدهر واسع") & Quick Search */}
+                <section className="relative z-20 flex flex-col items-center shrink-0">
+                  <div className={isPortrait ? 'scale-[0.94]' : 'scale-90'}>
+                    <AssemLogo3D />
+                  </div>
+
+                  {/* Middle Floating Quick Search Bar */}
+                  <div dir="rtl" className="relative w-full max-w-[520px] -mt-1">
+                    <div className="cosmic-panel cosmic-panel-cyan rounded-full px-3 py-1.5 flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setFilterDropdownOpen((v) => !v)}
+                        aria-label="تصفية البحث"
+                        className="w-7 h-7 rounded-full bg-slate-900/90 border border-cyan-400/55 flex items-center justify-center text-cyan-300 hover:text-amber-300 cursor-pointer shrink-0"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                      </button>
+
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="بحث سريع في الروايات والفصول والمنشورات والمستخدمين..."
+                        className="flex-1 bg-transparent text-xs text-white placeholder:text-sky-100/80 outline-none text-center"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => searchResults[0]?.onOpen()}
+                        aria-label="بحث"
+                        className="btn-3d-gold w-7 h-7 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 text-slate-950 flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <Search className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {filterDropdownOpen && (
+                      <div className="absolute right-0 top-12 z-40 rounded-xl bg-slate-950/95 border-2 border-cyan-400/55 p-2 flex flex-wrap items-center gap-1.5 shadow-2xl">
+                        {(
+                          [
+                            ['all', 'الكل'],
+                            ['novels', 'الروايات'],
+                            ['chapters', 'الفصول'],
+                            ['posts', 'المنشورات'],
+                            ['users', 'المستخدمون'],
+                          ] as const
+                        ).map(([scope, label]) => (
+                          <button
+                            key={scope}
+                            type="button"
+                            onClick={() => {
+                              setSearchScope(scope);
+                              setFilterDropdownOpen(false);
+                            }}
+                            className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
+                              searchScope === scope
+                                ? 'bg-cyan-500/30 text-white'
+                                : 'text-slate-300 hover:bg-white/10'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {searchResults.length > 0 && (
+                      <div className="absolute inset-x-0 top-12 z-40 rounded-2xl bg-slate-950/95 border-2 border-cyan-400/60 p-2 space-y-1 shadow-[0_20px_50px_rgba(0,0,0,0.85)] backdrop-blur-xl">
+                        {searchResults.map((res) => (
+                          <button
+                            key={res.id}
+                            type="button"
+                            onClick={res.onOpen}
+                            className="w-full flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-cyan-500/20 text-right cursor-pointer transition-colors"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-display font-bold text-xs text-white truncate">
+                                {res.title}
+                              </p>
+                              <p className="text-[11px] text-slate-300 truncate">
+                                {res.subtitle}
+                              </p>
+                            </div>
+                            <span className="text-[10px] font-bold text-amber-300 shrink-0">
+                              {res.kind}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* Main 3D Spatial Dashboard Grid (Proportional, Edge-to-Edge Fit, Zero Overlap) */}
+                <main
+                  dir="ltr"
+                  className="relative z-10 w-full flex-1 min-h-0 flex items-stretch"
+                >
+                  <div className="cosmic-perspective w-full h-full grid grid-cols-12 gap-3 items-stretch">
+                    {/* Left Column: 3D Tilted Sidebar ("القائمة الرئيسية") */}
+                    <div
+                      ref={sidebarRef}
+                      dir="rtl"
+                      className={`${
+                        isPortrait ? 'col-span-3' : 'col-span-2'
+                      } flex flex-col h-full`}
+                    >
+                      <SidebarPanel
+                        activeSection={expandedPanel}
+                        onSelectItem={(target) => openFlyingPanel(target)}
+                        onExpandSidebar={() =>
+                          openFlyingPanel('sidebar', sidebarRef.current)
+                        }
+                      />
+                    </div>
+
+                    {/* Center & Right Columns (2 Balanced Rows Filling Full Height) */}
+                    <div
+                      className={`${
+                        isPortrait ? 'col-span-9' : 'col-span-10'
+                      } grid grid-rows-12 gap-3 h-full min-h-0`}
+                    >
+                      {/* Top Row (7/12 height): Novels Showcase + Social Posts */}
+                      <div className="row-span-7 grid grid-cols-12 gap-3 items-stretch min-h-0">
+                        <div
+                          ref={novelsRef}
+                          dir="rtl"
+                          className="col-span-7 h-full min-h-0"
+                        >
+                          <NovelsShowcasePanel
+                            novels={novels}
+                            activeNovelId={activeNovelId}
+                            activeChapterId={activeChapterId}
+                            bookmarkedIds={bookmarks}
+                            settings={settings}
+                            onSelectNovel={handleSelectNovel}
+                            onSelectChapter={setActiveChapterId}
+                            onToggleBookmark={handleToggleBookmark}
+                            onDownloadNovel={handleDownloadNovel}
+                            onUpdateReaderSettings={handleUpdateSettings}
+                            onExpand={() =>
+                              openFlyingPanel('novels', novelsRef.current)
+                            }
+                          />
+                        </div>
+
+                        <div
+                          ref={socialRef}
+                          dir="rtl"
+                          className="col-span-5 h-full min-h-0"
+                        >
+                          <SocialPanel
+                            posts={displayedPosts}
+                            userName={settings.userName}
+                            photoUrl={settings.photoUrl}
+                            onAddPost={handleAddPost}
+                            onToggleLike={handleToggleLike}
+                            onAddComment={handleAddComment}
+                            onDeletePost={handleDeletePost}
+                            onExpand={() =>
+                              openFlyingPanel('social', socialRef.current)
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      {/* Bottom Row (5/12 height): Wide "مكتبة الروايات" */}
+                      <div
+                        ref={libraryRef}
+                        dir="rtl"
+                        className="row-span-5 h-full min-h-0"
+                      >
+                        <LibraryPanel
+                          novels={novels}
+                          activeNovelId={activeNovelId}
+                          onSelectNovel={handleSelectNovel}
+                          onOpenReader={(novelId) => {
+                            handleSelectNovel(novelId);
+                            openFlyingPanel('novels', libraryRef.current);
+                          }}
+                          onDownloadNovel={handleDownloadNovel}
+                          onImportBookFile={handleImportBookFile}
+                          onOpenPdfPicker={() => setPdfPickerOpen(true)}
+                          onCreateNovel={handleCreateNovel}
+                          onExpand={() =>
+                            openFlyingPanel('library', libraryRef.current)
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </main>
+
+                {/* Two Fantasy Levitating Mini-Panels Hovering Below Main Panels (Photos & Videos) */}
+                <section
+                  dir="rtl"
+                  className="cosmic-perspective relative z-20 w-full grid grid-cols-2 gap-3 shrink-0 pt-0.5"
+                >
+                  <div ref={photosRef}>
+                    <FloatingPhotosMiniPanel
+                      posts={displayedPosts}
+                      files={files}
+                      onQuickUploadPhoto={(file) =>
+                        void handleAddPost(
+                          `صورة مشاركة: ${file.name}`,
+                          'صور وفيديو',
+                          file
+                        )
+                      }
+                      onExpand={() =>
+                        openFlyingPanel('photos', photosRef.current)
+                      }
+                    />
+                  </div>
+                  <div ref={videosRef}>
+                    <FloatingVideosMiniPanel
+                      posts={displayedPosts}
+                      files={files}
+                      onQuickUploadVideo={(file) =>
+                        void handleAddPost(
+                          `فيديو مشارك: ${file.name}`,
+                          'صور وفيديو',
+                          file
+                        )
+                      }
+                      onExpand={() =>
+                        openFlyingPanel('videos', videosRef.current)
+                      }
+                    />
+                  </div>
+                </section>
+              </div>
+
+              {/* Bottom Thick 3D Hexagonal Dock */}
+              <footer
+                dir="ltr"
+                className="relative z-20 w-full flex items-end justify-center shrink-0 pt-1 pb-1"
+              >
+                <div className="flex items-end justify-center gap-2 w-full max-w-[880px]">
+                  {dockItems.map((item, index) => {
+                    const Icon = item.icon;
+                    const isHero = Boolean(item.hero);
+                    return (
+                      <button
+                        key={`${item.id}-${index}`}
+                        type="button"
+                        onClick={(e) => openFlyingPanel(item.id, e.currentTarget)}
+                        className={`group relative flex-1 max-w-[108px] flex flex-col items-center justify-center transition-all duration-300 hover:-translate-y-2 cursor-pointer ${
+                          isHero
+                            ? 'h-[82px] drop-shadow-[0_6px_0_rgba(146,64,14,0.95)]'
+                            : 'h-[70px] drop-shadow-[0_5px_0_rgba(12,74,110,0.95)]'
+                        }`}
+                      >
+                        <div
+                          className={`hex-dock-btn absolute inset-0 transition-all duration-300 ${
+                            isHero
+                              ? 'bg-gradient-to-b from-amber-300 via-amber-500 to-orange-600 shadow-[0_0_32px_rgba(251,191,36,0.85)]'
+                              : 'bg-gradient-to-b from-cyan-400/90 via-blue-500/75 to-purple-500/85 group-hover:from-cyan-300 group-hover:to-amber-300'
+                          }`}
+                        />
+                        <div
+                          className={`hex-dock-btn absolute inset-[2.5px] flex flex-col items-center justify-center gap-1 px-1 ${
+                            isHero
+                              ? 'bg-gradient-to-b from-amber-950/95 via-amber-900/85 to-slate-950/95'
+                              : 'bg-gradient-to-b from-slate-900/95 via-indigo-950/90 to-slate-950/95'
+                          }`}
+                        >
+                          <Icon
+                            className={`${
+                              isHero
+                                ? 'w-6 h-6 text-amber-300 drop-shadow-[0_0_10px_rgba(251,191,36,0.95)]'
+                                : 'w-4 h-4 text-cyan-300 group-hover:text-white'
+                            }`}
+                          />
+                          <span
+                            className={`font-display font-bold leading-none text-center truncate max-w-full ${
+                              isHero
+                                ? 'text-xs text-amber-100'
+                                : 'text-[9.5px] text-sky-100/95'
+                            }`}
+                          >
+                            {item.label}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </footer>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 3. Slow Majestic Center-Flying 3D Fullscreen Overlay with Corner Restore Button */}
+      <FlyingPanelOverlay
+        isOpen={expandedPanel !== null}
+        originRect={originRect}
+        accent={expandedPanel ? panelMeta[expandedPanel].accent : 'cyan'}
+        title={expandedPanel ? panelMeta[expandedPanel].title : ''}
+        icon={expandedPanel ? panelMeta[expandedPanel].icon : null}
+        flightSpeed={settings.flightSpeed}
+        onRestore={() => setExpandedPanel(null)}
+      >
+        {expandedPanel === 'sidebar' && (
+          <SidebarPanel
+            expanded
+            activeSection={expandedPanel}
+            onSelectItem={(target) => {
+              if (target === 'sidebar') return;
+              setExpandedPanel(target);
+            }}
+            onExpandSidebar={() => {}}
+          />
+        )}
+
+        {expandedPanel === 'novels' && (
+          <NovelsShowcasePanel
+            expanded
+            novels={novels}
+            activeNovelId={activeNovelId}
+            activeChapterId={activeChapterId}
+            bookmarkedIds={bookmarks}
+            settings={settings}
+            onSelectNovel={handleSelectNovel}
+            onSelectChapter={setActiveChapterId}
+            onToggleBookmark={handleToggleBookmark}
+            onDownloadNovel={handleDownloadNovel}
+            onUpdateReaderSettings={handleUpdateSettings}
+            onExpand={() => {}}
+          />
+        )}
+
+        {expandedPanel === 'social' && (
+          <SocialPanel
+            expanded
+            posts={displayedPosts}
+            userName={settings.userName}
+            photoUrl={settings.photoUrl}
+            onAddPost={handleAddPost}
+            onToggleLike={handleToggleLike}
+            onAddComment={handleAddComment}
+            onDeletePost={handleDeletePost}
+            onExpand={() => {}}
+          />
+        )}
+
+        {expandedPanel === 'library' && (
+          <LibraryPanel
+            expanded
+            novels={novels}
+            activeNovelId={activeNovelId}
+            onSelectNovel={handleSelectNovel}
+            onOpenReader={(novelId) => {
+              handleSelectNovel(novelId);
+              setExpandedPanel('novels');
+            }}
+            onDownloadNovel={handleDownloadNovel}
+            onImportBookFile={handleImportBookFile}
+            onOpenPdfPicker={() => setPdfPickerOpen(true)}
+            onCreateNovel={handleCreateNovel}
+            onExpand={() => {}}
+          />
+        )}
+
+        {expandedPanel === 'photos' && (
+          <MediaGalleryWorkspace
+            mode="photos"
+            posts={displayedPosts}
+            onUploadMediaPost={(caption, file) =>
+              handleAddPost(caption, 'صور وفيديو', file)
+            }
+          />
+        )}
+
+        {expandedPanel === 'videos' && (
+          <MediaGalleryWorkspace
+            mode="videos"
+            posts={displayedPosts}
+            onUploadMediaPost={(caption, file) =>
+              handleAddPost(caption, 'صور وفيديو', file)
+            }
+          />
+        )}
+
+        {expandedPanel === 'chat' && (
+          <ChatPanel
+            currentUser={authUser}
+            registeredUsers={registeredUsers}
+            chatThreads={chatThreads}
+            selectedPeerId={selectedChatPeerId}
+            onSelectPeer={setSelectedChatPeerId}
+            onStartCall={(peer, type) => void handleStartDirectCall(peer, type)}
+            settings={settings}
+            onToast={showToast}
+          />
+        )}
+
+        {expandedPanel === 'settings' && (
+          <SettingsPanel
+            settings={settings}
+            novels={novels}
+            savedAccounts={savedAccounts}
+            activeSlotId={activeSlotId}
+            onSwitchAccount={(slotId) => void handleSwitchAccount(slotId)}
+            onAddAccount={() => void handleStartAddAccount()}
+            onRemoveSavedAccount={handleRemoveSavedAccount}
+            onUpdateSettings={handleUpdateSettings}
+            onResetLocalCache={handleResetLocalCache}
+            onLogout={handleLogout}
+            onToast={showToast}
+          />
+        )}
+
+        {expandedPanel &&
+          ![
+            'sidebar',
+            'novels',
+            'social',
+            'library',
+            'photos',
+            'videos',
+            'chat',
+            'settings',
+          ].includes(expandedPanel) && (
+            <DockWorkspaceModal
+              panelId={expandedPanel}
+              files={files}
+              notifications={notifications}
+              messages={messages}
+              settings={settings}
+              currentUid={authUser?.uid ?? ''}
+              registeredUsers={registeredUsers}
+              rtc={rtc}
+              onUploadFile={handleUploadMediaFile}
+              onOpenPdfPicker={() => setPdfPickerOpen(true)}
+              onDeleteFile={(id) =>
+                setFiles((prev) => prev.filter((f) => f.id !== id))
+              }
+              onMarkAllRead={() =>
+                setNotifications((prev) =>
+                  prev.map((n) => ({ ...n, read: true }))
+                )
+              }
+              onReplyMessage={(msgId, text) => {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === msgId
+                      ? { ...m, unread: false, preview: `تم الرد: ${text}` }
+                      : m
+                  )
+                );
+                showToast('تم إرسال ردك بنجاح');
+              }}
+            />
+          )}
+      </FlyingPanelOverlay>
+    </div>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "عاصم — لعالم مزدهر واسع",
+  "description": "منصة عاصم التفاعلية ثلاثية الأبعاد للروايات والفصول والمكتبة الرقمية والتواصل الاجتماعي.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
