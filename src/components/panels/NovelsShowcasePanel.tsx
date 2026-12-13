@@ -34,6 +34,7 @@ interface NovelsShowcasePanelProps {
   novels: Novel[];
   publishedNovels?: Novel[];
   savedNovelIds?: Set<string>;
+  favoriteNovelIds?: string[];
   novelComments?: NovelComment[];
   activeNovelId: string;
   activeChapterId: string;
@@ -45,6 +46,7 @@ interface NovelsShowcasePanelProps {
   onDownloadNovel: (novel: Novel) => void;
   onSaveToLibrary?: (novel: Novel) => void;
   onRemoveFromLibrary?: (novelId: string) => void;
+  onToggleFavoriteNovel?: (novel: Novel) => void;
   onPublishNovel?: (data: {
     title: string;
     gradeLabel: string;
@@ -62,6 +64,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   novels,
   publishedNovels = [],
   savedNovelIds = new Set<string>(),
+  favoriteNovelIds = [],
   novelComments = [],
   activeNovelId,
   activeChapterId,
@@ -73,6 +76,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   onDownloadNovel,
   onSaveToLibrary,
   onRemoveFromLibrary,
+  onToggleFavoriteNovel,
   onPublishNovel,
   onAddNovelComment,
   onUpdateReaderSettings,
@@ -154,6 +158,13 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   const isSavedInLibrary = Boolean(
     novel && (savedNovelIds.has(novel.id) || novels.some((ln) => ln.id === novel.id || ln.sourceNovelId === novel.id))
   );
+
+  const isNovelFavorited = (n?: Novel | null) =>
+    Boolean(
+      n &&
+        (favoriteNovelIds.includes(n.id) ||
+          (n.sourceNovelId && favoriteNovelIds.includes(n.sourceNovelId)))
+    );
 
   if (!expanded && compactNovel) {
     return (
@@ -267,6 +278,33 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                   ) : (
                     <BookmarkPlus className="w-3.5 h-3.5" />
                   )}
+                </button>
+              )}
+
+              {onToggleFavoriteNovel && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleFavoriteNovel(compactNovel);
+                  }}
+                  aria-label="حفظ في المفضلة"
+                  title={
+                    isNovelFavorited(compactNovel)
+                      ? 'محفوظ في المفضلة'
+                      : 'حفظ في المفضلة'
+                  }
+                  className={`w-8 h-8 rounded-full border-2 flex items-center justify-center transition-colors cursor-pointer ${
+                    isNovelFavorited(compactNovel)
+                      ? 'bg-amber-400/30 border-amber-300 text-amber-200'
+                      : 'bg-slate-900/90 hover:bg-amber-500/20 border-amber-400/55 text-amber-200'
+                  }`}
+                >
+                  <Bookmark
+                    className={`w-3.5 h-3.5 ${
+                      isNovelFavorited(compactNovel) ? 'fill-amber-300' : ''
+                    }`}
+                  />
                 </button>
               )}
 
@@ -746,6 +784,27 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {onToggleFavoriteNovel && (
+                    <button
+                      type="button"
+                      onClick={() => onToggleFavoriteNovel(novel)}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                        isNovelFavorited(novel)
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                          : 'bg-slate-900 border-amber-400/45 text-amber-200 hover:bg-amber-500/20'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-3.5 h-3.5 ${
+                          isNovelFavorited(novel) ? 'fill-amber-300' : ''
+                        }`}
+                      />
+                      <span>
+                        {isNovelFavorited(novel) ? 'في المفضلة' : 'حفظ في المفضلة'}
+                      </span>
+                    </button>
+                  )}
+
                   {onSaveToLibrary && novel.isPublished && (
                     <button
                       type="button"

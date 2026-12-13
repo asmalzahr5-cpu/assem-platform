@@ -1,31 +1,74 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
+  Check,
   Users,
   Send,
   Eye,
+  Globe,
+  Lock,
   MessageCircle,
   Heart,
-  MoreVertical,
   CheckCircle2,
   Maximize2,
+  Pencil,
+  Share2,
   Trash2,
   Image as ImageIcon,
   Video as VideoIcon,
+  Sparkles,
+  Search,
+  UserCheck,
+  Wand2,
   X,
 } from 'lucide-react';
-import type { SocialPost } from '../../types';
+import type {
+  CreativeAttachmentPayload,
+  Novel,
+  PostPrivacy,
+  SocialPost,
+} from '../../types';
 import { UserAvatar } from '../Artwork';
 import { PostMediaBlock } from './PostMediaBlock';
+import { WritingSuggestionsModal } from './WritingSuggestionsModal';
+import { FavoritesWorkspace } from './FavoritesWorkspace';
+
+const PRIVACY_META: Record<
+  PostPrivacy,
+  { label: string; Icon: React.FC<{ className?: string }> }
+> = {
+  public: { label: 'عامة', Icon: Globe },
+  friends: { label: 'الأصدقاء', Icon: Users },
+  only_me: { label: 'أنا فقط', Icon: Lock },
+};
 
 interface SocialPanelProps {
   posts: SocialPost[];
   userName: string;
+  currentUid?: string;
   photoUrl?: string;
+  variant?: 'cosmic' | 'whatsapp';
+  favoritePostIds?: string[];
+  favoritePosts?: SocialPost[];
+  favoriteNovels?: Novel[];
+  pendingAttachment?: CreativeAttachmentPayload | null;
+  onConsumePendingAttachment?: () => void;
+  onOpenCreativeStudio?: () => void;
+  onToggleFavoritePost?: (post: SocialPost) => void;
+  onToggleFavoriteNovel?: (novel: Novel) => void;
+  onOpenNovel?: (novelId: string) => void;
+  onDownloadNovel?: (novel: Novel) => void;
   onAddPost: (
     content: string,
     category?: string,
-    mediaFile?: File | null
+    mediaFile?: File | null,
+    privacy?: PostPrivacy
   ) => void | Promise<void>;
+  onEditPost?: (
+    postId: string,
+    updates: { content: string; category: string; privacy: PostPrivacy }
+  ) => void | Promise<void>;
+  onSharePost?: (post: SocialPost) => void;
   onToggleLike: (postId: string) => void;
   onAddComment: (postId: string, text: string) => void;
   onDeletePost: (postId: string) => void;
@@ -36,25 +79,74 @@ interface SocialPanelProps {
 export const SocialPanel: React.FC<SocialPanelProps> = ({
   posts,
   userName,
+  currentUid = '',
   photoUrl,
+  variant = 'cosmic',
+  favoritePostIds = [],
+  favoritePosts = [],
+  favoriteNovels = [],
+  pendingAttachment = null,
+  onConsumePendingAttachment,
+  onOpenCreativeStudio,
+  onToggleFavoritePost,
+  onToggleFavoriteNovel,
+  onOpenNovel,
+  onDownloadNovel,
   onAddPost,
+  onEditPost,
+  onSharePost,
   onToggleLike,
   onAddComment,
   onDeletePost,
   onExpand,
   expanded = false,
 }) => {
+  const [activeSubTab, setActiveSubTab] = useState<'feed' | 'favorites'>('feed');
   const [draft, setDraft] = useState('');
   const [category, setCategory] = useState('عام');
+  const [privacy, setPrivacy] = useState<PostPrivacy>('public');
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [openCommentsFor, setOpenCommentsFor] = useState<string | null>(null);
   const [filterCat, setFilterCat] = useState<string>('الكل');
+  const [authorFilter, setAuthorFilter] = useState<string>('الكل');
+  const [feedSearch, setFeedSearch] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [postSuggestionsOpen, setPostSuggestionsOpen] = useState(false);
+
+  // Owner inline edit state
+  const [editingPostId, setEditingPostId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editCategory, setEditCategory] = useState('عام');
+  const [editPrivacy, setEditPrivacy] = useState<PostPrivacy>('public');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const compactInputRef = useRef<HTMLInputElement | null>(null);
+  const expandedTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const isWA = variant === 'whatsapp';
+
+  const checkPostOwner = (post: SocialPost): boolean => {
+    if (post.authorId) {
+      return Boolean(currentUid && post.authorId === currentUid);
+    }
+    return post.author === userName;
+  };
+
+  // Consume attachment dispatched from Creative Studio
+  useEffect(() => {
+    if (!pendingAttachment) return;
+    setActiveSubTab('feed');
+    setSelectedFile(pendingAttachment.file);
+    if (pendingAttachment.caption && !draft.trim()) {
+      setDraft(pendingAttachment.caption);
+    }
+    onConsumePendingAttachment?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAttachment?.id]);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -83,7 +175,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           ? `مشاركة فيديو: ${selectedFile.name}`
           : `مشاركة صورة: ${selectedFile.name}`
         : '';
-      await onAddPost(clean || fallbackCaption, category, selectedFile);
+      await onAddPost(clean || fallbackCaption, category, selectedFile, privacy);
       setDraft('');
       setSelectedFile(null);
     } finally {
@@ -98,6 +190,53 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     onAddComment(postId, txt);
     setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
   };
+
+  const startEditingPost = (post: SocialPost) => {
+    setEditingPostId(post.id);
+    setEditDraft(post.content);
+    setEditCategory(post.category || 'عام');
+    setEditPrivacy(post.privacy ?? 'public');
+  };
+
+  const handleSaveEdit = async (postId: string) => {
+    const clean = editDraft.trim();
+    if (!clean || !onEditPost) return;
+    setSavingEdit(true);
+    try {
+      await onEditPost(postId, {
+        content: clean,
+        category: editCategory,
+        privacy: editPrivacy,
+      });
+      setEditingPostId(null);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleApplyPostSuggestion = (
+    text: string,
+    insertMode: 'replace' | 'append'
+  ) => {
+    setDraft((prev) =>
+      insertMode === 'append' && prev.trim() ? `${prev.trim()}\n${text}` : text
+    );
+    requestAnimationFrame(() => {
+      if (expanded) {
+        expandedTextareaRef.current?.focus();
+      } else {
+        compactInputRef.current?.focus();
+      }
+    });
+  };
+
+  const uniqueAuthors = useMemo(() => {
+    const set = new Set<string>();
+    posts.forEach((p) => {
+      if (p.author.trim()) set.add(p.author.trim());
+    });
+    return Array.from(set);
+  }, [posts]);
 
   const hiddenInputs = (
     <>
@@ -115,11 +254,24 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
         onChange={handlePickFile}
         className="hidden"
       />
+      <WritingSuggestionsModal
+        isOpen={postSuggestionsOpen}
+        mode="post"
+        variant={isWA ? 'whatsapp' : 'cosmic'}
+        onSelectSuggestion={handleApplyPostSuggestion}
+        onClose={() => setPostSuggestionsOpen(false)}
+      />
     </>
   );
 
   if (!expanded) {
     const featuredPost = posts[0];
+    const isFeaturedFav = featuredPost
+      ? favoritePostIds.includes(featuredPost.id)
+      : false;
+    const FeaturedPrivIcon =
+      PRIVACY_META[featuredPost?.privacy ?? 'public'].Icon;
+
     return (
       <div
         onDoubleClick={onExpand}
@@ -153,7 +305,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           </div>
         </div>
 
-        {/* Composer with Photo & Video Buttons */}
+        {/* Composer with Photo, Video, Privacy & Suggestions */}
         <form
           onSubmit={(e) => void handlePublish(e)}
           onClick={(e) => e.stopPropagation()}
@@ -162,6 +314,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           <div className="flex items-center gap-2">
             <UserAvatar size="sm" photoUrl={photoUrl} />
             <input
+              ref={compactInputRef}
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -187,12 +340,12 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
-                className="btn-3d-cyan flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-400/45 text-[11px] font-bold text-cyan-100 cursor-pointer"
+                className="btn-3d-cyan flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-400/45 text-[11px] font-bold text-cyan-100 cursor-pointer"
               >
                 <ImageIcon className="w-3 h-3 text-cyan-300" />
                 <span>صورة</span>
@@ -200,17 +353,41 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
               <button
                 type="button"
                 onClick={() => videoInputRef.current?.click()}
-                className="btn-3d-purple flex items-center gap-1 px-2.5 py-1 rounded-lg bg-fuchsia-500/15 hover:bg-fuchsia-500/30 border border-fuchsia-400/45 text-[11px] font-bold text-fuchsia-100 cursor-pointer"
+                className="btn-3d-purple flex items-center gap-1 px-2 py-1 rounded-lg bg-fuchsia-500/15 hover:bg-fuchsia-500/30 border border-fuchsia-400/45 text-[11px] font-bold text-fuchsia-100 cursor-pointer"
               >
                 <VideoIcon className="w-3 h-3 text-fuchsia-300" />
                 <span>فيديو</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setPostSuggestionsOpen(true)}
+                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/50 text-[11px] font-bold text-amber-100 cursor-pointer"
+              >
+                <Sparkles className="w-3 h-3 text-amber-300" />
+                <span>اقتراحات</span>
+              </button>
+              <select
+                value={privacy}
+                onChange={(e) => setPrivacy(e.target.value as PostPrivacy)}
+                aria-label="الخصوصية"
+                className="px-2 py-1 rounded-lg bg-slate-900/90 border border-white/15 text-[11px] font-bold text-slate-200 outline-none cursor-pointer"
+              >
+                <option value="public" className="bg-slate-900">
+                  عامة
+                </option>
+                <option value="friends" className="bg-slate-900">
+                  الأصدقاء
+                </option>
+                <option value="only_me" className="bg-slate-900">
+                  أنا فقط
+                </option>
+              </select>
             </div>
 
             <button
               type="submit"
               disabled={publishing}
-              className="shimmer-sweep btn-3d-purple flex items-center gap-1.5 px-4 py-1 rounded-full bg-gradient-to-r from-violet-600 via-purple-500 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-display font-bold text-xs border border-purple-300/60 cursor-pointer transition-transform disabled:opacity-60"
+              className="shimmer-sweep btn-3d-purple flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-violet-600 via-purple-500 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-display font-bold text-xs border border-purple-300/60 cursor-pointer transition-transform disabled:opacity-60"
             >
               <Send className="w-3 h-3" />
               <span>{publishing ? 'جاري النشر...' : 'نشر منشور'}</span>
@@ -244,13 +421,32 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                     {featuredPost.verified && (
                       <CheckCircle2 className="w-3.5 h-3.5 text-sky-400 fill-sky-400/20 shrink-0" />
                     )}
+                    <FeaturedPrivIcon className="w-3 h-3 text-slate-400 shrink-0" />
                   </div>
                   <p className="text-[10px] text-slate-400 truncate" dir="ltr">
                     {featuredPost.timestamp}
                   </p>
                 </div>
               </div>
-              <MoreVertical className="w-4 h-4 text-slate-400 shrink-0" />
+              {onToggleFavoritePost && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleFavoritePost(featuredPost);
+                  }}
+                  title={isFeaturedFav ? 'محفوظ في المفضلة' : 'حفظ في المفضلة'}
+                  className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${
+                    isFeaturedFav
+                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                      : 'bg-slate-900 border-white/10 text-slate-300 hover:text-amber-200'
+                  }`}
+                >
+                  <Bookmark
+                    className={`w-3.5 h-3.5 ${isFeaturedFav ? 'fill-amber-300' : ''}`}
+                  />
+                </button>
+              )}
             </div>
 
             <p className="text-xs text-slate-200 leading-relaxed line-clamp-2">
@@ -285,10 +481,19 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                 <span>تعليقات ({featuredPost.comments.length})</span>
               </span>
 
-              <span className="flex items-center gap-1">
-                <Eye className="w-3.5 h-3.5 text-slate-300" />
-                <span>قراءة</span>
-              </span>
+              {onSharePost && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSharePost(featuredPost);
+                  }}
+                  className="flex items-center gap-1 hover:text-cyan-300 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>مشاركة</span>
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -306,277 +511,625 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   }
 
   // EXPANDED FULLSCREEN SOCIAL WORKSPACE
-  const categories = ['الكل', 'صور وفيديو', 'إعلان المنصة', 'مراجعات القراء', 'عام'];
-  const visiblePosts =
-    filterCat === 'الكل'
-      ? posts
-      : filterCat === 'صور وفيديو'
-      ? posts.filter((p) => Boolean(p.mediaType))
-      : posts.filter((p) => p.category === filterCat);
+  const categories = [
+    'الكل',
+    'صور وفيديو',
+    'صور فقط',
+    'فيديو فقط',
+    'إعلان المنصة',
+    'مراجعات القراء',
+    'عام',
+  ];
+
+  const qLower = feedSearch.trim().toLowerCase();
+  const visiblePosts = posts.filter((p) => {
+    if (filterCat === 'صور وفيديو' && !p.mediaType) return false;
+    if (filterCat === 'صور فقط' && p.mediaType !== 'image') return false;
+    if (filterCat === 'فيديو فقط' && p.mediaType !== 'video') return false;
+    if (
+      filterCat !== 'الكل' &&
+      filterCat !== 'صور وفيديو' &&
+      filterCat !== 'صور فقط' &&
+      filterCat !== 'فيديو فقط' &&
+      p.category !== filterCat
+    ) {
+      return false;
+    }
+    if (authorFilter !== 'الكل' && p.author.trim() !== authorFilter) {
+      return false;
+    }
+    if (
+      qLower &&
+      !p.content.toLowerCase().includes(qLower) &&
+      !p.author.toLowerCase().includes(qLower) &&
+      !p.category.toLowerCase().includes(qLower)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const favoritesTotal = favoritePosts.length + favoriteNovels.length;
+  const panelSurface = isWA
+    ? 'bg-[#202c33] border-[#2a3942]'
+    : 'bg-slate-950/85 border-purple-400/35';
+  const inputSurface = isWA
+    ? 'bg-[#111b21] border-[#2a3942]'
+    : 'bg-slate-900/90 border-purple-400/35';
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
       {hiddenInputs}
 
-      {/* Full Post Composer with Photo & Video Upload */}
-      <form
-        onSubmit={(e) => void handlePublish(e)}
-        className="rounded-2xl bg-slate-950/75 border border-purple-400/35 p-4 sm:p-5 space-y-3"
-      >
-        <div className="flex items-start gap-3">
-          <UserAvatar size="md" withCrown photoUrl={photoUrl} />
-          <div className="flex-1 space-y-3">
-            <textarea
-              rows={3}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={`شارك منشورك أو صورك أو مقاطع الفيديو مع المجتمع يا ${userName}...`}
-              className="w-full bg-slate-900/85 border border-purple-400/35 focus:border-cyan-400 rounded-xl p-3 text-sm text-white placeholder:text-slate-400 outline-none resize-none"
-            />
-
-            {/* Selected Photo/Video Preview */}
-            {selectedFile && previewUrl && (
-              <div className="relative rounded-xl overflow-hidden border border-cyan-400/45 bg-slate-900/90 p-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedFile(null)}
-                  aria-label="إزالة الملف المرفق"
-                  className="absolute top-3 left-3 z-10 w-8 h-8 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-                {selectedFile.type.startsWith('video/') ? (
-                  <video
-                    src={previewUrl}
-                    controls
-                    playsInline
-                    className="w-full max-h-64 rounded-lg bg-black object-contain"
-                  />
-                ) : (
-                  <img
-                    src={previewUrl}
-                    alt={selectedFile.name}
-                    className="w-full max-h-64 rounded-lg object-contain"
-                  />
-                )}
-                <p className="text-[11px] text-cyan-200 mt-1.5 px-1 truncate">
-                  {selectedFile.name} · {(selectedFile.size / 1024).toFixed(0)} KB
-                </p>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => imageInputRef.current?.click()}
-                  className="btn-3d-cyan flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-cyan-100 text-xs font-bold cursor-pointer"
-                >
-                  <ImageIcon className="w-4 h-4 text-cyan-300" />
-                  <span>إرفاق صورة</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => videoInputRef.current?.click()}
-                  className="btn-3d-purple flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/55 text-fuchsia-100 text-xs font-bold cursor-pointer"
-                >
-                  <VideoIcon className="w-4 h-4 text-fuchsia-300" />
-                  <span>إرفاق فيديو</span>
-                </button>
-
-                <div className="flex items-center gap-1.5">
-                  {['عام', 'مراجعات القراء', 'إعلان المنصة'].map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setCategory(cat)}
-                      className={`px-3 py-1 rounded-lg text-xs cursor-pointer transition-colors ${
-                        category === cat
-                          ? 'bg-purple-500/35 border border-purple-300/60 text-white'
-                          : 'bg-slate-900/80 border border-white/10 text-slate-300'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={publishing}
-                className="flex items-center gap-2 px-5 py-2 rounded-full bg-gradient-to-r from-violet-600 via-purple-500 to-fuchsia-600 text-white font-display font-bold text-sm shadow-[0_0_20px_rgba(168,85,247,0.45)] cursor-pointer disabled:opacity-60"
-              >
-                <Send className="w-4 h-4" />
-                <span>{publishing ? 'جاري النشر...' : 'نشر المنشور'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </form>
-
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {categories.map((cat) => (
+      {/* Top Mode Switcher: المنشورات vs المحفوظات */}
+      <div className={`rounded-2xl border p-2.5 flex flex-wrap items-center justify-between gap-2 ${panelSurface}`}>
+        <div className="flex items-center gap-1.5">
           <button
-            key={cat}
             type="button"
-            onClick={() => setFilterCat(cat)}
-            className={`px-4 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
-              filterCat === cat
-                ? 'bg-cyan-500/25 border border-cyan-400/60 text-cyan-100'
-                : 'bg-slate-900/60 border border-white/10 text-slate-400 hover:text-white'
+            onClick={() => setActiveSubTab('feed')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
+              activeSubTab === 'feed'
+                ? isWA
+                  ? 'bg-[#00a884] text-[#111b21]'
+                  : 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white'
+                : 'text-slate-300 hover:bg-white/5'
             }`}
           >
-            {cat}
+            <Users className="w-4 h-4" />
+            <span>المنشورات ({posts.length})</span>
           </button>
-        ))}
+
+          <button
+            type="button"
+            onClick={() => setActiveSubTab('favorites')}
+            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
+              activeSubTab === 'favorites'
+                ? isWA
+                  ? 'bg-[#00a884] text-[#111b21]'
+                  : 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950'
+                : 'text-slate-300 hover:bg-white/5'
+            }`}
+          >
+            <Bookmark className="w-4 h-4" />
+            <span>المحفوظات ({favoritesTotal})</span>
+          </button>
+        </div>
+
+        {onOpenCreativeStudio && (
+          <button
+            type="button"
+            onClick={onOpenCreativeStudio}
+            className="px-3.5 py-2 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/50 text-fuchsia-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Wand2 className="w-4 h-4 text-fuchsia-300" />
+            <span>الأدوات الإبداعية</span>
+          </button>
+        )}
       </div>
 
-      {/* Posts Feed */}
-      <div className="space-y-4">
-        {visiblePosts.map((post) => {
-          const showComments = openCommentsFor === post.id;
-          return (
-            <div
-              key={post.id}
-              className="rounded-2xl bg-slate-950/75 border border-purple-400/30 p-4 sm:p-5 space-y-3"
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <UserAvatar
-                    size="md"
-                    photoUrl={
-                      post.authorPhoto ??
-                      (post.author === userName ? photoUrl : undefined)
-                    }
-                  />
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-display font-bold text-sm text-white">
-                        بقلم: {post.author}
-                      </span>
-                      {post.verified && (
-                        <CheckCircle2 className="w-4 h-4 text-sky-400" />
-                      )}
-                      <span className="text-xs text-purple-300/80">
-                        · {post.category}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-400" dir="ltr">
-                      {post.timestamp}
+      {activeSubTab === 'favorites' ? (
+        <FavoritesWorkspace
+          favoritePosts={favoritePosts}
+          favoriteNovels={favoriteNovels}
+          userName={userName}
+          photoUrl={photoUrl}
+          variant={isWA ? 'whatsapp' : 'cosmic'}
+          onToggleFavoritePost={onToggleFavoritePost}
+          onToggleFavoriteNovel={onToggleFavoriteNovel}
+          onToggleLike={onToggleLike}
+          onSharePost={onSharePost}
+          onOpenNovel={onOpenNovel}
+          onDownloadNovel={onDownloadNovel}
+        />
+      ) : (
+        <>
+          {/* Full Post Composer with Photo, Video, Privacy & Suggestions */}
+          <form
+            onSubmit={(e) => void handlePublish(e)}
+            className={`rounded-2xl border p-4 sm:p-5 space-y-3 ${panelSurface}`}
+          >
+            <div className="flex items-start gap-3">
+              <UserAvatar size="md" withCrown photoUrl={photoUrl} />
+              <div className="flex-1 space-y-3">
+                <textarea
+                  ref={expandedTextareaRef}
+                  rows={3}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={`شارك منشورك أو صورك أو مقاطع الفيديو مع المجتمع يا ${userName}...`}
+                  className={`w-full border focus:border-cyan-400 rounded-xl p-3 text-sm text-white placeholder:text-slate-400 outline-none resize-none ${inputSurface}`}
+                />
+
+                {/* Selected Photo/Video Preview */}
+                {selectedFile && previewUrl && (
+                  <div className={`relative rounded-xl overflow-hidden border border-cyan-400/45 p-2 ${inputSurface}`}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedFile(null)}
+                      aria-label="إزالة الملف المرفق"
+                      className="absolute top-3 left-3 z-10 w-8 h-8 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                    {selectedFile.type.startsWith('video/') ? (
+                      <video
+                        src={previewUrl}
+                        controls
+                        playsInline
+                        className="w-full max-h-64 rounded-lg bg-black object-contain"
+                      />
+                    ) : (
+                      <img
+                        src={previewUrl}
+                        alt={selectedFile.name}
+                        className="w-full max-h-64 rounded-lg object-contain"
+                      />
+                    )}
+                    <p className="text-[11px] text-cyan-200 mt-1.5 px-1 truncate">
+                      {selectedFile.name} · {(selectedFile.size / 1024).toFixed(0)} KB
                     </p>
                   </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => imageInputRef.current?.click()}
+                      className="btn-3d-cyan flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-cyan-100 text-xs font-bold cursor-pointer"
+                    >
+                      <ImageIcon className="w-4 h-4 text-cyan-300" />
+                      <span>إرفاق صورة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => videoInputRef.current?.click()}
+                      className="btn-3d-purple flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/55 text-fuchsia-100 text-xs font-bold cursor-pointer"
+                    >
+                      <VideoIcon className="w-4 h-4 text-fuchsia-300" />
+                      <span>إرفاق فيديو</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPostSuggestionsOpen(true)}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/55 text-amber-100 text-xs font-bold cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-amber-300" />
+                      <span>اقتراحات منشورات</span>
+                    </button>
+
+                    <div className="flex flex-wrap items-center gap-1">
+                      {['عام', 'مراجعات القراء', 'إعلان المنصة'].map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setCategory(cat)}
+                          className={`px-2.5 py-1 rounded-lg text-xs cursor-pointer transition-colors ${
+                            category === cat
+                              ? 'bg-purple-500/35 border border-purple-300/60 text-white'
+                              : 'bg-slate-900/80 border border-white/10 text-slate-300'
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Privacy Selector */}
+                    <div className={`flex items-center gap-1 rounded-xl border p-1 ${inputSurface}`}>
+                      {(['public', 'friends', 'only_me'] as PostPrivacy[]).map((pv) => {
+                        const { label, Icon } = PRIVACY_META[pv];
+                        const active = privacy === pv;
+                        return (
+                          <button
+                            key={pv}
+                            type="button"
+                            onClick={() => setPrivacy(pv)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                              active
+                                ? isWA
+                                  ? 'bg-[#00a884] text-[#111b21]'
+                                  : 'bg-cyan-500/30 text-cyan-100 border border-cyan-400/50'
+                                : 'text-slate-300 hover:text-white'
+                            }`}
+                          >
+                            <Icon className="w-3 h-3" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={publishing}
+                      className={`flex items-center gap-2 px-5 py-2 rounded-full font-display font-bold text-sm cursor-pointer disabled:opacity-60 ${
+                        isWA
+                          ? 'bg-[#00a884] hover:bg-[#029676] text-[#111b21]'
+                          : 'bg-gradient-to-r from-violet-600 via-purple-500 to-fuchsia-600 text-white shadow-[0_0_20px_rgba(168,85,247,0.45)]'
+                      }`}
+                    >
+                      <Send className="w-4 h-4" />
+                      <span>{publishing ? 'جاري النشر...' : 'نشر المنشور'}</span>
+                    </button>
+                  </div>
                 </div>
-                {post.author === userName && (
+              </div>
+            </div>
+          </form>
+
+          {/* Quick Search + Author Filter + Category Tabs */}
+          <div className={`rounded-2xl border p-3.5 space-y-3 ${panelSurface}`}>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className={`flex-1 flex items-center gap-2 rounded-xl border px-3 py-2 ${inputSurface}`}>
+                <Search className="w-4 h-4 text-cyan-300 shrink-0" />
+                <input
+                  type="text"
+                  value={feedSearch}
+                  onChange={(e) => setFeedSearch(e.target.value)}
+                  placeholder="بحث سريع في المنشورات أو الكتّاب أو الوسائط..."
+                  className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-400 outline-none min-w-0"
+                />
+                {feedSearch && (
                   <button
                     type="button"
-                    onClick={() => onDeletePost(post.id)}
-                    aria-label="حذف المنشور"
-                    className="p-2 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
+                    onClick={() => setFeedSearch('')}
+                    className="text-slate-400 hover:text-white cursor-pointer"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 )}
               </div>
 
-              <p className="text-sm sm:text-base text-slate-100 leading-relaxed">
-                {post.content}
-              </p>
-
-              {post.mediaType && <PostMediaBlock post={post} />}
-
-              <div className="flex items-center gap-6 pt-2 border-t border-white/10 text-xs sm:text-sm text-slate-300">
-                <button
-                  type="button"
-                  onClick={() => onToggleLike(post.id)}
-                  className="flex items-center gap-1.5 hover:text-rose-400 cursor-pointer"
+              <div className={`flex items-center gap-2 rounded-xl border px-3 py-2 sm:w-56 ${inputSurface}`}>
+                <UserCheck className="w-4 h-4 text-amber-300 shrink-0" />
+                <select
+                  value={authorFilter}
+                  onChange={(e) => setAuthorFilter(e.target.value)}
+                  aria-label="تصفية حسب الكاتب"
+                  className="flex-1 bg-transparent text-xs font-bold text-white outline-none cursor-pointer"
                 >
-                  <Heart
-                    className={`w-4 h-4 ${
-                      post.likedByMe
-                        ? 'text-rose-500 fill-rose-500'
-                        : 'text-rose-400'
-                    }`}
-                  />
-                  <span className="tabular-nums">{post.likes} إعجاب</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setOpenCommentsFor(showComments ? null : post.id)
-                  }
-                  className="flex items-center gap-1.5 hover:text-cyan-300 cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4 text-sky-300" />
-                  <span>التعليقات ({post.comments.length})</span>
-                </button>
-
-                <span className="flex items-center gap-1.5 text-slate-400">
-                  <Eye className="w-4 h-4" />
-                  <span className="tabular-nums">{post.views} قراءة</span>
-                </span>
-              </div>
-
-              {/* Comments Thread */}
-              {(showComments || post.comments.length > 0) && (
-                <div className="pt-2 space-y-2.5 border-t border-white/5">
-                  {post.comments.map((c) => (
-                    <div
-                      key={c.id}
-                      className="rounded-xl bg-slate-900/75 border border-white/10 px-3.5 py-2.5 text-xs space-y-1"
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-cyan-200">
-                          {c.author}
-                        </span>
-                        <span className="text-slate-400">{c.timeLabel}</span>
-                      </div>
-                      <p className="text-slate-200">{c.text}</p>
-                    </div>
+                  <option value="الكل" className="bg-slate-900">
+                    كل الكتّاب ({uniqueAuthors.length})
+                  </option>
+                  {uniqueAuthors.map((author) => (
+                    <option key={author} value={author} className="bg-slate-900">
+                      {author}
+                    </option>
                   ))}
-
-                  <form
-                    onSubmit={(e) => handleCommentSubmit(post.id, e)}
-                    className="flex items-center gap-2 pt-1"
-                  >
-                    <input
-                      type="text"
-                      value={commentDrafts[post.id] ?? ''}
-                      onChange={(e) =>
-                        setCommentDrafts((prev) => ({
-                          ...prev,
-                          [post.id]: e.target.value,
-                        }))
-                      }
-                      placeholder="أضف تعليقك..."
-                      className="flex-1 bg-slate-900/90 border border-purple-400/30 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-400 outline-none focus:border-cyan-400"
-                    />
-                    <button
-                      type="submit"
-                      className="px-3.5 py-2 rounded-xl bg-cyan-500/25 border border-cyan-400/50 text-cyan-100 text-xs font-semibold cursor-pointer"
-                    >
-                      إرسال
-                    </button>
-                  </form>
-                </div>
-              )}
+                </select>
+              </div>
             </div>
-          );
-        })}
-        {visiblePosts.length === 0 && (
-          <div className="rounded-2xl bg-slate-950/65 border border-dashed border-purple-400/35 p-10 text-center space-y-2">
-            <Users className="w-8 h-8 text-purple-300 mx-auto opacity-80" />
-            <p className="font-display font-bold text-base text-white">
-              لا توجد منشورات بعد
-            </p>
-            <p className="text-xs text-slate-300">
-              المنصة جديدة وجاهزة — انشر أول نص أو صورة أو فيديو في الأعلى!
-            </p>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setFilterCat(cat)}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
+                    filterCat === cat
+                      ? isWA
+                        ? 'bg-[#00a884] text-[#111b21]'
+                        : 'bg-cyan-500/25 border border-cyan-400/60 text-cyan-100'
+                      : 'bg-slate-900/60 border border-white/10 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
           </div>
-        )}
-      </div>
+
+          {/* Posts Feed */}
+          <div className="space-y-4">
+            {visiblePosts.map((post) => {
+              const showComments = openCommentsFor === post.id;
+              const isFav = favoritePostIds.includes(post.id);
+              const isOwner = checkPostOwner(post);
+              const isEditing = editingPostId === post.id;
+              const postPrivacy: PostPrivacy = post.privacy ?? 'public';
+              const PrivInfo = PRIVACY_META[postPrivacy];
+              const PrivIcon = PrivInfo.Icon;
+
+              return (
+                <div
+                  key={post.id}
+                  className={`rounded-2xl border p-4 sm:p-5 space-y-3 ${panelSurface}`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <UserAvatar
+                        size="md"
+                        photoUrl={
+                          post.authorPhoto ??
+                          (post.author === userName ? photoUrl : undefined)
+                        }
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-display font-bold text-sm text-white">
+                            بقلم: {post.author}
+                          </span>
+                          {post.verified && (
+                            <CheckCircle2 className="w-4 h-4 text-sky-400" />
+                          )}
+                          <span className="text-xs text-purple-300/80">
+                            · {post.category}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                              postPrivacy === 'only_me'
+                                ? 'bg-amber-500/15 border-amber-400/45 text-amber-200'
+                                : postPrivacy === 'friends'
+                                ? 'bg-cyan-500/15 border-cyan-400/45 text-cyan-200'
+                                : 'bg-white/5 border-white/15 text-slate-300'
+                            }`}
+                          >
+                            <PrivIcon className="w-3 h-3" />
+                            <span>{PrivInfo.label}</span>
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-slate-400">
+                          <span dir="ltr">{post.timestamp}</span>
+                          {post.editedAt && (
+                            <span className="text-[10.5px] text-cyan-300/80">
+                              (تم التعديل)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onToggleFavoritePost && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleFavoritePost(post)}
+                          className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                            isFav
+                              ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                              : 'bg-slate-900/75 border-white/15 text-slate-300 hover:border-amber-400/50 hover:text-amber-200'
+                          }`}
+                          title={isFav ? 'إزالة من المفضلة' : 'حفظ في المفضلة'}
+                        >
+                          <Bookmark
+                            className={`w-3.5 h-3.5 ${isFav ? 'fill-amber-300' : ''}`}
+                          />
+                          <span className="hidden sm:inline">
+                            {isFav ? 'في المفضلة' : 'حفظ'}
+                          </span>
+                        </button>
+                      )}
+
+                      {/* Strictly Owner-Only Controls: Edit, Privacy & Delete */}
+                      {isOwner && onEditPost && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isEditing
+                              ? setEditingPostId(null)
+                              : startEditingPost(post)
+                          }
+                          title="تعديل المنشور والخصوصية"
+                          aria-label="تعديل المنشور والخصوصية"
+                          className={`p-2 rounded-lg cursor-pointer transition-colors ${
+                            isEditing
+                              ? 'bg-cyan-500/25 text-cyan-200'
+                              : 'hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-200'
+                          }`}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                      )}
+
+                      {isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => onDeletePost(post.id)}
+                          title="حذف المنشور"
+                          aria-label="حذف المنشور"
+                          className="p-2 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Inline Owner Edit Form vs Read Content */}
+                  {isEditing && isOwner ? (
+                    <div className={`rounded-xl border p-3 space-y-2.5 ${inputSurface}`}>
+                      <textarea
+                        rows={3}
+                        value={editDraft}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        className="w-full bg-slate-950/75 border border-cyan-400/45 rounded-xl p-2.5 text-sm text-white outline-none resize-none"
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={editCategory}
+                            onChange={(e) => setEditCategory(e.target.value)}
+                            aria-label="تصنيف المنشور"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-xs text-white outline-none"
+                          >
+                            {['عام', 'مراجعات القراء', 'إعلان المنصة', 'صور وفيديو'].map(
+                              (c) => (
+                                <option key={c} value={c} className="bg-slate-900">
+                                  {c}
+                                </option>
+                              )
+                            )}
+                          </select>
+
+                          <select
+                            value={editPrivacy}
+                            onChange={(e) =>
+                              setEditPrivacy(e.target.value as PostPrivacy)
+                            }
+                            aria-label="خصوصية المنشور"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-xs text-cyan-200 font-bold outline-none"
+                          >
+                            <option value="public" className="bg-slate-900">
+                              الخصوصية: عامة
+                            </option>
+                            <option value="friends" className="bg-slate-900">
+                              الخصوصية: الأصدقاء
+                            </option>
+                            <option value="only_me" className="bg-slate-900">
+                              الخصوصية: أنا فقط
+                            </option>
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPostId(null)}
+                            className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 text-xs font-bold cursor-pointer"
+                          >
+                            إلغاء
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingEdit || !editDraft.trim()}
+                            onClick={() => void handleSaveEdit(post.id)}
+                            className="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-sky-500 text-slate-950 text-xs font-extrabold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>{savingEdit ? 'جاري الحفظ...' : 'حفظ التعديلات'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-sm sm:text-base text-slate-100 leading-relaxed whitespace-pre-wrap">
+                      {post.content}
+                    </p>
+                  )}
+
+                  {post.mediaType && <PostMediaBlock post={post} />}
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10 text-xs sm:text-sm text-slate-300">
+                    <div className="flex flex-wrap items-center gap-4 sm:gap-5">
+                      <button
+                        type="button"
+                        onClick={() => onToggleLike(post.id)}
+                        className="flex items-center gap-1.5 hover:text-rose-400 cursor-pointer"
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${
+                            post.likedByMe
+                              ? 'text-rose-500 fill-rose-500'
+                              : 'text-rose-400'
+                          }`}
+                        />
+                        <span className="tabular-nums">{post.likes} إعجاب</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenCommentsFor(showComments ? null : post.id)
+                        }
+                        className="flex items-center gap-1.5 hover:text-cyan-300 cursor-pointer"
+                      >
+                        <MessageCircle className="w-4 h-4 text-sky-300" />
+                        <span className="tabular-nums">
+                          التعليقات ({post.comments.length})
+                        </span>
+                      </button>
+
+                      {onSharePost && (
+                        <button
+                          type="button"
+                          onClick={() => onSharePost(post)}
+                          className="flex items-center gap-1.5 hover:text-cyan-300 cursor-pointer"
+                        >
+                          <Share2 className="w-4 h-4 text-cyan-300" />
+                          <span className="tabular-nums">
+                            مشاركة
+                            {post.sharesCount && post.sharesCount > 0
+                              ? ` (${post.sharesCount})`
+                              : ''}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
+                    <span className="flex items-center gap-1 text-xs text-slate-400">
+                      <Eye className="w-3.5 h-3.5" />
+                      <span className="tabular-nums">{post.views} قراءة</span>
+                    </span>
+                  </div>
+
+                  {/* Comments Thread */}
+                  {(showComments || post.comments.length > 0) && (
+                    <div className="pt-2 space-y-2.5 border-t border-white/5">
+                      {post.comments.map((c) => (
+                        <div
+                          key={c.id}
+                          className="rounded-xl bg-slate-900/75 border border-white/10 px-3.5 py-2.5 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-cyan-200">
+                              {c.author}
+                            </span>
+                            <span className="text-slate-400">{c.timeLabel}</span>
+                          </div>
+                          <p className="text-slate-200">{c.text}</p>
+                        </div>
+                      ))}
+
+                      <form
+                        onSubmit={(e) => handleCommentSubmit(post.id, e)}
+                        className="flex items-center gap-2 pt-1"
+                      >
+                        <input
+                          type="text"
+                          value={commentDrafts[post.id] ?? ''}
+                          onChange={(e) =>
+                            setCommentDrafts((prev) => ({
+                              ...prev,
+                              [post.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="أضف تعليقك..."
+                          className={`flex-1 border rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-400 outline-none focus:border-cyan-400 ${inputSurface}`}
+                        />
+                        <button
+                          type="submit"
+                          className="px-3.5 py-2 rounded-xl bg-cyan-500/25 border border-cyan-400/50 text-cyan-100 text-xs font-semibold cursor-pointer"
+                        >
+                          إرسال
+                        </button>
+                      </form>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            {visiblePosts.length === 0 && (
+              <div className={`rounded-2xl border border-dashed p-10 text-center space-y-2 ${panelSurface}`}>
+                <Users className="w-8 h-8 text-purple-300 mx-auto opacity-80" />
+                <p className="font-display font-bold text-base text-white">
+                  {posts.length === 0
+                    ? 'لا توجد منشورات بعد'
+                    : 'لا توجد نتائج مطابقة للبحث أو التصفية'}
+                </p>
+                <p className="text-xs text-slate-300">
+                  {posts.length === 0
+                    ? 'المنصة جديدة وجاهزة — انشر أول نص أو صورة أو فيديو في الأعلى!'
+                    : 'جرّب تغيير كلمة البحث أو اختيار كاتب أو تصنيف آخر.'}
+                </p>
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 };

@@ -222,7 +222,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const handleCheckFirestore = async () => {
     setDbHealth('checking');
     try {
-      await testConnection();
+      await testConnection(true);
       setDbHealth('ok');
       onToast('الاتصال بقاعدة البيانات نشط ومستقر');
     } catch {

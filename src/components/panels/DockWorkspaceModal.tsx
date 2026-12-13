@@ -20,6 +20,7 @@ import {
   Radio,
   Users,
   Sparkles,
+  SwitchCamera,
 } from 'lucide-react';
 import type {
   AppMessage,
@@ -46,6 +47,7 @@ interface DockWorkspaceModalProps {
   onOpenFile?: (file: MediaFileItem) => void;
   onDeleteFile: (id: string) => void;
   onMarkAllRead: () => void;
+  onToggleNotificationRead?: (id: string) => void;
   onReplyMessage: (msgId: string, text: string) => void;
 }
 
@@ -63,6 +65,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
   onOpenFile,
   onDeleteFile,
   onMarkAllRead,
+  onToggleNotificationRead,
   onReplyMessage,
 }) => {
   // Real WebRTC video/audio DOM refs
@@ -72,6 +75,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
 
   // Solo Camera / Mic local test preview when not in peer call
   const [soloPreviewOn, setSoloPreviewOn] = useState(false);
+  const [soloFacingMode, setSoloFacingMode] = useState<'user' | 'environment'>('user');
   const soloVideoRef = useRef<HTMLVideoElement | null>(null);
   const soloStreamRef = useRef<MediaStream | null>(null);
 
@@ -100,21 +104,24 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
     [registeredUsers, currentUid]
   );
 
-  // Attach live WebRTC streams to media elements
+  // Attach live WebRTC streams to media elements & kick off playback cleanly
   useEffect(() => {
     if (remoteVideoRef.current && rtc.remoteStream) {
       remoteVideoRef.current.srcObject = rtc.remoteStream;
+      void remoteVideoRef.current.play().catch(() => {});
     }
     if (remoteAudioRef.current && rtc.remoteStream) {
       remoteAudioRef.current.srcObject = rtc.remoteStream;
+      void remoteAudioRef.current.play().catch(() => {});
     }
   }, [rtc.remoteStream, panelId, rtc.callStatus]);
 
   useEffect(() => {
     if (localVideoRef.current && rtc.localStream) {
       localVideoRef.current.srcObject = rtc.localStream;
+      void localVideoRef.current.play().catch(() => {});
     }
-  }, [rtc.localStream, panelId, rtc.callStatus]);
+  }, [rtc.localStream, panelId, rtc.callStatus, rtc.camOn]);
 
   // Real Web Audio Analyser for active call mic/remote audio
   useEffect(() => {
@@ -156,7 +163,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
     };
   }, [rtc.localStream, rtc.remoteStream, rtc.callStatus]);
 
-  // Solo Camera Test Preview lifecycle
+  // Solo Camera Test Preview lifecycle (with front/back camera switching)
   useEffect(() => {
     if (panelId !== 'video' || !soloPreviewOn || rtc.callStatus !== 'idle') {
       soloStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -165,14 +172,21 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
     }
     let cancelled = false;
     navigator.mediaDevices
-      ?.getUserMedia({ video: true, audio: false })
+      ?.getUserMedia({
+        video: { facingMode: { ideal: soloFacingMode } },
+        audio: false,
+      })
       .then((s) => {
         if (cancelled) {
           s.getTracks().forEach((t) => t.stop());
           return;
         }
+        soloStreamRef.current?.getTracks().forEach((t) => t.stop());
         soloStreamRef.current = s;
-        if (soloVideoRef.current) soloVideoRef.current.srcObject = s;
+        if (soloVideoRef.current) {
+          soloVideoRef.current.srcObject = s;
+          void soloVideoRef.current.play().catch(() => {});
+        }
       })
       .catch(() => setSoloPreviewOn(false));
 
@@ -181,7 +195,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
       soloStreamRef.current?.getTracks().forEach((t) => t.stop());
       soloStreamRef.current = null;
     };
-  }, [panelId, soloPreviewOn, rtc.callStatus]);
+  }, [panelId, soloPreviewOn, soloFacingMode, rtc.callStatus]);
 
   const formatTimer = (sec: number) => {
     const m = String(Math.floor(sec / 60)).padStart(2, '0');
@@ -366,7 +380,9 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
                 autoPlay
                 playsInline
                 muted
-                className="w-full h-full object-cover scale-x-[-1]"
+                className={`w-full h-full object-cover ${
+                  soloFacingMode === 'user' ? 'scale-x-[-1]' : ''
+                }`}
               />
             ) : (
               <div className="text-center space-y-3 p-6">
@@ -387,7 +403,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
                 <p className="text-xs text-sky-200/80 max-w-md mx-auto">
                   {inCall
                     ? 'في انتظار تشغيل فيديو الطرف الآخر، أو تحقق من أذونات الكاميرا.'
-                    : 'اختر عضواً من القائمة أدناه لبدء مكالمة فيديو مشفرة ومباشرة، أو جرب الكاميرا أولاً.'}
+                    : 'اختر عضواً من القائمة أدناه لبدء مكالمة فيديو مشفرة ومباشرة، أو جرب الكاميرا الأمامية والخلفية أولاً.'}
                 </p>
                 {rtc.mediaError && (
                   <p className="text-xs text-rose-300">{rtc.mediaError}</p>
@@ -403,8 +419,13 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
                   autoPlay
                   playsInline
                   muted
-                  className="w-full h-full object-cover scale-x-[-1]"
+                  className={`w-full h-full object-cover ${
+                    rtc.facingMode === 'user' ? 'scale-x-[-1]' : ''
+                  }`}
                 />
+                <span className="absolute bottom-1 right-1.5 px-1.5 py-0.5 rounded bg-black/70 text-[9px] font-bold text-cyan-200">
+                  {rtc.facingMode === 'user' ? 'أمامية' : 'خلفية'}
+                </span>
               </div>
             )}
 
@@ -422,13 +443,13 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-3 p-4 border-t border-white/10 bg-slate-950/80">
+          <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 p-4 border-t border-white/10 bg-slate-950/80">
             {inCall ? (
               <>
                 <button
                   type="button"
                   onClick={rtc.toggleCamera}
-                  className="btn-3d-cyan px-4 py-2 rounded-xl bg-slate-900 border-2 border-cyan-400/55 text-cyan-100 text-xs font-bold flex items-center gap-2 cursor-pointer"
+                  className="btn-3d-cyan px-3.5 py-2 rounded-xl bg-slate-900 border-2 border-cyan-400/55 text-cyan-100 text-xs font-bold flex items-center gap-2 cursor-pointer"
                 >
                   {rtc.camOn ? (
                     <Video className="w-4 h-4" />
@@ -440,8 +461,25 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
 
                 <button
                   type="button"
+                  disabled={rtc.switchingCamera}
+                  onClick={() => void rtc.switchCamera()}
+                  title="التبديل المباشر بين الكاميرا الأمامية والخلفية"
+                  className="btn-3d-gold px-3.5 py-2 rounded-xl bg-slate-900 border-2 border-amber-400/65 text-amber-100 text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <SwitchCamera className="w-4 h-4 text-amber-300" />
+                  <span>
+                    {rtc.switchingCamera
+                      ? 'جاري التبديل...'
+                      : rtc.facingMode === 'user'
+                      ? 'تبديل للخلفية'
+                      : 'تبديل للأمامية'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
                   onClick={rtc.toggleMute}
-                  className="btn-3d-purple px-4 py-2 rounded-xl bg-slate-900 border-2 border-purple-400/55 text-purple-100 text-xs font-bold flex items-center gap-2 cursor-pointer"
+                  className="btn-3d-purple px-3.5 py-2 rounded-xl bg-slate-900 border-2 border-purple-400/55 text-purple-100 text-xs font-bold flex items-center gap-2 cursor-pointer"
                 >
                   {rtc.muted ? (
                     <MicOff className="w-4 h-4 text-rose-300" />
@@ -454,23 +492,41 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void rtc.hangUp()}
-                  className="px-6 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-display font-bold text-sm flex items-center gap-2 cursor-pointer"
+                  className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-display font-bold text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
                 >
                   <PhoneOff className="w-4 h-4" />
-                  <span>إنهاء مكالمة الفيديو</span>
+                  <span>إنهاء المكالمة</span>
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => setSoloPreviewOn((v) => !v)}
-                className="btn-3d-cyan px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-400 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>
-                  {soloPreviewOn ? 'إيقاف معاينة الكاميرا' : 'معاينة الكاميرا قبل الاتصال'}
-                </span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setSoloPreviewOn((v) => !v)}
+                  className="btn-3d-cyan px-5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-sky-400 text-slate-950 font-display font-bold text-xs sm:text-sm flex items-center gap-2 cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>
+                    {soloPreviewOn ? 'إيقاف معاينة الكاميرا' : 'معاينة الكاميرا قبل الاتصال'}
+                  </span>
+                </button>
+                {soloPreviewOn && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSoloFacingMode((m) => (m === 'user' ? 'environment' : 'user'))
+                    }
+                    className="btn-3d-gold px-4 py-2 rounded-xl bg-slate-900 border-2 border-amber-400/65 text-amber-100 font-bold text-xs flex items-center gap-2 cursor-pointer"
+                  >
+                    <SwitchCamera className="w-4 h-4 text-amber-300" />
+                    <span>
+                      {soloFacingMode === 'user'
+                        ? 'تجربة الكاميرا الخلفية'
+                        : 'تجربة الكاميرا الأمامية'}
+                    </span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -671,42 +727,67 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
   }
 
   if (panelId === 'notifications') {
+    const unreadCount = notifications.filter((n) => !n.read).length;
     return (
       <div className="max-w-2xl mx-auto space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-950/75 border border-amber-400/30 p-4">
+          <div className="flex items-center gap-2.5 text-amber-200">
             <Bell className="w-5 h-5" />
-            <h3 className="font-display font-bold text-base">الإشعارات</h3>
+            <div>
+              <h3 className="font-display font-bold text-base">
+                الإشعارات ({notifications.length})
+              </h3>
+              <p className="text-[11px] text-slate-300">
+                {unreadCount > 0
+                  ? `لديك ${unreadCount} إشعار غير مقروء — اضغط على أي إشعار لتمييزه كمقروء`
+                  : 'تمت قراءة جميع الإشعارات'}
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={onMarkAllRead}
-            className="btn-3d-cyan flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/50 text-xs text-cyan-100 cursor-pointer"
-          >
-            <CheckCheck className="w-3.5 h-3.5" />
-            <span>تحديد الكل كمقروء</span>
-          </button>
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              className="btn-3d-cyan flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/50 text-xs text-cyan-100 font-bold cursor-pointer"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>تحديد الكل كمقروء</span>
+            </button>
+          )}
         </div>
 
         <div className="space-y-2.5">
-          {notifications.map((n) => (
-            <div
-              key={n.id}
-              className={`rounded-xl border p-4 ${
-                n.read
-                  ? 'bg-slate-950/55 border-white/10 opacity-75'
-                  : 'bg-slate-950/85 border-amber-400/45'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <h4 className="font-display font-bold text-sm text-white">
-                  {n.title}
-                </h4>
-                <span className="text-xs text-slate-400">{n.time}</span>
-              </div>
-              <p className="text-xs text-slate-300 mt-1">{n.detail}</p>
+          {notifications.length === 0 ? (
+            <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-8 text-center">
+              <p className="text-sm font-bold text-slate-200">لا توجد إشعارات حالياً</p>
             </div>
-          ))}
+          ) : (
+            notifications.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => onToggleNotificationRead?.(n.id)}
+                className={`w-full text-right rounded-xl border p-4 transition-colors cursor-pointer ${
+                  n.read
+                    ? 'bg-slate-950/60 border-white/10 opacity-80 hover:opacity-100'
+                    : 'bg-slate-950/90 border-amber-400/60 shadow-[0_0_14px_rgba(251,191,36,0.18)]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {!n.read && (
+                      <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                    )}
+                    <h4 className="font-display font-bold text-sm text-white truncate">
+                      {n.title}
+                    </h4>
+                  </div>
+                  <span className="text-xs text-slate-400 shrink-0">{n.time}</span>
+                </div>
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">{n.detail}</p>
+              </button>
+            ))
+          )}
         </div>
       </div>
     );

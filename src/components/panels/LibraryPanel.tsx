@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   BookOpen,
+  Bookmark,
   Download,
   FilePlus2,
   Link2,
@@ -16,6 +17,7 @@ import { BookCoverArt, OpenGlowingBook } from '../Artwork';
 
 interface LibraryPanelProps {
   novels: Novel[];
+  favoriteNovelIds?: string[];
   activeNovelId: string;
   onSelectNovel: (novelId: string) => void;
   onOpenReader: (novelId: string) => void;
@@ -24,6 +26,7 @@ interface LibraryPanelProps {
   onOpenPdfPicker?: () => void;
   onBrowsePublished?: () => void;
   onRemoveFromLibrary?: (novelId: string) => void;
+  onToggleFavoriteNovel?: (novel: Novel) => void;
   onCreateNovel: (data: {
     title: string;
     gradeLabel: string;
@@ -38,6 +41,7 @@ interface LibraryPanelProps {
 
 export const LibraryPanel: React.FC<LibraryPanelProps> = ({
   novels,
+  favoriteNovelIds = [],
   activeNovelId,
   onSelectNovel,
   onOpenReader,
@@ -46,6 +50,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
   onOpenPdfPicker,
   onBrowsePublished,
   onRemoveFromLibrary,
+  onToggleFavoriteNovel,
   onCreateNovel,
   onExpand,
   expanded = false,
@@ -452,7 +457,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
                   onClick={(e) => {
@@ -473,6 +478,32 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                 >
                   تحميل
                 </button>
+                {onToggleFavoriteNovel && (() => {
+                  const fav =
+                    favoriteNovelIds.includes(book.id) ||
+                    (book.sourceNovelId
+                      ? favoriteNovelIds.includes(book.sourceNovelId)
+                      : false);
+                  return (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleFavoriteNovel(book);
+                      }}
+                      title={fav ? 'إزالة من المفضلة' : 'حفظ في المفضلة'}
+                      className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1 cursor-pointer ${
+                        fav
+                          ? 'bg-amber-500/30 border-amber-300 text-amber-100'
+                          : 'bg-slate-900 border-amber-400/40 text-amber-200 hover:bg-amber-500/20'
+                      }`}
+                    >
+                      <Bookmark
+                        className={`w-3.5 h-3.5 ${fav ? 'fill-amber-300' : ''}`}
+                      />
+                    </button>
+                  );
+                })()}
                 {onRemoveFromLibrary && (book.sourceNovelId || book.isPublished) && (
                   <button
                     type="button"

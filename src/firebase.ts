@@ -1,12 +1,15 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import {
+  disableNetwork,
+  doc,
+  enableNetwork,
+  getDocFromServer,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
-  doc,
-  getDocFromServer,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -33,10 +36,12 @@ function readInitialSlotId(): string {
 }
 
 function createPersistentDb(slotApp: FirebaseApp): Firestore {
+  let instance: Firestore;
   try {
-    return initializeFirestore(
+    instance = initializeFirestore(
       slotApp,
       {
+        experimentalForceLongPolling: true,
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -44,8 +49,23 @@ function createPersistentDb(slotApp: FirebaseApp): Firestore {
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
-    return getFirestore(slotApp, firebaseConfig.firestoreDatabaseId);
+    try {
+      instance = initializeFirestore(
+        slotApp,
+        {
+          experimentalForceLongPolling: true,
+          localCache: memoryLocalCache(),
+        },
+        firebaseConfig.firestoreDatabaseId
+      );
+    } catch {
+      instance = getFirestore(slotApp, firebaseConfig.firestoreDatabaseId);
+    }
   }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    void disableNetwork(instance).catch(() => {});
+  }
+  return instance;
 }
 
 function getOrInitSlot(slotId: string): SlotBundle {
@@ -104,6 +124,18 @@ export function switchFirebaseSlot(slotId: string): SlotBundle {
   return bundle;
 }
 
+export async function setFirestoreNetworkOnline(online: boolean): Promise<void> {
+  try {
+    if (online) {
+      await enableNetwork(db);
+    } else {
+      await disableNetwork(db);
+    }
+  } catch {
+    // Ignore transient toggle errors
+  }
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',
@@ -156,17 +188,58 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.includes('the client is offline')
-    ) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
+let inFlightTest: Promise<void> | null = null;
 
-void testConnection();
+export async function testConnection(throwOnError = false): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    if (throwOnError) throw new Error('Device is offline');
+    return;
+  }
+  if (!firebaseConfig.projectId || !firebaseConfig.firestoreDatabaseId) {
+    console.error('Please check your Firebase configuration.');
+    if (throwOnError) throw new Error('Invalid Firebase configuration');
+    return;
+  }
+  if (inFlightTest) return inFlightTest;
+
+  inFlightTest = (async () => {
+    try {
+      await enableNetwork(db).catch(() => {});
+      await getDocFromServer(doc(db, 'test', 'connection'));
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+        // Server responded cleanly (connection is healthy)
+        return;
+      }
+      if (msg.includes('the client is offline')) {
+        // One brief retry in case network transport was still warming up
+        await new Promise((r) => setTimeout(r, 1200));
+        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+        try {
+          await getDocFromServer(doc(db, 'test', 'connection'));
+          return;
+        } catch (retryErr) {
+          const retryMsg =
+            retryErr instanceof Error ? retryErr.message : String(retryErr);
+          if (
+            retryMsg.includes('permission-denied') ||
+            retryMsg.includes('Missing or insufficient permissions')
+          ) {
+            return;
+          }
+          if (retryMsg.includes('the client is offline')) {
+            console.error('Please check your Firebase configuration.');
+          }
+          if (throwOnError) throw retryErr;
+        }
+      } else if (throwOnError) {
+        throw error;
+      }
+    } finally {
+      inFlightTest = null;
+    }
+  })();
+
+  return inFlightTest;
+}

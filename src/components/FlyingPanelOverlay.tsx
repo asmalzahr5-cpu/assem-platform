@@ -45,9 +45,9 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onRestore]);
 
-  // Majestic slow flight speed (moves to center first, then serenely expands to fullscreen)
+  // Smooth 60fps GPU-accelerated fly-to-fullscreen timing
   const duration =
-    flightSpeed === 'ultra-slow' ? 2.4 : flightSpeed === 'slow' ? 1.75 : 0.95;
+    flightSpeed === 'ultra-slow' ? 0.68 : flightSpeed === 'slow' ? 0.42 : 0.26;
 
   const pad = viewport.w < 640 ? 8 : 14;
   const targetLeft = pad;
@@ -55,19 +55,27 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
   const targetWidth = Math.max(300, viewport.w - pad * 2);
   const targetHeight = Math.max(360, viewport.h - pad * 2);
 
-  // Midpoint centered stage before full expansion ("تتحرك لمنتصف الشاشة ببطئ وهيبة وتكبر بهدوء سلس")
-  const midWidth = Math.min(targetWidth * 0.72, Math.max(320, viewport.w * 0.72));
-  const midHeight = Math.min(targetHeight * 0.68, Math.max(340, viewport.h * 0.68));
-  const midLeft = (viewport.w - midWidth) / 2;
-  const midTop = (viewport.h - midHeight) / 2;
-
   const fallbackRect: PanelRect = {
     left: viewport.w * 0.3,
     top: viewport.h * 0.34,
     width: viewport.w * 0.4,
     height: viewport.h * 0.32,
   };
-  const start = originRect ?? fallbackRect;
+  const start =
+    originRect && originRect.width > 10 && originRect.height > 10
+      ? originRect
+      : fallbackRect;
+
+  const startCenterX = start.left + start.width / 2;
+  const startCenterY = start.top + start.height / 2;
+  const targetCenterX = targetLeft + targetWidth / 2;
+  const targetCenterY = targetTop + targetHeight / 2;
+  const offsetX = startCenterX - targetCenterX;
+  const offsetY = startCenterY - targetCenterY;
+  const initialScale = Math.max(
+    0.22,
+    Math.min(0.92, Math.min(start.width / targetWidth, start.height / targetHeight))
+  );
 
   const borderGlowClass =
     accent === 'gold'
@@ -81,7 +89,7 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
       {isOpen && (
         <div
           className="fixed inset-0 z-50 overflow-hidden"
-          style={{ perspective: '1700px' }}
+          style={{ perspective: '1600px' }}
           role="dialog"
           aria-modal="true"
           aria-label={title}
@@ -91,51 +99,46 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: duration * 0.85, ease: 'easeInOut' }}
+            transition={{ duration: duration * 0.85, ease: 'easeOut' }}
             onClick={onRestore}
             className="fixed inset-0 bg-[#020514]/82 backdrop-blur-md"
           />
 
-          {/* Majestic 2-Phase Slow Flying 3D Window: Origin -> Center Screen -> Fullscreen (and reverse on return) */}
+          {/* Silky GPU-Composited Flying 3D Window */}
           <motion.div
             initial={{
-              left: start.left,
-              top: start.top,
-              width: start.width,
-              height: start.height,
-              rotateY: 16,
-              rotateX: 9,
-              scale: 0.94,
-              opacity: 0.75,
+              x: offsetX,
+              y: offsetY,
+              scale: initialScale,
+              rotateY: 8,
+              opacity: 0.45,
             }}
             animate={{
-              left: [start.left, midLeft, targetLeft],
-              top: [start.top, midTop, targetTop],
-              width: [start.width, midWidth, targetWidth],
-              height: [start.height, midHeight, targetHeight],
-              rotateY: [16, 0, 0],
-              rotateX: [9, 2, 0],
-              scale: [0.94, 1.02, 1],
-              opacity: [0.78, 1, 1],
+              x: 0,
+              y: 0,
+              scale: 1,
+              rotateY: 0,
+              opacity: 1,
             }}
             exit={{
-              left: [targetLeft, midLeft, start.left],
-              top: [targetTop, midTop, start.top],
-              width: [targetWidth, midWidth, start.width],
-              height: [targetHeight, midHeight, start.height],
-              rotateY: [0, 0, -14],
-              rotateX: [0, 2, 8],
-              scale: [1, 1.01, 0.9],
-              opacity: [1, 0.95, 0],
+              x: offsetX,
+              y: offsetY,
+              scale: initialScale,
+              rotateY: -6,
+              opacity: 0,
             }}
             transition={{
               duration,
-              times: [0, 0.45, 1],
-              ease: [0.22, 1, 0.36, 1],
+              ease: [0.16, 1, 0.3, 1],
             }}
             style={{
               position: 'fixed',
-              transformStyle: 'preserve-3d',
+              left: targetLeft,
+              top: targetTop,
+              width: targetWidth,
+              height: targetHeight,
+              transformOrigin: 'center center',
+              willChange: 'transform, opacity',
             }}
             className={`cosmic-panel ${borderGlowClass} rounded-2xl flex flex-col overflow-hidden shadow-[0_35px_100px_rgba(0,0,0,0.92)]`}
           >

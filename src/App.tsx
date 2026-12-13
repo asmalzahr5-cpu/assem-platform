@@ -15,6 +15,7 @@ import {
   Video,
   Phone,
   PhoneOff,
+  Play,
   CheckCircle2,
   LayoutGrid,
   Library,
@@ -23,6 +24,7 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  Wand2,
   WifiOff,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
@@ -42,6 +44,7 @@ import {
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   auth,
@@ -50,6 +53,7 @@ import {
   getActiveSlotId,
   handleFirestoreError,
   OperationType,
+  setFirestoreNetworkOnline,
   switchFirebaseSlot,
   testConnection,
 } from './firebase';
@@ -62,6 +66,7 @@ import type {
   CallSession,
   CallType,
   CoverTheme,
+  CreativeAttachmentPayload,
   DirectChatThread,
   InterfaceLayout,
   MediaFileItem,
@@ -70,6 +75,8 @@ import type {
   NovelComment,
   PanelId,
   PanelRect,
+  PostComment,
+  PostPrivacy,
   RegisteredUser,
   SavedAccountProfile,
   SocialPost,
@@ -87,6 +94,8 @@ import { ChatPanel } from './components/panels/ChatPanel';
 import { SettingsPanel } from './components/panels/SettingsPanel';
 import { PdfPickerModal } from './components/panels/PdfPickerModal';
 import { FileReaderModal } from './components/panels/FileReaderModal';
+import { CreativeStudioPanel } from './components/panels/CreativeStudioPanel';
+import { VidMateHub } from './components/panels/VidMateHub';
 import {
   FloatingPhotosMiniPanel,
   FloatingVideosMiniPanel,
@@ -129,7 +138,13 @@ function toMs(val: unknown): number {
 interface OfflineSlotCache {
   cloudPublishedNovels: Novel[];
   cloudPosts: SocialPost[];
+  cloudPrivatePosts: SocialPost[];
   novelCommentsMap: Record<string, NovelComment[]>;
+  postLikesByMe: Record<string, boolean>;
+  postCommentsMap: Record<string, PostComment[]>;
+  favoritePostIds: string[];
+  favoriteNovelIds: string[];
+  favoritePostSnapshots: Record<string, SocialPost>;
   registeredUsers: RegisteredUser[];
   chatThreads: DirectChatThread[];
 }
@@ -142,7 +157,13 @@ function loadOfflineSlotCache(slotId: string): OfflineSlotCache {
   const empty: OfflineSlotCache = {
     cloudPublishedNovels: [],
     cloudPosts: [],
+    cloudPrivatePosts: [],
     novelCommentsMap: {},
+    postLikesByMe: {},
+    postCommentsMap: {},
+    favoritePostIds: [],
+    favoriteNovelIds: [],
+    favoritePostSnapshots: {},
     registeredUsers: [],
     chatThreads: [],
   };
@@ -155,9 +176,31 @@ function loadOfflineSlotCache(slotId: string): OfflineSlotCache {
         ? parsed.cloudPublishedNovels
         : [],
       cloudPosts: Array.isArray(parsed.cloudPosts) ? parsed.cloudPosts : [],
+      cloudPrivatePosts: Array.isArray(parsed.cloudPrivatePosts)
+        ? parsed.cloudPrivatePosts
+        : [],
       novelCommentsMap:
         parsed.novelCommentsMap && typeof parsed.novelCommentsMap === 'object'
           ? parsed.novelCommentsMap
+          : {},
+      postLikesByMe:
+        parsed.postLikesByMe && typeof parsed.postLikesByMe === 'object'
+          ? parsed.postLikesByMe
+          : {},
+      postCommentsMap:
+        parsed.postCommentsMap && typeof parsed.postCommentsMap === 'object'
+          ? parsed.postCommentsMap
+          : {},
+      favoritePostIds: Array.isArray(parsed.favoritePostIds)
+        ? parsed.favoritePostIds
+        : [],
+      favoriteNovelIds: Array.isArray(parsed.favoriteNovelIds)
+        ? parsed.favoriteNovelIds
+        : [],
+      favoritePostSnapshots:
+        parsed.favoritePostSnapshots &&
+        typeof parsed.favoritePostSnapshots === 'object'
+          ? parsed.favoritePostSnapshots
           : {},
       registeredUsers: Array.isArray(parsed.registeredUsers)
         ? parsed.registeredUsers
@@ -216,6 +259,28 @@ export default function App() {
   const [cloudPosts, setCloudPosts] = useState<SocialPost[]>(
     initialOfflineCache.cloudPosts
   );
+  const [cloudPrivatePosts, setCloudPrivatePosts] = useState<SocialPost[]>(
+    initialOfflineCache.cloudPrivatePosts
+  );
+  const [postLikesByMe, setPostLikesByMe] = useState<Record<string, boolean>>(
+    initialOfflineCache.postLikesByMe
+  );
+  const [postCommentsMap, setPostCommentsMap] = useState<
+    Record<string, PostComment[]>
+  >(initialOfflineCache.postCommentsMap);
+  const [favoritePostIds, setFavoritePostIds] = useState<string[]>(
+    initialOfflineCache.favoritePostIds
+  );
+  const [favoriteNovelIds, setFavoriteNovelIds] = useState<string[]>(
+    initialOfflineCache.favoriteNovelIds
+  );
+  const [favoritePostSnapshots, setFavoritePostSnapshots] = useState<
+    Record<string, SocialPost>
+  >(initialOfflineCache.favoritePostSnapshots);
+  const [pendingChatAttachment, setPendingChatAttachment] =
+    useState<CreativeAttachmentPayload | null>(null);
+  const [pendingPostAttachment, setPendingPostAttachment] =
+    useState<CreativeAttachmentPayload | null>(null);
   const [files, setFiles] = useState<MediaFileItem[]>(initial.files);
   const [bookmarks, setBookmarks] = useState<string[]>(initial.bookmarks);
   const [notifications, setNotifications] = useState<AppNotification[]>(
@@ -321,11 +386,12 @@ export default function App() {
   useEffect(() => {
     const goOnline = () => {
       setIsOnline(true);
-      void testConnection();
+      void setFirestoreNetworkOnline(true).then(() => testConnection());
       showToast('تم استعادة الاتصال بالإنترنت — جاري مزامنة المنصة');
     };
     const goOffline = () => {
       setIsOnline(false);
+      void setFirestoreNetworkOnline(false);
       showToast('أنت في وضع عدم الاتصال — جميع الروايات والملفات المحفوظة متاحة');
     };
     window.addEventListener('online', goOnline);
@@ -347,7 +413,9 @@ export default function App() {
   // 1. Firebase Auth & Profile/Private-Settings Hydration (With Offline Entry Support)
   useEffect(() => {
     if (navigator.onLine) {
-      void testConnection();
+      void setFirestoreNetworkOnline(true).then(() => testConnection());
+    } else {
+      void setFirestoreNetworkOnline(false);
     }
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
@@ -548,8 +616,8 @@ export default function App() {
 
   // 3. Real-time Registered Users Directory
   useEffect(() => {
-    if (!authUser) {
-      setRegisteredUsers([]);
+    if (!authUser || authUser.uid.startsWith('offline_')) {
+      if (!authUser) setRegisteredUsers([]);
       return;
     }
     const unsub = onSnapshot(
@@ -594,8 +662,8 @@ export default function App() {
 
   // 4. Real-time Direct Chats + Automatic 'delivered' Delivery Tracking
   useEffect(() => {
-    if (!authUser) {
-      setChatThreads([]);
+    if (!authUser || authUser.uid.startsWith('offline_')) {
+      if (!authUser) setChatThreads([]);
       return;
     }
     const uid = authUser.uid;
@@ -715,7 +783,7 @@ export default function App() {
 
   // 5. Real-time Incoming WebRTC Call Listener
   useEffect(() => {
-    if (!authUser) {
+    if (!authUser || authUser.uid.startsWith('offline_')) {
       setIncomingCall(null);
       return;
     }
@@ -804,8 +872,11 @@ export default function App() {
 
   // 6. Real-time Shared Community Posts from Firestore
   useEffect(() => {
-    if (!authUser) {
-      setCloudPosts([]);
+    if (!authUser || authUser.uid.startsWith('offline_')) {
+      if (!authUser) {
+        setCloudPosts([]);
+        setCloudPrivatePosts([]);
+      }
       return;
     }
     const qPosts = query(
@@ -820,6 +891,11 @@ export default function App() {
           const data = d.data();
           const ms = toMs(data.createdAt);
           const dateObj = new Date(ms);
+          const rawPrivacy = data.privacy;
+          const privacy: PostPrivacy =
+            rawPrivacy === 'friends' || rawPrivacy === 'only_me'
+              ? rawPrivacy
+              : 'public';
           return {
             id: d.id,
             authorId: String(data.authorId || ''),
@@ -830,6 +906,10 @@ export default function App() {
             timestamp: `${dateObj.toLocaleDateString('en-GB')} .. ${dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
             content: String(data.content || ''),
             category: String(data.category || 'عام'),
+            privacy,
+            editedAt:
+              typeof data.editedAt === 'number' ? data.editedAt : undefined,
+            sharesCount: Number(data.sharesCount ?? 0),
             mediaType:
               data.mediaType === 'image' || data.mediaType === 'video'
                 ? data.mediaType
@@ -854,12 +934,74 @@ export default function App() {
       },
       () => {}
     );
-    return () => unsub();
-  }, [authUser, accountEpoch, activeSlotId]);
+
+    let unsubPrivate: (() => void) | undefined;
+    if (!authUser.uid.startsWith('offline_')) {
+      const qPrivate = query(
+        collection(db, 'users', authUser.uid, 'private_posts'),
+        orderBy('createdAt', 'desc'),
+        limit(40)
+      );
+      unsubPrivate = onSnapshot(
+        qPrivate,
+        (snap) => {
+          const privList: SocialPost[] = snap.docs.map((d) => {
+            const data = d.data();
+            const ms = toMs(data.createdAt);
+            const dateObj = new Date(ms);
+            return {
+              id: d.id,
+              authorId: String(data.authorId || authUser.uid),
+              author: String(data.authorName || settings.userName || 'مستخدم'),
+              authorPhoto:
+                typeof data.authorPhoto === 'string'
+                  ? data.authorPhoto
+                  : undefined,
+              verified: Boolean(data.verified ?? true),
+              timestamp: `${dateObj.toLocaleDateString('en-GB')} .. ${dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
+              content: String(data.content || ''),
+              category: String(data.category || 'عام'),
+              privacy: 'only_me',
+              editedAt:
+                typeof data.editedAt === 'number' ? data.editedAt : undefined,
+              sharesCount: Number(data.sharesCount ?? 0),
+              mediaType:
+                data.mediaType === 'image' || data.mediaType === 'video'
+                  ? data.mediaType
+                  : undefined,
+              mediaUrl:
+                typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+              mediaPosterUrl:
+                typeof data.mediaPosterUrl === 'string'
+                  ? data.mediaPosterUrl
+                  : undefined,
+              mediaName:
+                typeof data.mediaName === 'string' ? data.mediaName : undefined,
+              hasLocalBlob: Boolean(data.hasLocalBlob),
+              views: 1,
+              likes: Number(data.likesCount ?? 0),
+              likedByMe: false,
+              comments: [],
+            };
+          });
+          setCloudPrivatePosts(privList);
+          saveOfflineSlotCache(activeSlotId, {
+            cloudPrivatePosts: privList.slice(0, 40),
+          });
+        },
+        () => {}
+      );
+    }
+
+    return () => {
+      unsub();
+      unsubPrivate?.();
+    };
+  }, [authUser, accountEpoch, activeSlotId, settings.userName]);
 
   // 7. Real-time Shared Published Novels Feed (Global Visibility + Offline Cache)
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUser || authUser.uid.startsWith('offline_')) return;
     const qPub = query(
       collection(db, 'published_novels'),
       orderBy('createdAt', 'desc'),
@@ -964,7 +1106,7 @@ export default function App() {
 
   // 9. Active Published Novel Live Comments Listener
   useEffect(() => {
-    if (!authUser || !activeNovelId) return;
+    if (!authUser || authUser.uid.startsWith('offline_') || !activeNovelId) return;
     const isBuiltInOrCloud =
       PUBLISHED_FANTASY_NOVELS.some((n) => n.id === activeNovelId) ||
       cloudPublishedNovels.some((n) => n.id === activeNovelId);
@@ -1002,6 +1144,141 @@ export default function App() {
     return () => unsub();
   }, [authUser, activeNovelId, cloudPublishedNovels, activeSlotId]);
 
+  // 6b. Real-time Likes & Comments Hydration for Shared Community Posts
+  const topCloudPostIdsKey = useMemo(
+    () => cloudPosts.slice(0, 20).map((p) => p.id).join(','),
+    [cloudPosts]
+  );
+
+  useEffect(() => {
+    if (!authUser || authUser.uid.startsWith('offline_') || !topCloudPostIdsKey) {
+      return;
+    }
+    const postIds = topCloudPostIdsKey.split(',').filter(Boolean);
+    let cancelled = false;
+
+    // Load which posts the current user has liked
+    void Promise.all(
+      postIds.map(async (pid) => {
+        try {
+          const snap = await getDoc(doc(db, 'posts', pid, 'likes', authUser.uid));
+          return [pid, snap.exists()] as const;
+        } catch {
+          return null;
+        }
+      })
+    ).then((pairs) => {
+      if (cancelled) return;
+      setPostLikesByMe((prev) => {
+        const next = { ...prev };
+        pairs.forEach((entry) => {
+          if (entry) next[entry[0]] = entry[1];
+        });
+        saveOfflineSlotCache(activeSlotId, { postLikesByMe: next });
+        return next;
+      });
+    });
+
+    // Live subscribe to comments for active cloud posts
+    const unsubs = postIds.map((pid) => {
+      const qComments = query(
+        collection(db, 'posts', pid, 'comments'),
+        orderBy('createdAt', 'asc'),
+        limit(50)
+      );
+      return onSnapshot(
+        qComments,
+        (snap) => {
+          const list: PostComment[] = snap.docs.map((cDoc) => {
+            const cData = cDoc.data();
+            const ms = toMs(cData.createdAt);
+            const dt = new Date(ms);
+            return {
+              id: cDoc.id,
+              author: String(cData.authorName || 'عضو'),
+              verified: Boolean(cData.verified ?? true),
+              timeLabel: `${dt.toLocaleDateString('en-GB')} · ${dt.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
+              text: String(cData.text || ''),
+            };
+          });
+          setPostCommentsMap((prev) => {
+            const next = { ...prev, [pid]: list };
+            saveOfflineSlotCache(activeSlotId, { postCommentsMap: next });
+            return next;
+          });
+        },
+        () => {}
+      );
+    });
+
+    return () => {
+      cancelled = true;
+      unsubs.forEach((u) => u());
+    };
+  }, [authUser, accountEpoch, activeSlotId, topCloudPostIdsKey]);
+
+  // 6c. Real-time Favorites Sync (/users/{uid}/favorite_posts & favorite_novels)
+  useEffect(() => {
+    if (!authUser || authUser.uid.startsWith('offline_')) return;
+    const unsubFavPosts = onSnapshot(
+      collection(db, 'users', authUser.uid, 'favorite_posts'),
+      (snap) => {
+        const ids: string[] = [];
+        const snapshotsPatch: Record<string, SocialPost> = {};
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          const pid = String(data.postId || d.id);
+          ids.push(pid);
+          if (data.contentPreview !== undefined) {
+            snapshotsPatch[pid] = {
+              id: pid,
+              authorId:
+                typeof data.authorId === 'string' ? data.authorId : undefined,
+              author: String(data.authorName || 'عضو'),
+              verified: true,
+              timestamp: String(data.timestampLabel || ''),
+              content: String(data.contentPreview || ''),
+              category: String(data.category || 'عام'),
+              mediaType:
+                data.mediaType === 'image' || data.mediaType === 'video'
+                  ? data.mediaType
+                  : undefined,
+              views: 1,
+              likes: Number(data.likesCount ?? 0),
+              likedByMe: false,
+              comments: [],
+            };
+          }
+        });
+        setFavoritePostIds(ids);
+        setFavoritePostSnapshots((prev) => {
+          const merged = { ...prev, ...snapshotsPatch };
+          saveOfflineSlotCache(activeSlotId, {
+            favoritePostIds: ids,
+            favoritePostSnapshots: merged,
+          });
+          return merged;
+        });
+      },
+      () => {}
+    );
+
+    const unsubFavNovels = onSnapshot(
+      collection(db, 'users', authUser.uid, 'favorite_novels'),
+      (snap) => {
+        const ids = snap.docs.map((d) => String(d.data().novelId || d.id));
+        setFavoriteNovelIds(ids);
+        saveOfflineSlotCache(activeSlotId, { favoriteNovelIds: ids });
+      },
+      () => {}
+    );
+
+    return () => {
+      unsubFavPosts();
+      unsubFavNovels();
+    };
+  }, [authUser, accountEpoch, activeSlotId]);
+
   const displayedPublishedNovels = useMemo(() => {
     const cloudIds = new Set(cloudPublishedNovels.map((n) => n.id));
     return [
@@ -1032,10 +1309,57 @@ export default function App() {
     [novelCommentsMap, activeNovelId]
   );
 
+  const isPostOwner = useCallback(
+    (post: SocialPost): boolean => {
+      const uid = authUser?.uid ?? '';
+      if (post.authorId) {
+        return Boolean(uid && post.authorId === uid);
+      }
+      return post.author === settings.userName;
+    },
+    [authUser?.uid, settings.userName]
+  );
+
   const displayedPosts = useMemo(() => {
-    const cloudIds = new Set(cloudPosts.map((p) => p.id));
-    return [...cloudPosts, ...posts.filter((p) => !cloudIds.has(p.id))];
-  }, [cloudPosts, posts]);
+    const seen = new Set<string>();
+    const combined: SocialPost[] = [];
+    for (const p of [...cloudPrivatePosts, ...cloudPosts, ...posts]) {
+      if (seen.has(p.id)) continue;
+      seen.add(p.id);
+      if (p.privacy === 'only_me' && !isPostOwner(p)) continue;
+      if (p.privacy === 'friends' && !authUser && !isPostOwner(p)) continue;
+      combined.push(p);
+    }
+    return combined.map((p) => ({
+      ...p,
+      likedByMe:
+        p.id in postLikesByMe ? Boolean(postLikesByMe[p.id]) : p.likedByMe,
+      comments: postCommentsMap[p.id] ?? p.comments,
+    }));
+  }, [
+    cloudPrivatePosts,
+    cloudPosts,
+    posts,
+    postLikesByMe,
+    postCommentsMap,
+    authUser,
+    isPostOwner,
+  ]);
+
+  const favoritedPosts = useMemo(() => {
+    const postById = new Map(displayedPosts.map((p) => [p.id, p]));
+    return favoritePostIds
+      .map((id) => postById.get(id) ?? favoritePostSnapshots[id])
+      .filter((p): p is SocialPost => Boolean(p));
+  }, [favoritePostIds, displayedPosts, favoritePostSnapshots]);
+
+  const favoritedNovels = useMemo(() => {
+    return favoriteNovelIds
+      .map((id) =>
+        allReadableNovels.find((n) => n.id === id || n.sourceNovelId === id)
+      )
+      .filter((n): n is Novel => Boolean(n));
+  }, [favoriteNovelIds, allReadableNovels]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1124,6 +1448,14 @@ export default function App() {
     setNovelCommentsMap(targetCache.novelCommentsMap);
     setPosts(loaded.posts);
     setCloudPosts(targetCache.cloudPosts);
+    setCloudPrivatePosts(targetCache.cloudPrivatePosts);
+    setPostLikesByMe(targetCache.postLikesByMe);
+    setPostCommentsMap(targetCache.postCommentsMap);
+    setFavoritePostIds(targetCache.favoritePostIds);
+    setFavoriteNovelIds(targetCache.favoriteNovelIds);
+    setFavoritePostSnapshots(targetCache.favoritePostSnapshots);
+    setPendingChatAttachment(null);
+    setPendingPostAttachment(null);
     setFiles(loaded.files);
     setBookmarks(loaded.bookmarks);
     setNotifications(loaded.notifications);
@@ -1191,12 +1523,20 @@ export default function App() {
     setActiveSlotId(freshSlot);
     setNovels(freshState.novels);
     setPosts(freshState.posts);
+    setPostLikesByMe({});
+    setPostCommentsMap({});
+    setFavoritePostIds([]);
+    setFavoriteNovelIds([]);
+    setFavoritePostSnapshots({});
+    setPendingChatAttachment(null);
+    setPendingPostAttachment(null);
     setFiles(freshState.files);
     setBookmarks(freshState.bookmarks);
     setNotifications(freshState.notifications);
     setMessages(freshState.messages);
     setSettings({ ...freshState.settings, isAuthenticated: false });
     setCloudPosts([]);
+    setCloudPrivatePosts([]);
     setChatThreads([]);
     setRegisteredUsers([]);
     setSelectedChatPeerId(null);
@@ -1855,7 +2195,8 @@ export default function App() {
   const handleAddPost = async (
     content: string,
     category = 'عام',
-    mediaFile?: File | null
+    mediaFile?: File | null,
+    privacy: PostPrivacy = 'public'
   ) => {
     const now = new Date();
     const dateStr = now.toLocaleDateString('en-GB');
@@ -1884,8 +2225,11 @@ export default function App() {
           verified: true,
           content: content.slice(0, 1950),
           category: category.slice(0, 50),
+          privacy,
           likesCount: 0,
+          sharesCount: 0,
           createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
         };
         if (settings.photoUrl && settings.photoUrl.length <= 115000) {
           payload.authorPhoto = settings.photoUrl;
@@ -1906,9 +2250,15 @@ export default function App() {
             payload.hasLocalBlob = true;
           }
         }
-        await setDoc(doc(db, 'posts', postId), payload);
+        const targetRef =
+          privacy === 'only_me'
+            ? doc(db, 'users', auth.currentUser.uid, 'private_posts', postId)
+            : doc(db, 'posts', postId);
+        await setDoc(targetRef, payload);
         showToast(
-          preparedMedia
+          privacy === 'only_me'
+            ? 'تم نشر المنشور في مساحتك الخاصة (أنا فقط)'
+            : preparedMedia
             ? preparedMedia.mediaType === 'video'
               ? 'تم نشر المنشور والفيديو بنجاح'
               : 'تم نشر المنشور والصورة بنجاح'
@@ -1922,11 +2272,14 @@ export default function App() {
 
     const newPost: SocialPost = {
       id: postId,
+      authorId: authUser?.uid,
       author: settings.userName,
       verified: true,
       timestamp: `${dateStr} .. ${timeStr}`,
       content,
       category,
+      privacy,
+      sharesCount: 0,
       mediaType: preparedMedia?.mediaType,
       mediaUrl: preparedMedia?.mediaUrl ?? preparedMedia?.localPreviewUrl,
       mediaPosterUrl: preparedMedia?.mediaPosterUrl,
@@ -1941,52 +2294,455 @@ export default function App() {
     showToast('تم نشر منشورك في المجتمع');
   };
 
-  const handleToggleLike = (postId: string) => {
-    setPosts((prev) =>
+  const handleToggleLike = async (postId: string) => {
+    const target = displayedPosts.find((p) => p.id === postId);
+    const currentlyLiked = Boolean(target?.likedByMe);
+    const nextLiked = !currentlyLiked;
+    const delta = nextLiked ? 1 : -1;
+
+    setPostLikesByMe((prev) => {
+      const next = { ...prev, [postId]: nextLiked };
+      saveOfflineSlotCache(activeSlotId, { postLikesByMe: next });
+      return next;
+    });
+    setCloudPosts((prev) =>
       prev.map((p) =>
         p.id === postId
-          ? {
-              ...p,
-              likedByMe: !p.likedByMe,
-              likes: p.likedByMe ? Math.max(0, p.likes - 1) : p.likes + 1,
-            }
+          ? { ...p, likedByMe: nextLiked, likes: Math.max(0, p.likes + delta) }
           : p
       )
     );
-  };
-
-  const handleAddComment = (postId: string, text: string) => {
+    setCloudPrivatePosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? { ...p, likedByMe: nextLiked, likes: Math.max(0, p.likes + delta) }
+          : p
+      )
+    );
     setPosts((prev) =>
       prev.map((p) =>
         p.id === postId
-          ? {
-              ...p,
-              comments: [
-                ...p.comments,
-                {
-                  id: `c-${Date.now()}`,
-                  author: settings.userName,
-                  verified: true,
-                  timeLabel: 'الآن',
-                  text,
-                },
-              ],
-            }
+          ? { ...p, likedByMe: nextLiked, likes: Math.max(0, p.likes + delta) }
           : p
       )
+    );
+
+    const fbUser = auth.currentUser;
+    const isCloudPost = cloudPosts.some((p) => p.id === postId);
+    const isPrivateCloudPost = cloudPrivatePosts.some((p) => p.id === postId);
+    if (fbUser && isPrivateCloudPost) {
+      try {
+        await updateDoc(doc(db, 'users', fbUser.uid, 'private_posts', postId), {
+          likesCount: increment(delta),
+        });
+      } catch {
+        // Offline persisted
+      }
+    } else if (fbUser && isCloudPost) {
+      try {
+        const batch = writeBatch(db);
+        const likeRef = doc(db, 'posts', postId, 'likes', fbUser.uid);
+        const postRef = doc(db, 'posts', postId);
+        if (nextLiked) {
+          batch.set(likeRef, {
+            uid: fbUser.uid,
+            likedAt: serverTimestamp(),
+          });
+        } else {
+          batch.delete(likeRef);
+        }
+        batch.update(postRef, { likesCount: increment(delta) });
+        await batch.commit();
+      } catch {
+        // Revert optimistic update if Firestore rejects
+        setPostLikesByMe((prev) => {
+          const next = { ...prev, [postId]: currentlyLiked };
+          saveOfflineSlotCache(activeSlotId, { postLikesByMe: next });
+          return next;
+        });
+        setCloudPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId
+              ? {
+                  ...p,
+                  likedByMe: currentlyLiked,
+                  likes: Math.max(0, p.likes - delta),
+                }
+              : p
+          )
+        );
+        showToast('تعذر حفظ الإعجاب الآن — تأكد من الاتصال بالإنترنت');
+      }
+    }
+  };
+
+  const handleAddComment = async (postId: string, text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const commentId = `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const newComment: PostComment = {
+      id: commentId,
+      author: settings.userName || 'عضو',
+      verified: true,
+      timeLabel: 'الآن',
+      text: clean,
+    };
+
+    setPostCommentsMap((prev) => {
+      const existing = prev[postId] ?? displayedPosts.find((p) => p.id === postId)?.comments ?? [];
+      const next = { ...prev, [postId]: [...existing, newComment] };
+      saveOfflineSlotCache(activeSlotId, { postCommentsMap: next });
+      return next;
+    });
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId ? { ...p, comments: [...p.comments, newComment] } : p
+      )
+    );
+
+    const fbUser = auth.currentUser;
+    const isCloudPost = cloudPosts.some((p) => p.id === postId);
+    if (fbUser && isCloudPost) {
+      try {
+        await setDoc(doc(db, 'posts', postId, 'comments', commentId), {
+          authorId: fbUser.uid,
+          authorName: settings.userName.slice(0, 80),
+          verified: true,
+          text: clean.slice(0, 1000),
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Kept locally & queued offline persistence
+      }
+    }
+
+    if (settings.soundAlerts) {
+      playNotificationSound(settings.communitySound, settings.alertVolume);
+    }
+  };
+
+  const handleToggleFavoritePost = async (post: SocialPost) => {
+    const isFav = favoritePostIds.includes(post.id);
+    const nextIds = isFav
+      ? favoritePostIds.filter((id) => id !== post.id)
+      : [post.id, ...favoritePostIds];
+
+    setFavoritePostIds(nextIds);
+    setFavoritePostSnapshots((prev) => {
+      const nextSnaps = { ...prev };
+      if (isFav) {
+        delete nextSnaps[post.id];
+      } else {
+        nextSnaps[post.id] = post;
+      }
+      saveOfflineSlotCache(activeSlotId, {
+        favoritePostIds: nextIds,
+        favoritePostSnapshots: nextSnaps,
+      });
+      return nextSnaps;
+    });
+
+    const fbUser = auth.currentUser;
+    if (fbUser) {
+      const ref = doc(db, 'users', fbUser.uid, 'favorite_posts', post.id);
+      try {
+        if (isFav) {
+          await deleteDoc(ref);
+        } else {
+          await setDoc(ref, {
+            postId: post.id,
+            authorId: post.authorId ?? '',
+            authorName: post.author.slice(0, 80),
+            timestampLabel: post.timestamp.slice(0, 60),
+            contentPreview: post.content.slice(0, 400),
+            category: post.category.slice(0, 50),
+            mediaType: post.mediaType ?? '',
+            likesCount: post.likes,
+            savedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Offline persisted
+      }
+    }
+    showToast(isFav ? 'تمت إزالة المنشور من المفضلة' : 'تم حفظ المنشور في المفضلة');
+  };
+
+  const handleToggleFavoriteNovel = async (novel: Novel) => {
+    const targetId = novel.sourceNovelId || novel.id;
+    const isFav =
+      favoriteNovelIds.includes(targetId) || favoriteNovelIds.includes(novel.id);
+    const nextIds = isFav
+      ? favoriteNovelIds.filter((id) => id !== targetId && id !== novel.id)
+      : [targetId, ...favoriteNovelIds];
+
+    setFavoriteNovelIds(nextIds);
+    saveOfflineSlotCache(activeSlotId, { favoriteNovelIds: nextIds });
+
+    const fbUser = auth.currentUser;
+    if (fbUser) {
+      const ref = doc(db, 'users', fbUser.uid, 'favorite_novels', targetId);
+      try {
+        if (isFav) {
+          await deleteDoc(ref);
+        } else {
+          await setDoc(ref, {
+            novelId: targetId,
+            title: novel.title.slice(0, 120),
+            authorName: novel.author.slice(0, 80),
+            savedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Offline persisted
+      }
+    }
+    showToast(
+      isFav
+        ? `تمت إزالة «${novel.title}» من المفضلة`
+        : `تم حفظ «${novel.title}» في المفضلة`
+    );
+  };
+
+  const handleToggleNotificationRead = (notifId: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === notifId ? { ...n, read: !n.read } : n))
+    );
+  };
+
+  const handleAttachCreativeToPost = (file: File, caption: string) => {
+    setPendingPostAttachment({
+      id: `cr_post_${Date.now()}`,
+      file,
+      kind: file.type.startsWith('video/') ? 'video' : 'image',
+      caption,
+    });
+    if (settings.interfaceLayout === 'cosmic') {
+      setExpandedPanel('social');
+    }
+    showToast('تم إرفاق الإبداع بمحرر المنشورات');
+  };
+
+  const handleAttachCreativeToChat = (
+    file: File,
+    caption: string,
+    peerId?: string
+  ) => {
+    if (peerId) {
+      setSelectedChatPeerId(peerId);
+    }
+    setPendingChatAttachment({
+      id: `cr_chat_${Date.now()}`,
+      file,
+      kind: file.type.startsWith('video/') ? 'video' : 'image',
+      caption,
+      targetPeerId: peerId,
+    });
+    if (settings.interfaceLayout === 'cosmic') {
+      setExpandedPanel('chat');
+    }
+    showToast('تم تجهيز الإبداع للإرسال في المراسلة الخاصة');
+  };
+
+  const handleEditPost = async (
+    postId: string,
+    updates: { content: string; category: string; privacy: PostPrivacy }
+  ) => {
+    const target = displayedPosts.find((p) => p.id === postId);
+    if (!target) return;
+    if (!isPostOwner(target)) {
+      showToast('لا يمكنك تعديل منشور مستخدم آخر');
+      return;
+    }
+
+    const editedAt = Date.now();
+    const cleanContent = updates.content.trim().slice(0, 1950);
+    const cleanCategory = updates.category.trim().slice(0, 50) || 'عام';
+    const nextPrivacy = updates.privacy;
+    const wasPrivate =
+      cloudPrivatePosts.some((p) => p.id === postId) ||
+      target.privacy === 'only_me';
+
+    const applyPatch = (p: SocialPost): SocialPost => ({
+      ...p,
+      content: cleanContent,
+      category: cleanCategory,
+      privacy: nextPrivacy,
+      editedAt,
+    });
+
+    setPosts((prev) => prev.map((p) => (p.id === postId ? applyPatch(p) : p)));
+
+    if (nextPrivacy === 'only_me' && !wasPrivate) {
+      setCloudPosts((prev) => prev.filter((p) => p.id !== postId));
+      setCloudPrivatePosts((prev) => [
+        applyPatch(target),
+        ...prev.filter((p) => p.id !== postId),
+      ]);
+    } else if (nextPrivacy !== 'only_me' && wasPrivate) {
+      setCloudPrivatePosts((prev) => prev.filter((p) => p.id !== postId));
+      setCloudPosts((prev) => [
+        applyPatch(target),
+        ...prev.filter((p) => p.id !== postId),
+      ]);
+    } else if (wasPrivate) {
+      setCloudPrivatePosts((prev) =>
+        prev.map((p) => (p.id === postId ? applyPatch(p) : p))
+      );
+    } else {
+      setCloudPosts((prev) =>
+        prev.map((p) => (p.id === postId ? applyPatch(p) : p))
+      );
+    }
+
+    const fbUser = auth.currentUser;
+    const isCloud =
+      cloudPosts.some((p) => p.id === postId) ||
+      cloudPrivatePosts.some((p) => p.id === postId);
+
+    if (fbUser && isCloud) {
+      try {
+        const publicRef = doc(db, 'posts', postId);
+        const privateRef = doc(
+          db,
+          'users',
+          fbUser.uid,
+          'private_posts',
+          postId
+        );
+
+        if (nextPrivacy === 'only_me' && !wasPrivate) {
+          const snap = await getDoc(publicRef);
+          const base = snap.exists() ? snap.data() : {};
+          await setDoc(privateRef, {
+            ...base,
+            authorId: fbUser.uid,
+            authorName: String(base.authorName || target.author).slice(0, 80),
+            verified: Boolean(base.verified ?? target.verified),
+            content: cleanContent,
+            category: cleanCategory,
+            privacy: 'only_me',
+            likesCount: Number(base.likesCount ?? target.likes ?? 0),
+            sharesCount: Number(base.sharesCount ?? target.sharesCount ?? 0),
+            editedAt,
+            createdAt: base.createdAt ?? serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await deleteDoc(publicRef);
+        } else if (nextPrivacy !== 'only_me' && wasPrivate) {
+          const snap = await getDoc(privateRef);
+          const base = snap.exists() ? snap.data() : {};
+          await setDoc(publicRef, {
+            ...base,
+            authorId: fbUser.uid,
+            authorName: String(base.authorName || target.author).slice(0, 80),
+            verified: Boolean(base.verified ?? target.verified),
+            content: cleanContent,
+            category: cleanCategory,
+            privacy: nextPrivacy,
+            likesCount: Number(base.likesCount ?? target.likes ?? 0),
+            sharesCount: Number(base.sharesCount ?? target.sharesCount ?? 0),
+            editedAt,
+            createdAt: base.createdAt ?? serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await deleteDoc(privateRef);
+        } else {
+          const targetDocRef = nextPrivacy === 'only_me' ? privateRef : publicRef;
+          await updateDoc(targetDocRef, {
+            content: cleanContent,
+            category: cleanCategory,
+            privacy: nextPrivacy,
+            editedAt,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        showToast('تعذر مزامنة التعديل الآن — محفوظ محلياً');
+        return;
+      }
+    }
+
+    showToast('تم حفظ تعديلات المنشور بنجاح');
+  };
+
+  const handleSharePost = async (post: SocialPost) => {
+    const shareText = `${post.author} — عالم عاصم:\n${post.content}`;
+    let sharedNatively = false;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `منشور ${post.author} في عالم عاصم`,
+          text: shareText,
+        });
+        sharedNatively = true;
+      } catch {
+        // Fallback to clipboard copy
+      }
+    }
+    if (!sharedNatively && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(shareText);
+      } catch {
+        // Ignore clipboard denial
+      }
+    }
+
+    const incShare = (p: SocialPost): SocialPost =>
+      p.id === post.id
+        ? { ...p, sharesCount: (p.sharesCount ?? 0) + 1 }
+        : p;
+    setPosts((prev) => prev.map(incShare));
+    setCloudPosts((prev) => prev.map(incShare));
+    setCloudPrivatePosts((prev) => prev.map(incShare));
+
+    const fbUser = auth.currentUser;
+    if (fbUser && cloudPosts.some((p) => p.id === post.id)) {
+      try {
+        await updateDoc(doc(db, 'posts', post.id), {
+          sharesCount: increment(1),
+        });
+      } catch {
+        // Ignore offline/rule errors
+      }
+    }
+    showToast(
+      sharedNatively
+        ? 'تمت مشاركة المنشور بنجاح'
+        : 'تم نسخ محتوى المنشور ومشاركته'
     );
   };
 
   const handleDeletePost = async (postId: string) => {
-    if (auth.currentUser && cloudPosts.some((p) => p.id === postId)) {
-      try {
-        await deleteDoc(doc(db, 'posts', postId));
-      } catch {
-        // Ignore
+    const target = displayedPosts.find((p) => p.id === postId);
+    if (target && !isPostOwner(target)) {
+      showToast('يمكن لصاحب المنشور فقط حذفه');
+      return;
+    }
+    const fbUser = auth.currentUser;
+    if (fbUser) {
+      if (cloudPrivatePosts.some((p) => p.id === postId) || target?.privacy === 'only_me') {
+        try {
+          await deleteDoc(
+            doc(db, 'users', fbUser.uid, 'private_posts', postId)
+          );
+        } catch {
+          // Ignore
+        }
+      }
+      if (cloudPosts.some((p) => p.id === postId)) {
+        try {
+          await deleteDoc(doc(db, 'posts', postId));
+        } catch {
+          // Ignore
+        }
       }
     }
     void deleteLocalMediaBlob(postId);
     setPosts((prev) => prev.filter((p) => p.id !== postId));
+    setCloudPosts((prev) => prev.filter((p) => p.id !== postId));
+    setCloudPrivatePosts((prev) => prev.filter((p) => p.id !== postId));
+    showToast('تم حذف المنشور');
   };
 
   const handleToggleBookmark = (chapterId: string) => {
@@ -2237,6 +2993,16 @@ export default function App() {
       accent: 'purple',
       icon: <Film className="w-5 h-5 text-fuchsia-300" />,
     },
+    vidmate: {
+      title: 'VidMate — البحث والتشغيل وتنزيل الفيديو',
+      accent: 'purple',
+      icon: <Play className="w-5 h-5 text-rose-400" />,
+    },
+    creative: {
+      title: 'قسم الأدوات الإبداعية — الصور والفيديو',
+      accent: 'purple',
+      icon: <Wand2 className="w-5 h-5 text-fuchsia-300" />,
+    },
     chat: {
       title: 'الدردشة الخاصة والمستخدمون المسجلون',
       accent: 'cyan',
@@ -2451,6 +3217,10 @@ export default function App() {
               novels={novels}
               publishedNovels={displayedPublishedNovels}
               savedNovelIds={savedNovelIds}
+              favoritePostIds={favoritePostIds}
+              favoriteNovelIds={favoriteNovelIds}
+              favoritePosts={favoritedPosts}
+              favoriteNovels={favoritedNovels}
               novelComments={activeNovelComments}
               activeNovelId={activeNovelId}
               activeChapterId={activeChapterId}
@@ -2463,8 +3233,25 @@ export default function App() {
               chatThreads={chatThreads}
               selectedChatPeerId={selectedChatPeerId}
               unreadDirectCount={unreadDirectCount}
+              unreadNotifs={unreadNotifs}
               isOnline={isOnline}
               rtc={rtc}
+              pendingChatAttachment={pendingChatAttachment}
+              pendingPostAttachment={pendingPostAttachment}
+              onConsumePendingChatAttachment={() =>
+                setPendingChatAttachment(null)
+              }
+              onConsumePendingPostAttachment={() =>
+                setPendingPostAttachment(null)
+              }
+              onAttachCreativeToPost={handleAttachCreativeToPost}
+              onAttachCreativeToChat={handleAttachCreativeToChat}
+              onToggleFavoritePost={(post) =>
+                void handleToggleFavoritePost(post)
+              }
+              onToggleFavoriteNovel={(novel) =>
+                void handleToggleFavoriteNovel(novel)
+              }
               onSelectChatPeer={setSelectedChatPeerId}
               onStartDirectCall={(peer, type) =>
                 void handleStartDirectCall(peer, type)
@@ -2482,8 +3269,10 @@ export default function App() {
               onOpenFile={(f) => setOpenedFile(f)}
               onCreateNovel={handleCreateNovel}
               onAddPost={handleAddPost}
-              onToggleLike={handleToggleLike}
-              onAddComment={handleAddComment}
+              onEditPost={handleEditPost}
+              onSharePost={(post) => void handleSharePost(post)}
+              onToggleLike={(postId) => void handleToggleLike(postId)}
+              onAddComment={(postId, txt) => void handleAddComment(postId, txt)}
               onDeletePost={handleDeletePost}
               onUploadFile={(f) => void handleUploadMediaFile(f)}
               onDeleteFile={handleDeleteFile}
@@ -2492,6 +3281,7 @@ export default function App() {
                   prev.map((n) => ({ ...n, read: true }))
                 )
               }
+              onToggleNotificationRead={handleToggleNotificationRead}
               onReplyMessage={(msgId, text) => {
                 setMessages((prev) =>
                   prev.map((m) =>
@@ -2528,6 +3318,10 @@ export default function App() {
               novels={novels}
               publishedNovels={displayedPublishedNovels}
               savedNovelIds={savedNovelIds}
+              favoritePostIds={favoritePostIds}
+              favoriteNovelIds={favoriteNovelIds}
+              favoritePosts={favoritedPosts}
+              favoriteNovels={favoritedNovels}
               novelComments={activeNovelComments}
               activeNovelId={activeNovelId}
               activeChapterId={activeChapterId}
@@ -2543,6 +3337,22 @@ export default function App() {
               unreadNotifs={unreadNotifs}
               isOnline={isOnline}
               rtc={rtc}
+              pendingChatAttachment={pendingChatAttachment}
+              pendingPostAttachment={pendingPostAttachment}
+              onConsumePendingChatAttachment={() =>
+                setPendingChatAttachment(null)
+              }
+              onConsumePendingPostAttachment={() =>
+                setPendingPostAttachment(null)
+              }
+              onAttachCreativeToPost={handleAttachCreativeToPost}
+              onAttachCreativeToChat={handleAttachCreativeToChat}
+              onToggleFavoritePost={(post) =>
+                void handleToggleFavoritePost(post)
+              }
+              onToggleFavoriteNovel={(novel) =>
+                void handleToggleFavoriteNovel(novel)
+              }
               onSelectChatPeer={setSelectedChatPeerId}
               onStartDirectCall={(peer, type) =>
                 void handleStartDirectCall(peer, type)
@@ -2560,8 +3370,10 @@ export default function App() {
               onOpenFile={(f) => setOpenedFile(f)}
               onCreateNovel={handleCreateNovel}
               onAddPost={handleAddPost}
-              onToggleLike={handleToggleLike}
-              onAddComment={handleAddComment}
+              onEditPost={handleEditPost}
+              onSharePost={(post) => void handleSharePost(post)}
+              onToggleLike={(postId) => void handleToggleLike(postId)}
+              onAddComment={(postId, txt) => void handleAddComment(postId, txt)}
               onDeletePost={handleDeletePost}
               onUploadFile={(f) => void handleUploadMediaFile(f)}
               onDeleteFile={handleDeleteFile}
@@ -2570,6 +3382,7 @@ export default function App() {
                   prev.map((n) => ({ ...n, read: true }))
                 )
               }
+              onToggleNotificationRead={handleToggleNotificationRead}
               onReplyMessage={(msgId, text) => {
                 setMessages((prev) =>
                   prev.map((m) =>
@@ -2646,8 +3459,30 @@ export default function App() {
                   {accountMenuOpen && (
                     <div
                       dir="rtl"
-                      className="absolute left-0 top-14 z-50 w-64 cosmic-panel cosmic-panel-cyan rounded-2xl p-2.5 space-y-2 shadow-2xl"
+                      className="absolute left-0 top-14 z-50 w-72 cosmic-panel cosmic-panel-cyan rounded-2xl p-3 space-y-2.5 shadow-2xl"
                     >
+                      {/* Lightweight Profile Summary Card */}
+                      <div className="rounded-xl bg-slate-900/90 border border-cyan-400/35 p-2.5 flex items-center gap-2.5">
+                        <UserAvatar
+                          size="md"
+                          withCrown={settings.showCrown !== false}
+                          photoUrl={settings.photoUrl}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-display font-extrabold text-xs text-white truncate">
+                            {settings.userName}
+                          </p>
+                          <p className="text-[11px] text-amber-300 truncate">
+                            {settings.role || 'قارئ وكاتب'}
+                          </p>
+                          {settings.bio && (
+                            <p className="text-[10.5px] text-slate-300 line-clamp-1 mt-0.5">
+                              {settings.bio}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
                       <div className="flex items-center justify-between px-1.5 pb-1 border-b border-white/10">
                         <span className="text-[11px] font-extrabold text-cyan-200">
                           الحسابات والتبديل السريع
@@ -2986,6 +3821,7 @@ export default function App() {
                             novels={novels}
                             publishedNovels={displayedPublishedNovels}
                             savedNovelIds={savedNovelIds}
+                            favoriteNovelIds={favoriteNovelIds}
                             novelComments={activeNovelComments}
                             activeNovelId={activeNovelId}
                             activeChapterId={activeChapterId}
@@ -2998,6 +3834,9 @@ export default function App() {
                             onSaveToLibrary={(n) => void handleSaveNovelToLibrary(n)}
                             onRemoveFromLibrary={(id) =>
                               void handleRemoveFromLibrary(id)
+                            }
+                            onToggleFavoriteNovel={(n) =>
+                              void handleToggleFavoriteNovel(n)
                             }
                             onPublishNovel={handlePublishNovel}
                             onAddNovelComment={handleAddNovelComment}
@@ -3016,10 +3855,38 @@ export default function App() {
                           <SocialPanel
                             posts={displayedPosts}
                             userName={settings.userName}
+                            currentUid={authUser?.uid ?? ''}
                             photoUrl={settings.photoUrl}
+                            favoritePostIds={favoritePostIds}
+                            favoritePosts={favoritedPosts}
+                            favoriteNovels={favoritedNovels}
+                            pendingAttachment={pendingPostAttachment}
+                            onConsumePendingAttachment={() =>
+                              setPendingPostAttachment(null)
+                            }
+                            onOpenCreativeStudio={() =>
+                              openFlyingPanel('creative')
+                            }
+                            onToggleFavoritePost={(post) =>
+                              void handleToggleFavoritePost(post)
+                            }
+                            onToggleFavoriteNovel={(novel) =>
+                              void handleToggleFavoriteNovel(novel)
+                            }
+                            onOpenNovel={(id) => {
+                              handleSelectNovel(id);
+                              openFlyingPanel('novels');
+                            }}
+                            onDownloadNovel={handleDownloadNovel}
                             onAddPost={handleAddPost}
-                            onToggleLike={handleToggleLike}
-                            onAddComment={handleAddComment}
+                            onEditPost={handleEditPost}
+                            onSharePost={(post) => void handleSharePost(post)}
+                            onToggleLike={(postId) =>
+                              void handleToggleLike(postId)
+                            }
+                            onAddComment={(postId, txt) =>
+                              void handleAddComment(postId, txt)
+                            }
                             onDeletePost={handleDeletePost}
                             onExpand={() =>
                               openFlyingPanel('social', socialRef.current)
@@ -3036,6 +3903,7 @@ export default function App() {
                       >
                         <LibraryPanel
                           novels={novels}
+                          favoriteNovelIds={favoriteNovelIds}
                           activeNovelId={activeNovelId}
                           onSelectNovel={handleSelectNovel}
                           onOpenReader={(novelId) => {
@@ -3050,6 +3918,9 @@ export default function App() {
                           }
                           onRemoveFromLibrary={(id) =>
                             void handleRemoveFromLibrary(id)
+                          }
+                          onToggleFavoriteNovel={(n) =>
+                            void handleToggleFavoriteNovel(n)
                           }
                           onCreateNovel={handleCreateNovel}
                           onExpand={() =>
@@ -3092,6 +3963,9 @@ export default function App() {
                           'صور وفيديو',
                           file
                         )
+                      }
+                      onOpenVidMate={() =>
+                        openFlyingPanel('vidmate', videosRef.current)
                       }
                       onExpand={() =>
                         openFlyingPanel('videos', videosRef.current)
@@ -3190,6 +4064,7 @@ export default function App() {
             novels={novels}
             publishedNovels={displayedPublishedNovels}
             savedNovelIds={savedNovelIds}
+            favoriteNovelIds={favoriteNovelIds}
             novelComments={activeNovelComments}
             activeNovelId={activeNovelId}
             activeChapterId={activeChapterId}
@@ -3201,6 +4076,7 @@ export default function App() {
             onDownloadNovel={handleDownloadNovel}
             onSaveToLibrary={(n) => void handleSaveNovelToLibrary(n)}
             onRemoveFromLibrary={(id) => void handleRemoveFromLibrary(id)}
+            onToggleFavoriteNovel={(n) => void handleToggleFavoriteNovel(n)}
             onPublishNovel={handlePublishNovel}
             onAddNovelComment={handleAddNovelComment}
             onUpdateReaderSettings={handleUpdateSettings}
@@ -3213,12 +4089,45 @@ export default function App() {
             expanded
             posts={displayedPosts}
             userName={settings.userName}
+            currentUid={authUser?.uid ?? ''}
             photoUrl={settings.photoUrl}
+            favoritePostIds={favoritePostIds}
+            favoritePosts={favoritedPosts}
+            favoriteNovels={favoritedNovels}
+            pendingAttachment={pendingPostAttachment}
+            onConsumePendingAttachment={() => setPendingPostAttachment(null)}
+            onOpenCreativeStudio={() => setExpandedPanel('creative')}
+            onToggleFavoritePost={(post) =>
+              void handleToggleFavoritePost(post)
+            }
+            onToggleFavoriteNovel={(novel) =>
+              void handleToggleFavoriteNovel(novel)
+            }
+            onOpenNovel={(id) => {
+              handleSelectNovel(id);
+              setExpandedPanel('novels');
+            }}
+            onDownloadNovel={handleDownloadNovel}
             onAddPost={handleAddPost}
-            onToggleLike={handleToggleLike}
-            onAddComment={handleAddComment}
+            onEditPost={handleEditPost}
+            onSharePost={(post) => void handleSharePost(post)}
+            onToggleLike={(postId) => void handleToggleLike(postId)}
+            onAddComment={(postId, txt) => void handleAddComment(postId, txt)}
             onDeletePost={handleDeletePost}
             onExpand={() => {}}
+          />
+        )}
+
+        {expandedPanel === 'creative' && (
+          <CreativeStudioPanel
+            variant="cosmic"
+            registeredUsers={registeredUsers}
+            currentUid={authUser?.uid ?? ''}
+            selectedPeerId={selectedChatPeerId}
+            onAttachToPost={handleAttachCreativeToPost}
+            onAttachToChat={handleAttachCreativeToChat}
+            onSaveToVault={handleUploadMediaFile}
+            onToast={showToast}
           />
         )}
 
@@ -3226,6 +4135,7 @@ export default function App() {
           <LibraryPanel
             expanded
             novels={novels}
+            favoriteNovelIds={favoriteNovelIds}
             activeNovelId={activeNovelId}
             onSelectNovel={handleSelectNovel}
             onOpenReader={(novelId) => {
@@ -3237,6 +4147,7 @@ export default function App() {
             onOpenPdfPicker={() => setPdfPickerOpen(true)}
             onBrowsePublished={() => setExpandedPanel('novels')}
             onRemoveFromLibrary={(id) => void handleRemoveFromLibrary(id)}
+            onToggleFavoriteNovel={(n) => void handleToggleFavoriteNovel(n)}
             onCreateNovel={handleCreateNovel}
             onExpand={() => {}}
           />
@@ -3256,9 +4167,27 @@ export default function App() {
           <MediaGalleryWorkspace
             mode="videos"
             posts={displayedPosts}
+            files={files}
+            variant="cosmic"
             onUploadMediaPost={(caption, file) =>
               handleAddPost(caption, 'صور وفيديو', file)
             }
+            onSaveToVault={handleUploadMediaFile}
+            onAttachToPost={handleAttachCreativeToPost}
+            onAttachToChat={handleAttachCreativeToChat}
+            onToast={showToast}
+          />
+        )}
+
+        {expandedPanel === 'vidmate' && (
+          <VidMateHub
+            posts={displayedPosts}
+            files={files}
+            variant="cosmic"
+            onSaveToVault={handleUploadMediaFile}
+            onAttachToPost={handleAttachCreativeToPost}
+            onAttachToChat={handleAttachCreativeToChat}
+            onToast={showToast}
           />
         )}
 
@@ -3268,6 +4197,8 @@ export default function App() {
             registeredUsers={registeredUsers}
             chatThreads={chatThreads}
             selectedPeerId={selectedChatPeerId}
+            pendingAttachment={pendingChatAttachment}
+            onConsumePendingAttachment={() => setPendingChatAttachment(null)}
             onSelectPeer={setSelectedChatPeerId}
             onStartCall={(peer, type) => void handleStartDirectCall(peer, type)}
             settings={settings}
@@ -3296,9 +4227,11 @@ export default function App() {
             'sidebar',
             'novels',
             'social',
+            'creative',
             'library',
             'photos',
             'videos',
+            'vidmate',
             'chat',
             'settings',
           ].includes(expandedPanel) && (
@@ -3320,6 +4253,7 @@ export default function App() {
                   prev.map((n) => ({ ...n, read: true }))
                 )
               }
+              onToggleNotificationRead={handleToggleNotificationRead}
               onReplyMessage={(msgId, text) => {
                 setMessages((prev) =>
                   prev.map((m) =>

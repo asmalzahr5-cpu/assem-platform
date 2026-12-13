@@ -36,6 +36,8 @@ export interface WebRTCCallController {
   isCaller: boolean;
   muted: boolean;
   camOn: boolean;
+  facingMode: 'user' | 'environment';
+  switchingCamera: boolean;
   callSeconds: number;
   mediaError: string | null;
   localStream: MediaStream | null;
@@ -46,6 +48,7 @@ export interface WebRTCCallController {
   hangUp: () => Promise<void>;
   toggleMute: () => void;
   toggleCamera: () => void;
+  switchCamera: () => Promise<void>;
 }
 
 export function useWebRTCCall(
@@ -60,6 +63,8 @@ export function useWebRTCCall(
   const [isCaller, setIsCaller] = useState(false);
   const [muted, setMuted] = useState(false);
   const [camOn, setCamOn] = useState(true);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [switchingCamera, setSwitchingCamera] = useState(false);
   const [callSeconds, setCallSeconds] = useState(0);
   const [mediaError, setMediaError] = useState<string | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -99,6 +104,8 @@ export function useWebRTCCall(
     setCallStatus('idle');
     setCallSeconds(0);
     setMuted(false);
+    setFacingMode('user');
+    setSwitchingCamera(false);
   }, []);
 
   useEffect(() => {
@@ -147,6 +154,7 @@ export function useWebRTCCall(
           ? {
               width: { ideal: res.width },
               height: { ideal: res.height },
+              facingMode: { ideal: 'user' },
               ...(settings.preferredCamId
                 ? { deviceId: { exact: settings.preferredCamId } }
                 : {}),
@@ -202,9 +210,23 @@ export function useWebRTCCall(
       setRemoteStream(remStream);
 
       pc.ontrack = (event) => {
-        event.streams[0]?.getTracks().forEach((track) => {
-          remStream.addTrack(track);
-        });
+        const pushTrack = (track: MediaStreamTrack) => {
+          if (!remStream.getTracks().some((t) => t.id === track.id)) {
+            remStream.addTrack(track);
+          }
+          track.onunmute = () => {
+            setRemoteStream(new MediaStream(remStream.getTracks()));
+          };
+          track.onended = () => {
+            setRemoteStream(new MediaStream(remStream.getTracks()));
+          };
+        };
+
+        if (event.streams && event.streams.length > 0) {
+          event.streams[0].getTracks().forEach(pushTrack);
+        } else if (event.track) {
+          pushTrack(event.track);
+        }
         setRemoteStream(new MediaStream(remStream.getTracks()));
       };
 
@@ -492,12 +514,114 @@ export function useWebRTCCall(
     });
   }, []);
 
+  const switchCamera = useCallback(async () => {
+    if (switchingCamera || !navigator.mediaDevices?.getUserMedia) return;
+    const nextMode: 'user' | 'environment' =
+      facingMode === 'user' ? 'environment' : 'user';
+    setSwitchingCamera(true);
+    setMediaError(null);
+
+    const replaceVideoTrackInCall = async (newTrack: MediaStreamTrack) => {
+      newTrack.enabled = camOn;
+      const currentStream = localStreamRef.current;
+      if (currentStream) {
+        currentStream.getVideoTracks().forEach((oldTrack) => {
+          oldTrack.stop();
+          currentStream.removeTrack(oldTrack);
+        });
+        currentStream.addTrack(newTrack);
+        const refreshed = new MediaStream(currentStream.getTracks());
+        localStreamRef.current = refreshed;
+        setLocalStream(refreshed);
+      } else {
+        const created = new MediaStream([newTrack]);
+        localStreamRef.current = created;
+        setLocalStream(created);
+      }
+
+      const pc = pcRef.current;
+      if (pc) {
+        const videoSender = pc
+          .getSenders()
+          .find((s) => s.track?.kind === 'video');
+        if (videoSender) {
+          await videoSender.replaceTrack(newTrack);
+        } else if (localStreamRef.current) {
+          pc.addTrack(newTrack, localStreamRef.current);
+        }
+      }
+    };
+
+    try {
+      const resMap = {
+        low: { width: 640, height: 360 },
+        medium: { width: 1280, height: 720 },
+        high: { width: 1920, height: 1080 },
+      };
+      const res = resMap[settings.videoQuality] ?? resMap.high;
+
+      const freshStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { exact: nextMode },
+          width: { ideal: res.width },
+          height: { ideal: res.height },
+        },
+        audio: false,
+      });
+      const newTrack = freshStream.getVideoTracks()[0];
+      if (newTrack) {
+        await replaceVideoTrackInCall(newTrack);
+        setFacingMode(nextMode);
+        onToast(
+          nextMode === 'environment'
+            ? 'تم التبديل إلى الكاميرا الخلفية'
+            : 'تم التبديل إلى الكاميرا الأمامية'
+        );
+      }
+    } catch {
+      // Fallback: try cycling available videoinput devices (works across laptops & mobile webviews)
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const cams = devices.filter((d) => d.kind === 'videoinput');
+        if (cams.length > 1) {
+          const activeDeviceId = localStreamRef.current
+            ?.getVideoTracks()[0]
+            ?.getSettings().deviceId;
+          const idx = cams.findIndex((c) => c.deviceId === activeDeviceId);
+          const targetCam = cams[(idx + 1) % cams.length];
+          const altStream = await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: targetCam.deviceId } },
+            audio: false,
+          });
+          const altTrack = altStream.getVideoTracks()[0];
+          if (altTrack) {
+            await replaceVideoTrackInCall(altTrack);
+            setFacingMode(nextMode);
+            onToast(
+              nextMode === 'environment'
+                ? 'تم التبديل إلى الكاميرا الخلفية'
+                : 'تم التبديل إلى الكاميرا الأمامية'
+            );
+            return;
+          }
+        }
+        onToast('يوجد كاميرا واحدة متصلة فقط أو تعذر التبديل');
+      } catch {
+        onToast('تعذر تبديل الكاميرا — تأكد من أذونات الجهاز');
+      }
+    } finally {
+      setSwitchingCamera(false);
+    }
+  }, [camOn, facingMode, onToast, settings.videoQuality, switchingCamera]);
+
   return {
     activeCall,
     callStatus,
     isCaller,
     muted,
     camOn,
+    facingMode,
+    switchingCamera,
     callSeconds,
     mediaError,
     localStream,
@@ -508,5 +632,6 @@ export function useWebRTCCall(
     hangUp,
     toggleMute,
     toggleCamera,
+    switchCamera,
   };
 }

@@ -21,6 +21,8 @@ import {
   WifiOff,
   Crown,
   Sparkles,
+  X,
+  Plus,
 } from 'lucide-react';
 import {
   RecaptchaVerifier,
@@ -68,6 +70,45 @@ interface LoginScreenProps {
 }
 
 type Step = 'auth' | 'phone-otp' | 'email-verify' | 'profile';
+
+interface CachedGoogleAccount {
+  uid?: string;
+  email: string;
+  displayName: string;
+  photoUrl?: string;
+  slotId?: string;
+  lastUsedAt: number;
+}
+
+const GOOGLE_ACCOUNTS_CACHE_KEY = 'assem_google_accounts_v1';
+
+function loadCachedGoogleAccounts(): CachedGoogleAccount[] {
+  try {
+    const raw = localStorage.getItem(GOOGLE_ACCOUNTS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CachedGoogleAccount =>
+        Boolean(item) && typeof item.email === 'string' && item.email.includes('@')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedGoogleAccount(entry: CachedGoogleAccount): CachedGoogleAccount[] {
+  const existing = loadCachedGoogleAccounts().filter(
+    (a) => a.email.toLowerCase() !== entry.email.toLowerCase()
+  );
+  const next = [entry, ...existing].slice(0, 8);
+  try {
+    localStorage.setItem(GOOGLE_ACCOUNTS_CACHE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+  return next;
+}
 
 function mapFirebaseError(err: unknown): string {
   const code =
@@ -172,8 +213,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const otpRefs = useRef<(HTMLInputElement | null)[]>([]);
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
 
-  // Authenticated Firebase User
+  // Authenticated Firebase User & In-App Google Account Chooser Popup
   const [authedUser, setAuthedUser] = useState<FirebaseUser | null>(null);
+  const [googlePickerOpen, setGooglePickerOpen] = useState(false);
+  const [cachedGoogleAccounts, setCachedGoogleAccounts] = useState<
+    CachedGoogleAccount[]
+  >(() => loadCachedGoogleAccounts());
 
   // Profile Setup State (Step 3)
   const [userName, setUserName] = useState(initialName || 'عاصم');
@@ -469,11 +514,72 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     }
   };
 
-  const handleGoogleLogin = async () => {
+  const availableGoogleAccounts = React.useMemo(() => {
+    const map = new Map<string, CachedGoogleAccount>();
+    const addOrMerge = (item: CachedGoogleAccount) => {
+      const key = item.email.trim().toLowerCase();
+      if (!key || !key.includes('@')) return;
+      const prev = map.get(key);
+      map.set(key, {
+        ...prev,
+        ...item,
+        slotId: item.slotId || prev?.slotId,
+        photoUrl: item.photoUrl || prev?.photoUrl,
+        lastUsedAt: Math.max(item.lastUsedAt, prev?.lastUsedAt ?? 0),
+      });
+    };
+
+    cachedGoogleAccounts.forEach(addOrMerge);
+
+    savedAccounts.forEach((acc) => {
+      if (acc.contactType === 'email' && acc.contactValue.includes('@')) {
+        addOrMerge({
+          uid: acc.uid,
+          email: acc.contactValue,
+          displayName: acc.displayName,
+          photoUrl: acc.photoUrl,
+          slotId: acc.slotId,
+          lastUsedAt: acc.lastUsedAt || Date.now(),
+        });
+      }
+    });
+
+    const cur = auth.currentUser;
+    if (cur?.email) {
+      addOrMerge({
+        uid: cur.uid,
+        email: cur.email,
+        displayName: cur.displayName || cur.email.split('@')[0],
+        photoUrl: cur.photoURL ?? undefined,
+        lastUsedAt: Date.now(),
+      });
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+  }, [cachedGoogleAccounts, savedAccounts]);
+
+  const handleGoogleLogin = async (loginHintEmail?: string) => {
     setLoading(true);
     setErrorMsg(null);
     try {
+      googleProvider.setCustomParameters(
+        loginHintEmail
+          ? { login_hint: loginHintEmail, prompt: 'select_account' }
+          : { prompt: 'select_account' }
+      );
       const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user.email) {
+        const updated = saveCachedGoogleAccount({
+          uid: cred.user.uid,
+          email: cred.user.email,
+          displayName:
+            cred.user.displayName || cred.user.email.split('@')[0] || 'مستخدم Google',
+          photoUrl: cred.user.photoURL ?? undefined,
+          lastUsedAt: Date.now(),
+        });
+        setCachedGoogleAccounts(updated);
+      }
+      setGooglePickerOpen(false);
       await hydrateExistingProfileOrProceed(
         cred.user,
         'email',
@@ -976,14 +1082,22 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
               <button
                 type="button"
-                disabled={loading || !isOnline}
-                onClick={handleGoogleLogin}
-                className="w-full py-2.5 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/50 text-white font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all disabled:opacity-50"
+                disabled={loading}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setGooglePickerOpen(true);
+                }}
+                className="w-full py-2.5 rounded-2xl bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/50 hover:border-amber-300/75 text-white font-display font-bold text-xs sm:text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-all disabled:opacity-50"
               >
                 <span className="w-5 h-5 rounded-full bg-white text-slate-950 font-black text-xs flex items-center justify-center">
                   G
                 </span>
                 <span>الدخول المباشر بحساب Google</span>
+                {availableGoogleAccounts.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/45 text-[10px] text-cyan-200 tabular-nums">
+                    {availableGoogleAccounts.length}
+                  </span>
+                )}
               </button>
 
               {savedAccounts.length > 0 && onSwitchSavedAccount && (
@@ -1331,6 +1445,142 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           )}
         </AnimatePresence>
       </motion.div>
+
+      {/* In-App Google Accounts Picker Popup Modal */}
+      <AnimatePresence>
+        {googlePickerOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4"
+            onClick={() => !loading && setGooglePickerOpen(false)}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 14 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 10 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-label="اختيار حساب Google"
+              className="w-full max-w-md cosmic-panel cosmic-panel-cyan rounded-3xl p-5 space-y-4 shadow-[0_28px_80px_rgba(0,0,0,0.9)]"
+            >
+              <div className="flex items-center justify-between gap-3 pb-3 border-b border-cyan-400/25">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-10 h-10 rounded-2xl bg-white text-slate-950 font-black text-lg flex items-center justify-center shadow shrink-0">
+                    G
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display font-black text-base text-white truncate">
+                      اختر حساب Google للدخول
+                    </h3>
+                    <p className="text-[11px] text-sky-200/80 truncate">
+                      اختر من حساباتك المتاحة داخل التطبيق مباشرة
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => setGooglePickerOpen(false)}
+                  aria-label="إغلاق نافذة حسابات قوقل"
+                  className="w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-rose-500/25 border border-white/15 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {errorMsg && (
+                <p className="text-xs text-rose-200 bg-rose-950/75 border border-rose-400/50 rounded-xl px-3 py-2 leading-relaxed">
+                  {errorMsg}
+                </p>
+              )}
+
+              <div className="space-y-2 max-h-64 overflow-y-auto cosmic-scroll">
+                {availableGoogleAccounts.length === 0 ? (
+                  <div className="rounded-2xl bg-slate-950/75 border border-dashed border-cyan-400/35 p-5 text-center space-y-1.5">
+                    <p className="font-display font-bold text-xs text-cyan-100">
+                      لا توجد حسابات Google محفوظة على هذا الجهاز بعد
+                    </p>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      اضغط على «اختيار أو إضافة حساب Google» أدناه لتظهر جميع حساباتك المسجلة هنا مستقبلاً بنقرة واحدة.
+                    </p>
+                  </div>
+                ) : (
+                  availableGoogleAccounts.map((acc) => (
+                    <button
+                      key={acc.email}
+                      type="button"
+                      disabled={loading || (!isOnline && !acc.slotId)}
+                      onClick={() => {
+                        if (acc.slotId && onSwitchSavedAccount) {
+                          setGooglePickerOpen(false);
+                          onSwitchSavedAccount(acc.slotId);
+                          return;
+                        }
+                        void handleGoogleLogin(acc.email);
+                      }}
+                      className="w-full flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-950/85 hover:bg-cyan-500/20 border-2 border-cyan-400/35 hover:border-amber-300/80 text-right transition-all cursor-pointer disabled:opacity-50"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <UserAvatar
+                          size="sm"
+                          withCrown
+                          photoUrl={acc.photoUrl}
+                        />
+                        <div className="min-w-0">
+                          <p className="font-display font-extrabold text-xs sm:text-sm text-white truncate">
+                            {acc.displayName}
+                          </p>
+                          <p
+                            dir="ltr"
+                            className="text-[11px] text-sky-300/90 truncate"
+                          >
+                            {acc.email}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-xl bg-cyan-500/20 border border-cyan-400/45 text-[11px] font-bold text-cyan-100 shrink-0">
+                        {loading
+                          ? 'جاري...'
+                          : acc.slotId
+                          ? 'دخول فوري'
+                          : 'اختيار'}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-white/10 space-y-2">
+                <button
+                  type="button"
+                  disabled={loading || !isOnline}
+                  onClick={() => void handleGoogleLogin()}
+                  className="shimmer-sweep w-full py-2.5 rounded-2xl bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-500 text-slate-950 font-display font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-[0_4px_0_rgba(12,74,110,0.95)] cursor-pointer disabled:opacity-50"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>
+                    {loading
+                      ? 'جاري فتح قائمة حسابات Google...'
+                      : 'اختيار أو إضافة حساب Google آخر'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => setGooglePickerOpen(false)}
+                  className="w-full py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs font-bold text-slate-300 cursor-pointer"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

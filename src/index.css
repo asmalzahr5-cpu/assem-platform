@@ -1,4 +1,5 @@
-@import "tailwindcss";
+@import "tailwindcss/theme";
+@import "tailwindcss/utilities";
 
 @layer base {
   :root {
@@ -23,6 +24,7 @@
   }
 }
 
+@layer components {
 /* Cosmic 3D Perspective Stage */
 .cosmic-perspective {
   perspective: 1120px;
@@ -67,7 +69,6 @@
     radial-gradient(circle at 12% 10%, rgba(56, 189, 248, 0.16) 0%, transparent 42%),
     radial-gradient(circle at 88% 90%, rgba(168, 85, 247, 0.18) 0%, transparent 48%),
     linear-gradient(155deg, rgba(14, 26, 78, 0.96) 0%, rgba(24, 14, 70, 0.97) 52%, rgba(6, 13, 44, 0.98) 100%);
-  contain: layout style;
 }
 
 .cosmic-panel-cyan {
@@ -260,3 +261,5 @@
   }
 }
 
+
+}

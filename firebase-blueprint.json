@@ -98,7 +98,7 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Persistent private chat message with real sent/delivered/read delivery tracking.",
+      "description": "Persistent private chat message supporting text, compressed images, voice notes, quoted replies, and delivery tracking.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -106,7 +106,12 @@
         "senderId": { "type": "string", "maxLength": 128 },
         "recipientId": { "type": "string", "maxLength": 128 },
         "senderName": { "type": "string", "maxLength": 80 },
-        "text": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "text": { "type": "string", "maxLength": 4000 },
+        "messageType": { "type": "string", "enum": ["text", "image", "audio", "video"] },
+        "mediaDataUrl": { "type": "string", "maxLength": 650000 },
+        "mediaName": { "type": "string", "maxLength": 180 },
+        "audioDurationSec": { "type": "number" },
+        "replyTo": { "type": "object" },
         "status": { "type": "string", "enum": ["sent", "delivered", "read"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "deliveredAt": { "type": "string", "format": "date-time" },
@@ -153,7 +158,7 @@
     },
     "SocialPost": {
       "title": "SocialPost",
-      "description": "Community post shared inside the platform.",
+      "description": "Community post shared inside the platform with owner-controlled privacy.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string", "maxLength": 128 },
@@ -162,13 +167,17 @@
         "verified": { "type": "boolean" },
         "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
         "category": { "type": "string", "maxLength": 60 },
+        "privacy": { "type": "string", "enum": ["public", "friends", "only_me"] },
         "mediaType": { "type": "string", "enum": ["image", "video"] },
         "mediaUrl": { "type": "string", "maxLength": 650000 },
         "mediaPosterUrl": { "type": "string", "maxLength": 140000 },
         "mediaName": { "type": "string", "maxLength": 180 },
         "hasLocalBlob": { "type": "boolean" },
         "likesCount": { "type": "number" },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "sharesCount": { "type": "number" },
+        "editedAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "verified", "content", "category", "likesCount", "createdAt"]
     },
@@ -276,6 +285,34 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "name", "fileType", "sizeLabel", "createdAt"]
+    },
+    "FavoritePost": {
+      "title": "FavoritePost",
+      "description": "Community post bookmarked in user favorites.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "postId": { "type": "string", "maxLength": 128 },
+        "author": { "type": "string", "maxLength": 80 },
+        "content": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "maxLength": 60 },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mediaUrl": { "type": "string", "maxLength": 650000 },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "postId", "savedAt"]
+    },
+    "FavoriteNovel": {
+      "title": "FavoriteNovel",
+      "description": "Novel bookmarked in user favorites.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "novelId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "novelId", "savedAt"]
     }
   },
   "firestore": {
@@ -313,7 +350,11 @@
     },
     "/posts/{postId}": {
       "schema": { "$ref": "#/entities/SocialPost" },
-      "description": "Public community social posts."
+      "description": "Public and friends-shared community social posts."
+    },
+    "/users/{userId}/private_posts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Owner-only ('only_me') private posts readable and writable strictly by the owning user."
     },
     "/posts/{postId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/PostComment" },
@@ -334,6 +375,14 @@
     "/users/{userId}/saved_novels/{novelId}": {
       "schema": { "$ref": "#/entities/SavedLibraryNovel" },
       "description": "Novels explicitly saved by the user into their personal Library."
+    },
+    "/users/{userId}/favorite_posts/{postId}": {
+      "schema": { "$ref": "#/entities/FavoritePost" },
+      "description": "Posts saved into the user's Favorites tab."
+    },
+    "/users/{userId}/favorite_novels/{novelId}": {
+      "schema": { "$ref": "#/entities/FavoriteNovel" },
+      "description": "Novels saved into the user's Favorites tab."
     },
     "/users/{userId}/novels/{novelId}": {
       "schema": { "$ref": "#/entities/UserNovel" },

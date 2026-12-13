@@ -5,6 +5,8 @@ export type PanelId =
   | 'library'
   | 'photos'
   | 'videos'
+  | 'vidmate'
+  | 'creative'
   | 'chat'
   | 'files'
   | 'settings'
@@ -14,6 +16,8 @@ export type PanelId =
   | 'support'
   | 'notifications'
   | 'messages';
+
+export type PostPrivacy = 'public' | 'friends' | 'only_me';
 
 export type InterfaceLayout = 'cosmic' | 'whatsapp' | 'facebook';
 
@@ -101,6 +105,9 @@ export interface SocialPost {
   timestamp: string;
   content: string;
   category: string;
+  privacy?: PostPrivacy;
+  editedAt?: number;
+  sharesCount?: number;
   mediaType?: 'image' | 'video';
   mediaUrl?: string;
   mediaPosterUrl?: string;
@@ -189,6 +196,25 @@ export interface DirectChatThread {
   updatedAtMs: number;
 }
 
+export type ChatMessageType = 'text' | 'image' | 'audio' | 'video';
+
+export interface CreativeAttachmentPayload {
+  id: string;
+  file: File;
+  kind: 'image' | 'video';
+  caption: string;
+  previewUrl?: string;
+  targetPeerId?: string;
+}
+
+export interface DirectChatReplyRef {
+  messageId: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  messageType?: ChatMessageType;
+}
+
 export interface DirectChatMessage {
   id: string;
   chatId: string;
@@ -196,6 +222,11 @@ export interface DirectChatMessage {
   recipientId: string;
   senderName: string;
   text: string;
+  messageType?: ChatMessageType;
+  mediaDataUrl?: string;
+  mediaName?: string;
+  audioDurationSec?: number;
+  replyTo?: DirectChatReplyRef;
   status: MessageStatus;
   createdAtMs: number;
   deliveredAtMs?: number;
