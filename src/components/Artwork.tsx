@@ -110,6 +110,142 @@ export const AssemLogo3D: React.FC = () => {
   );
 };
 
+interface AssemEmblemA3DProps {
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+  shape?: 'rounded' | 'circle';
+  flashPulse?: boolean;
+  className?: string;
+}
+
+export const AssemEmblemA3D: React.FC<AssemEmblemA3DProps> = ({
+  size = 'sm',
+  shape = 'rounded',
+  flashPulse = false,
+  className = '',
+}) => {
+  const uid = React.useId().replace(/:/g, '');
+  const radiusCls =
+    shape === 'circle'
+      ? 'rounded-full'
+      : size === 'xl'
+      ? 'rounded-3xl'
+      : size === 'lg'
+      ? 'rounded-2xl'
+      : size === 'xs'
+      ? 'rounded-lg'
+      : 'rounded-xl';
+
+  const boxCls =
+    size === 'xl'
+      ? `w-20 h-20 sm:w-24 sm:h-24 ${radiusCls}`
+      : size === 'lg'
+      ? `w-14 h-14 ${radiusCls}`
+      : size === 'md'
+      ? `w-11 h-11 ${radiusCls}`
+      : size === 'xs'
+      ? `w-6 h-6 ${radiusCls}`
+      : `w-10 h-10 sm:w-11 sm:h-11 ${radiusCls}`;
+
+  return (
+    <span
+      className={`relative inline-flex items-center justify-center shrink-0 select-none ${
+        flashPulse ? 'assem-flash-aura' : ''
+      } ${boxCls} ${className}`}
+      style={{
+        background:
+          'radial-gradient(circle at 30% 20%, rgba(34,211,238,0.42), rgba(126,34,206,0.92) 55%, rgba(8,14,42,0.98) 100%)',
+        boxShadow: flashPulse
+          ? undefined
+          : '0 3px 0 rgba(14,116,144,0.95), 0 6px 0 rgba(15,23,42,0.92), 0 0 22px rgba(34,211,238,0.68), 0 0 12px rgba(217,70,239,0.52), inset 0 1.5px 2px rgba(224,242,254,0.65)',
+        border: '2px solid rgba(103, 232, 249, 0.92)',
+      }}
+      aria-label="شعار عاصم 𝓐"
+    >
+      {/* 3D Extruded Calligraphic "𝓐" SVG matching exact mathematical script letter */}
+      <svg
+        viewBox="0 0 100 100"
+        className="w-[86%] h-[86%] overflow-visible drop-shadow-[0_0_12px_rgba(34,211,238,0.92)]"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={`aFace-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="28%" stopColor="#67e8f9" />
+            <stop offset="65%" stopColor="#e879f9" />
+            <stop offset="100%" stopColor="#fde047" />
+          </linearGradient>
+          <linearGradient id={`aEdge-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#a5f3fc" />
+            <stop offset="50%" stopColor="#f0abfc" />
+            <stop offset="100%" stopColor="#fbbf24" />
+          </linearGradient>
+        </defs>
+
+        {/* Deep 3D Extrusion Layers */}
+        {[6.5, 4.8, 3.2, 1.6].map((off, idx) => (
+          <g key={off} transform={`translate(${off * 0.45}, ${off})`}>
+            <path
+              d="M17 77 C11 76 11 66 20 65 C25 65 26 70 22 73 C28 73 35 62 43 44 C51 26 59 14 66 13 C70 13 72 17 71 27 L67 66 C66.5 72 68 74 73 74 C78 74 83 71 86 67"
+              fill="none"
+              stroke={idx < 2 ? '#04091e' : '#3b0764'}
+              strokeWidth="10"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M34 56 C46 53 60 52 72 52"
+              fill="none"
+              stroke={idx < 2 ? '#04091e' : '#0369a1'}
+              strokeWidth="8.5"
+              strokeLinecap="round"
+            />
+          </g>
+        ))}
+
+        {/* Radiant Neon Outer Aura */}
+        <path
+          d="M17 77 C11 76 11 66 20 65 C25 65 26 70 22 73 C28 73 35 62 43 44 C51 26 59 14 66 13 C70 13 72 17 71 27 L67 66 C66.5 72 68 74 73 74 C78 74 83 71 86 67"
+          fill="none"
+          stroke={`url(#aEdge-${uid})`}
+          strokeWidth="11.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity="0.55"
+        />
+        <path
+          d="M34 56 C46 53 60 52 72 52"
+          fill="none"
+          stroke={`url(#aEdge-${uid})`}
+          strokeWidth="9.5"
+          strokeLinecap="round"
+          opacity="0.55"
+        />
+
+        {/* Primary Illuminated Chrome-Neon "𝓐" Strokes */}
+        <path
+          d="M17 77 C11 76 11 66 20 65 C25 65 26 70 22 73 C28 73 35 62 43 44 C51 26 59 14 66 13 C70 13 72 17 71 27 L67 66 C66.5 72 68 74 73 74 C78 74 83 71 86 67"
+          fill="none"
+          stroke={`url(#aFace-${uid})`}
+          strokeWidth="7.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M34 56 C46 53 60 52 72 52"
+          fill="none"
+          stroke={`url(#aFace-${uid})`}
+          strokeWidth="6.2"
+          strokeLinecap="round"
+        />
+
+        {/* Specular Highlight Glint */}
+        <circle cx="65" cy="15" r="2.6" fill="#ffffff" />
+        <circle cx="20" cy="67" r="2" fill="#fef08a" />
+      </svg>
+    </span>
+  );
+};
+
 interface UserAvatarProps {
   size?: 'sm' | 'md' | 'lg';
   withCrown?: boolean;
@@ -121,6 +257,12 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   withCrown = false,
   photoUrl,
 }) => {
+  const [imgFailed, setImgFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setImgFailed(false);
+  }, [photoUrl]);
+
   const dim =
     size === 'lg' ? 'w-16 h-16' : size === 'md' ? 'w-12 h-12' : 'w-11 h-11';
 
@@ -148,15 +290,16 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
       )}
       <div className="w-full h-full rounded-full p-[2.5px] bg-gradient-to-tr from-cyan-400 via-purple-400 to-amber-300 shadow-[0_0_18px_rgba(56,189,248,0.7)]">
         <div className="w-full h-full rounded-full overflow-hidden bg-slate-950 flex items-center justify-center">
-          {photoUrl ? (
+          {photoUrl && !imgFailed ? (
             <img
               src={photoUrl}
               alt="الصورة الشخصية"
               referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
               className="w-full h-full object-cover"
             />
           ) : (
-            <svg viewBox="0 0 80 80" className="w-full h-full" aria-label="صورة عاصم">
+            <svg viewBox="0 0 80 80" className="w-full h-full" aria-label="صورة المستخدم">
               <defs>
                 <linearGradient id="avBg" x1="0" y1="0" x2="1" y2="1">
                   <stop offset="0%" stopColor="#1e1b4b" />

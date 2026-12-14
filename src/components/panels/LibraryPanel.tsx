@@ -101,7 +101,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept="application/pdf,.pdf,.txt,.md,.json"
+          accept="*/*,.pdf,.doc,.docx,.epub,.txt,.rtf,.odt,.xlsx,.xls,.pptx,.ppt,.csv,.md,.json,image/*,video/*,audio/*"
           onChange={handleFileChange}
           className="hidden"
         />
@@ -119,9 +119,9 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
 
-        <div className="grid grid-cols-12 items-center gap-3">
+        <div className="grid grid-cols-12 items-center gap-3 min-w-0">
           {/* Right Side Info & 2x2 Action Buttons (Right in RTL) */}
-          <div className="col-span-5 flex flex-col items-start text-right space-y-2">
+          <div className="col-span-5 min-w-0 flex flex-col items-start text-right space-y-2">
             <div className="flex items-center gap-2">
               <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500/30 via-purple-500/30 to-cyan-500/30 border border-amber-300/60 flex items-center justify-center shadow-[0_0_16px_rgba(251,191,36,0.38)] shrink-0">
                 <Library className="w-5 h-5 text-amber-300" />
@@ -171,7 +171,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                 className="btn-3d-cyan flex items-center justify-center gap-1 px-2 py-1.5 rounded-full bg-slate-900/95 hover:bg-cyan-500/20 border-2 border-cyan-400/75 text-cyan-100 font-display font-semibold text-[10.5px] cursor-pointer transition-colors whitespace-nowrap"
               >
                 <FilePlus2 className="w-3 h-3 text-cyan-300 shrink-0" />
-                <span className="truncate">رفع ملف PDF</span>
+                <span className="truncate">رفع مستندات</span>
               </button>
 
               <button
@@ -195,7 +195,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
           </div>
 
           {/* Left/Center 3D Open Glowing Book + 3 Standing Book Covers */}
-          <div className="col-span-7 relative flex items-center justify-center py-0.5">
+          <div className="col-span-7 min-w-0 overflow-hidden relative flex items-center justify-center py-0.5">
             <button
               type="button"
               onClick={(e) => {
@@ -210,9 +210,9 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
               <ChevronRight className="w-5 h-5" />
             </button>
 
-            <div className="relative flex flex-col items-center justify-end px-1">
+            <div className="relative flex flex-col items-center justify-end px-1 min-w-0">
               {/* 3 Standing Books Above the Open Illuminated Book */}
-              <div className="flex items-end justify-center gap-2 z-10 -mb-4">
+              <div className="flex items-end justify-center gap-1.5 z-10 -mb-3">
                 {visibleShelfNovels.map((book, idx) => {
                   const isSelected = book.id === selectedNovel.id;
                   const tiltClass =
@@ -220,7 +220,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                       ? 'rotate-[-4deg]'
                       : idx === 2
                       ? 'rotate-[4deg]'
-                      : '-translate-y-1.5 scale-105';
+                      : '-translate-y-1 scale-105';
                   return (
                     <button
                       key={book.id}
@@ -233,7 +233,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
                         e.stopPropagation();
                         onOpenReader(book.id);
                       }}
-                      className={`relative w-[68px] aspect-[180/250] transition-all duration-300 cursor-pointer ${tiltClass} ${
+                      className={`relative w-[54px] aspect-[180/250] transition-all duration-300 cursor-pointer ${tiltClass} ${
                         isSelected
                           ? 'ring-2 ring-amber-300 scale-105 shadow-[0_0_24px_rgba(251,191,36,0.65)]'
                           : 'opacity-90 hover:opacity-100 hover:-translate-y-1.5'
@@ -250,7 +250,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
               </div>
 
               {/* Open Glowing Base Book */}
-              <div className="w-full max-w-[235px] z-0">
+              <div className="w-full max-w-[190px] z-0">
                 <OpenGlowingBook />
               </div>
             </div>
@@ -295,7 +295,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="application/pdf,.pdf,.txt,.md,.json"
+        accept="*/*,.pdf,.doc,.docx,.epub,.txt,.rtf,.odt,.xlsx,.xls,.pptx,.ppt,.csv,.md,.json,image/*,video/*,audio/*"
         onChange={handleFileChange}
         className="hidden"
       />
@@ -307,7 +307,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
             مكتبة عاصم زاهر الرقمية
           </h3>
           <p className="text-xs text-sky-200/80">
-            استعرض الروايات، اقرأ الفصول، أو استورد ملفات PDF والكتب مباشرة من جهازك
+            استعرض الروايات، اقرأ الفصول، أو استورد جميع أنواع المستندات والكتب (PDF, Word, EPUB, TXT) من جهازك
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -330,7 +330,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
             className="flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-400/60 hover:bg-rose-500/35 text-rose-100 text-xs font-bold cursor-pointer"
           >
             <FilePlus2 className="w-4 h-4 text-rose-300" />
-            <span>رفع ملف PDF من الجهاز</span>
+            <span>رفع مستند أو كتاب من الجهاز</span>
           </button>
 
           <button

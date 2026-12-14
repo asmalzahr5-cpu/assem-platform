@@ -8,8 +8,6 @@ import {
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
-  persistentLocalCache,
-  persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -25,6 +23,38 @@ interface SlotBundle {
 
 const slotCache = new Map<string, SlotBundle>();
 
+// Proactively clear any legacy Firestore IndexedDB stores from prior sessions
+// so stale Watch target metadata can never trigger FIRESTORE INTERNAL ASSERTION (ca9/b815).
+// Only targets databases starting with "firestore/" — preserves app media/PDF stores.
+function cleanupLegacyFirestoreIndexedDb(): void {
+  try {
+    if (typeof window === 'undefined' || !('indexedDB' in window)) return;
+    const idb = window.indexedDB as IDBFactory & {
+      databases?: () => Promise<Array<{ name?: string }>>;
+    };
+    if (typeof idb.databases === 'function') {
+      void idb
+        .databases()
+        .then((dbs) => {
+          dbs.forEach((entry) => {
+            if (entry.name && entry.name.startsWith('firestore/')) {
+              try {
+                idb.deleteDatabase(entry.name);
+              } catch {
+                // Ignore locked/transient store
+              }
+            }
+          });
+        })
+        .catch(() => {});
+    }
+  } catch {
+    // Ignore environments without indexedDB.databases()
+  }
+}
+
+cleanupLegacyFirestoreIndexedDb();
+
 function readInitialSlotId(): string {
   try {
     const saved = localStorage.getItem(ACTIVE_SLOT_STORAGE_KEY);
@@ -35,37 +65,19 @@ function readInitialSlotId(): string {
   return DEFAULT_FIREBASE_SLOT;
 }
 
-function createPersistentDb(slotApp: FirebaseApp): Firestore {
-  let instance: Firestore;
+function createFirestoreInstance(slotApp: FirebaseApp): Firestore {
   try {
-    instance = initializeFirestore(
+    return initializeFirestore(
       slotApp,
       {
         experimentalForceLongPolling: true,
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
+        localCache: memoryLocalCache(),
       },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
-    try {
-      instance = initializeFirestore(
-        slotApp,
-        {
-          experimentalForceLongPolling: true,
-          localCache: memoryLocalCache(),
-        },
-        firebaseConfig.firestoreDatabaseId
-      );
-    } catch {
-      instance = getFirestore(slotApp, firebaseConfig.firestoreDatabaseId);
-    }
+    return getFirestore(slotApp, firebaseConfig.firestoreDatabaseId);
   }
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    void disableNetwork(instance).catch(() => {});
-  }
-  return instance;
 }
 
 function getOrInitSlot(slotId: string): SlotBundle {
@@ -86,7 +98,7 @@ function getOrInitSlot(slotId: string): SlotBundle {
 
   const slotAuth = getAuth(slotApp);
   slotAuth.languageCode = 'ar';
-  const slotDb = createPersistentDb(slotApp);
+  const slotDb = createFirestoreInstance(slotApp);
 
   const bundle = { app: slotApp, db: slotDb, auth: slotAuth };
   slotCache.set(slotId, bundle);
@@ -196,7 +208,6 @@ export async function testConnection(throwOnError = false): Promise<void> {
     return;
   }
   if (!firebaseConfig.projectId || !firebaseConfig.firestoreDatabaseId) {
-    console.error('Please check your Firebase configuration.');
     if (throwOnError) throw new Error('Invalid Firebase configuration');
     return;
   }
@@ -204,38 +215,18 @@ export async function testConnection(throwOnError = false): Promise<void> {
 
   inFlightTest = (async () => {
     try {
-      await enableNetwork(db).catch(() => {});
       await getDocFromServer(doc(db, 'test', 'connection'));
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
-        // Server responded cleanly (connection is healthy)
+      if (
+        msg.includes('permission-denied') ||
+        msg.includes('Missing or insufficient permissions') ||
+        msg.includes('not-found') ||
+        msg.includes('offline')
+      ) {
         return;
       }
-      if (msg.includes('the client is offline')) {
-        // One brief retry in case network transport was still warming up
-        await new Promise((r) => setTimeout(r, 1200));
-        if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-        try {
-          await getDocFromServer(doc(db, 'test', 'connection'));
-          return;
-        } catch (retryErr) {
-          const retryMsg =
-            retryErr instanceof Error ? retryErr.message : String(retryErr);
-          if (
-            retryMsg.includes('permission-denied') ||
-            retryMsg.includes('Missing or insufficient permissions')
-          ) {
-            return;
-          }
-          if (retryMsg.includes('the client is offline')) {
-            console.error('Please check your Firebase configuration.');
-          }
-          if (throwOnError) throw retryErr;
-        }
-      } else if (throwOnError) {
-        throw error;
-      }
+      if (throwOnError) throw error;
     } finally {
       inFlightTest = null;
     }

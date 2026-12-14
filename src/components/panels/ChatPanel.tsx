@@ -284,6 +284,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
+  const readReceiptsEnabledRef = useRef(settings.readReceiptsEnabled);
+  readReceiptsEnabledRef.current = settings.readReceiptsEnabled;
   const ackInFlightRef = useRef<Set<string>>(new Set());
 
   // Latest incoming message for context-aware reply suggestions
@@ -463,7 +465,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         setMessages(list);
         setLoadingMsgs(false);
 
-        const targetStatus: MessageStatus = settings.readReceiptsEnabled
+        const targetStatus: MessageStatus = readReceiptsEnabledRef.current
           ? 'read'
           : 'delivered';
         const toUpdate = list.filter(
@@ -535,7 +537,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     );
 
     return () => unsub();
-  }, [activeChatId, myUid, settings.readReceiptsEnabled]);
+  }, [activeChatId, myUid]);
 
   // Smooth scroll to latest message when conversation updates
   useEffect(() => {
@@ -1401,7 +1403,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => setSuggestionsOpen((prev) => !prev)}
+                    onClick={() =>
+                      setSuggestionsOpen((prev) => {
+                        if (!prev) setSuggestionVariant((v) => v + 1);
+                        return !prev;
+                      })
+                    }
                     title="اقتراحات ردود مناسبة لآخر رسالة واردة"
                     className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
                       suggestionsOpen
@@ -1899,7 +1906,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => setSuggestionsOpen((prev) => !prev)}
+                        onClick={() =>
+                          setSuggestionsOpen((prev) => {
+                            if (!prev) setSuggestionVariant((v) => v + 1);
+                            return !prev;
+                          })
+                        }
                         title="اقتراحات ردود"
                         aria-label="اقتراحات ردود"
                         className={`h-8 px-2.5 rounded-xl border flex items-center gap-1.5 cursor-pointer transition-colors md:hidden ${

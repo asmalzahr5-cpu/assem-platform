@@ -1,5 +1,4 @@
-@import "tailwindcss/theme";
-@import "tailwindcss/utilities";
+@import "tailwindcss";
 
 @layer base {
   :root {
@@ -24,7 +23,6 @@
   }
 }
 
-@layer components {
 /* Cosmic 3D Perspective Stage */
 .cosmic-perspective {
   perspective: 1120px;
@@ -32,38 +30,38 @@
   transform-style: preserve-3d;
 }
 
-/* Thick Extruded 3D Tilted Sidebar Matching Original Reference Image */
+/* Thick Extruded 3D Tilted Sidebar Bounded Safely Inside Stage */
 .sidebar-3d-tilt {
-  transform: rotateY(19deg) rotateX(1.8deg) translateZ(16px);
-  transform-origin: left center;
-  transform-style: preserve-3d;
-  transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.55s ease;
+  transform: rotateY(10deg) rotateX(1deg) translateZ(6px);
+  transform-origin: center center;
+  transform-style: flat;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.45s ease;
   box-shadow:
-    -5px 6px 0 rgba(14, 116, 144, 0.96),
-    -10px 12px 0 rgba(10, 46, 98, 0.95),
-    -15px 18px 0 rgba(5, 19, 52, 0.94),
-    -20px 28px 56px rgba(1, 4, 18, 0.95),
-    0 0 40px rgba(34, 211, 238, 0.52),
+    -3px 4px 0 rgba(14, 116, 144, 0.96),
+    -6px 8px 0 rgba(10, 46, 98, 0.95),
+    -9px 12px 0 rgba(5, 19, 52, 0.94),
+    -12px 16px 26px rgba(1, 4, 18, 0.9),
+    0 0 24px rgba(34, 211, 238, 0.45),
     inset 0 2px 2px rgba(224, 242, 254, 0.58),
     inset 0 -3px 14px rgba(168, 85, 247, 0.25);
 }
 
 .sidebar-3d-tilt:hover {
-  transform: rotateY(10deg) rotateX(0.5deg) translateZ(26px);
+  transform: rotateY(5deg) rotateX(0.4deg) translateZ(10px);
 }
 
 /* Thick 3D Extruded Depth Cards */
 .card-3d-depth {
-  transform: rotateX(2.4deg) translateZ(10px);
-  transform-style: preserve-3d;
+  transform: rotateX(1.4deg) translateZ(4px);
+  transform-style: flat;
   transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .card-3d-depth:hover {
-  transform: rotateX(0deg) translateZ(20px);
+  transform: rotateX(0deg) translateZ(10px);
 }
 
-/* Thick Chamfered Neon Glass Panel with Physical 3D Slab Edge & Rim Lighting (Zero Backdrop-Filter Lag) */
+/* Thick Chamfered Neon Glass Panel with Physical 3D Slab Edge & Rim Lighting */
 .cosmic-panel {
   background:
     radial-gradient(circle at 12% 10%, rgba(56, 189, 248, 0.16) 0%, transparent 42%),
@@ -192,6 +190,133 @@
   border-radius: 999px;
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* =========================================================================
+   Pulsing Luminous Cosmic Energy for WhatsApp & Facebook Themes
+   ========================================================================= */
+@keyframes waGlowPulse {
+  0%, 100% {
+    box-shadow:
+      0 0 18px rgba(0, 212, 168, 0.24),
+      inset 0 1px 0 rgba(103, 232, 249, 0.25);
+  }
+  50% {
+    box-shadow:
+      0 0 30px rgba(34, 211, 238, 0.42),
+      0 0 12px rgba(251, 191, 36, 0.18),
+      inset 0 1px 0 rgba(165, 243, 252, 0.42);
+  }
+}
+
+@keyframes fbGlowPulse {
+  0%, 100% {
+    box-shadow:
+      0 0 20px rgba(56, 189, 248, 0.24),
+      0 0 10px rgba(168, 85, 247, 0.16),
+      inset 0 1px 0 rgba(191, 219, 254, 0.26);
+  }
+  50% {
+    box-shadow:
+      0 0 32px rgba(24, 119, 242, 0.46),
+      0 0 16px rgba(251, 191, 36, 0.22),
+      inset 0 1px 0 rgba(253, 230, 138, 0.36);
+  }
+}
+
+@keyframes cosmicNebulaShift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.wa-cosmic-shell {
+  background:
+    radial-gradient(circle at 18% 10%, rgba(0, 212, 168, 0.28) 0%, transparent 45%),
+    radial-gradient(circle at 86% 18%, rgba(56, 189, 248, 0.25) 0%, transparent 44%),
+    radial-gradient(circle at 50% 82%, rgba(168, 85, 247, 0.24) 0%, transparent 52%),
+    linear-gradient(165deg, #050c19 0%, #09172b 48%, #070e20 100%);
+}
+
+.wa-luminous-bar {
+  background:
+    linear-gradient(120deg, rgba(11, 26, 44, 0.96), rgba(14, 38, 54, 0.95), rgba(19, 22, 52, 0.96));
+  border-color: rgba(45, 212, 191, 0.55);
+  animation: waGlowPulse 4.6s ease-in-out infinite;
+}
+
+.wa-luminous-card {
+  background:
+    radial-gradient(circle at 88% 8%, rgba(34, 211, 238, 0.16), transparent 45%),
+    radial-gradient(circle at 12% 90%, rgba(168, 85, 247, 0.14), transparent 48%),
+    linear-gradient(155deg, rgba(14, 28, 46, 0.96), rgba(11, 19, 36, 0.98));
+  border: 1.5px solid rgba(45, 212, 191, 0.5);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.62),
+    0 0 26px rgba(0, 212, 168, 0.22),
+    inset 0 1px 0 rgba(165, 243, 252, 0.3);
+}
+
+.fb-cosmic-shell {
+  background:
+    radial-gradient(circle at 18% 12%, rgba(24, 119, 242, 0.3) 0%, transparent 44%),
+    radial-gradient(circle at 85% 22%, rgba(168, 85, 247, 0.26) 0%, transparent 46%),
+    radial-gradient(circle at 50% 90%, rgba(251, 191, 36, 0.15) 0%, transparent 52%),
+    linear-gradient(165deg, #070b1d 0%, #0e1736 48%, #060918 100%);
+}
+
+.fb-luminous-bar {
+  background:
+    linear-gradient(125deg, rgba(13, 22, 50, 0.97), rgba(22, 27, 68, 0.96), rgba(12, 18, 42, 0.97));
+  border-color: rgba(56, 189, 248, 0.55);
+  animation: fbGlowPulse 4.8s ease-in-out infinite;
+}
+
+.fb-luminous-card {
+  background:
+    radial-gradient(circle at 10% 8%, rgba(56, 189, 248, 0.16), transparent 44%),
+    radial-gradient(circle at 90% 92%, rgba(168, 85, 247, 0.16), transparent 48%),
+    linear-gradient(155deg, rgba(15, 23, 52, 0.96), rgba(11, 16, 39, 0.98));
+  border: 1.5px solid rgba(56, 189, 248, 0.48);
+  box-shadow:
+    0 10px 32px rgba(2, 6, 23, 0.72),
+    0 0 26px rgba(24, 119, 242, 0.24),
+    inset 0 1px 0 rgba(191, 219, 254, 0.28);
+}
+
+.fb-story-glow {
+  box-shadow:
+    0 0 22px rgba(56, 189, 248, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+}
+
+/* Luminous Circular Sci-Fi Stage Disc Underneath 7 Hex Dock */
+.dock-disc-platform {
+  background:
+    radial-gradient(ellipse at 50% 48%, rgba(251, 191, 36, 0.38) 0%, rgba(168, 85, 247, 0.34) 36%, rgba(34, 211, 238, 0.28) 68%, transparent 82%);
+  border: 2px solid rgba(56, 189, 248, 0.72);
+  box-shadow:
+    0 0 36px rgba(34, 211, 238, 0.55),
+    0 0 64px rgba(168, 85, 247, 0.38),
+    inset 0 2px 18px rgba(251, 191, 36, 0.35);
+}
+
+/* Highlight field awaiting on-demand keyboard toggle */
+.kb-armed-field {
+  outline: 2px solid rgba(251, 191, 36, 0.9) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.45) !important;
+}
+
 @keyframes shimmerSweep {
   0% {
     transform: translateX(-120%) skewX(-20deg);
@@ -222,19 +347,19 @@
 
 @keyframes cosmicFloatA {
   0%, 100% {
-    transform: translate3d(0, 0px, 14px) rotateX(3deg);
+    transform: translate3d(0, 0px, 6px) rotateX(2deg);
   }
   50% {
-    transform: translate3d(0, -5px, 20px) rotateX(1deg);
+    transform: translate3d(0, -3px, 10px) rotateX(0.8deg);
   }
 }
 
 @keyframes cosmicFloatB {
   0%, 100% {
-    transform: translate3d(0, -3px, 16px) rotateX(2deg);
+    transform: translate3d(0, -2px, 8px) rotateX(1.5deg);
   }
   50% {
-    transform: translate3d(0, 3px, 12px) rotateX(4deg);
+    transform: translate3d(0, 2px, 6px) rotateX(2.5deg);
   }
 }
 
@@ -253,13 +378,36 @@
   animation-play-state: paused;
 }
 
+@keyframes assemFlashCalm {
+  0%, 100% {
+    box-shadow:
+      0 0 14px rgba(34, 211, 238, 0.72),
+      0 0 26px rgba(217, 70, 239, 0.55),
+      0 0 36px rgba(251, 191, 36, 0.35),
+      inset 0 1.5px 3px rgba(255, 255, 255, 0.8);
+  }
+  50% {
+    box-shadow:
+      0 0 24px rgba(103, 232, 249, 0.95),
+      0 0 40px rgba(232, 121, 249, 0.8),
+      0 0 54px rgba(253, 224, 71, 0.6),
+      inset 0 2px 6px rgba(255, 255, 255, 0.95);
+  }
+}
+
+.assem-flash-aura {
+  animation: assemFlashCalm 3.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shimmer-sweep::after,
   .cosmic-float-a,
-  .cosmic-float-b {
+  .cosmic-float-b,
+  .wa-luminous-bar,
+  .fb-luminous-bar,
+  .assem-flash-aura {
     animation: none;
   }
 }
 
 
-}

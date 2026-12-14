@@ -279,7 +279,8 @@ export function useWebRTCCall(
                 .catch(() => {});
             }
           });
-        }
+        },
+        () => {}
       );
     },
     [onToast]
@@ -378,7 +379,9 @@ export function useWebRTCCall(
             onToast('انتهت المكالمة');
             cleanupPeer();
           }
-        });
+        },
+        () => {}
+      );
       } catch (err) {
         onToast('تعذر بدء المكالمة عبر الشبكة');
         cleanupPeer();
@@ -452,7 +455,8 @@ export function useWebRTCCall(
               onToast('انتهت المكالمة');
               cleanupPeer();
             }
-          }
+          },
+          () => {}
         );
       } catch {
         onToast('حدث خطأ أثناء الاتصال بالمكالمة');

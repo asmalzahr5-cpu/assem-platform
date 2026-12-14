@@ -265,17 +265,12 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   );
 
   if (!expanded) {
-    const featuredPost = posts[0];
-    const isFeaturedFav = featuredPost
-      ? favoritePostIds.includes(featuredPost.id)
-      : false;
-    const FeaturedPrivIcon =
-      PRIVACY_META[featuredPost?.privacy ?? 'public'].Icon;
+    const compactPosts = posts.slice(0, 6);
 
     return (
       <div
         onDoubleClick={onExpand}
-        className="card-3d-depth cosmic-panel cosmic-panel-purple rounded-2xl p-3.5 relative overflow-hidden group cursor-pointer h-full flex flex-col justify-between"
+        className="card-3d-depth cosmic-panel cosmic-panel-purple rounded-2xl p-3 relative overflow-hidden group cursor-pointer h-full flex flex-col justify-between min-h-0"
         title="انقر نقرتين للتكبير والطيران لملء الشاشة"
       >
         {hiddenInputs}
@@ -294,12 +289,12 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
         </button>
 
         {/* Header */}
-        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-purple-400/20">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-purple-500/40 to-fuchsia-500/30 border border-purple-300/50 flex items-center justify-center shadow-[0_0_12px_rgba(168,85,247,0.4)]">
-              <Users className="w-4 h-4 text-purple-200" />
+        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-purple-400/20 shrink-0 pr-0 pl-8">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-purple-500/40 to-fuchsia-500/30 border border-purple-300/50 flex items-center justify-center shadow-[0_0_12px_rgba(168,85,247,0.4)] shrink-0">
+              <Users className="w-3.5 h-3.5 text-purple-200" />
             </div>
-            <h3 className="font-display font-bold text-sm sm:text-base text-white">
+            <h3 className="font-display font-bold text-xs sm:text-sm text-white truncate">
               تواصل اجتماعي والمنشورات
             </h3>
           </div>
@@ -309,7 +304,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
         <form
           onSubmit={(e) => void handlePublish(e)}
           onClick={(e) => e.stopPropagation()}
-          className="mt-2 space-y-1.5"
+          className="mt-1.5 space-y-1.5 shrink-0"
         >
           <div className="flex items-center gap-2">
             <UserAvatar size="sm" photoUrl={photoUrl} />
@@ -319,7 +314,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               placeholder="شارك منشورك أو صورة أو فيديو..."
-              className="flex-1 bg-slate-900/80 border border-purple-400/35 focus:border-cyan-400/70 rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-slate-400 outline-none transition-colors min-w-0"
+              className="flex-1 bg-slate-900/80 border border-purple-400/35 focus:border-cyan-400/70 rounded-xl px-2.5 py-1 text-xs text-white placeholder:text-slate-400 outline-none transition-colors min-w-0"
             />
           </div>
 
@@ -340,12 +335,12 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1">
             <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
-                className="btn-3d-cyan flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-400/45 text-[11px] font-bold text-cyan-100 cursor-pointer"
+                className="btn-3d-cyan flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 border border-cyan-400/45 text-[10px] font-bold text-cyan-100 cursor-pointer"
               >
                 <ImageIcon className="w-3 h-3 text-cyan-300" />
                 <span>صورة</span>
@@ -353,7 +348,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
               <button
                 type="button"
                 onClick={() => videoInputRef.current?.click()}
-                className="btn-3d-purple flex items-center gap-1 px-2 py-1 rounded-lg bg-fuchsia-500/15 hover:bg-fuchsia-500/30 border border-fuchsia-400/45 text-[11px] font-bold text-fuchsia-100 cursor-pointer"
+                className="btn-3d-purple flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-fuchsia-500/15 hover:bg-fuchsia-500/30 border border-fuchsia-400/45 text-[10px] font-bold text-fuchsia-100 cursor-pointer"
               >
                 <VideoIcon className="w-3 h-3 text-fuchsia-300" />
                 <span>فيديو</span>
@@ -361,7 +356,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setPostSuggestionsOpen(true)}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/50 text-[11px] font-bold text-amber-100 cursor-pointer"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-400/50 text-[10px] font-bold text-amber-100 cursor-pointer"
               >
                 <Sparkles className="w-3 h-3 text-amber-300" />
                 <span>اقتراحات</span>
@@ -370,7 +365,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                 value={privacy}
                 onChange={(e) => setPrivacy(e.target.value as PostPrivacy)}
                 aria-label="الخصوصية"
-                className="px-2 py-1 rounded-lg bg-slate-900/90 border border-white/15 text-[11px] font-bold text-slate-200 outline-none cursor-pointer"
+                className="px-1.5 py-0.5 rounded-lg bg-slate-900/90 border border-white/15 text-[10px] font-bold text-slate-200 outline-none cursor-pointer"
               >
                 <option value="public" className="bg-slate-900">
                   عامة
@@ -387,125 +382,130 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
             <button
               type="submit"
               disabled={publishing}
-              className="shimmer-sweep btn-3d-purple flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-gradient-to-r from-violet-600 via-purple-500 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-display font-bold text-xs border border-purple-300/60 cursor-pointer transition-transform disabled:opacity-60"
+              className="shimmer-sweep btn-3d-purple flex items-center gap-1 px-2.5 py-1 rounded-full bg-gradient-to-r from-violet-600 via-purple-500 to-fuchsia-600 hover:from-violet-500 hover:to-fuchsia-500 text-white font-display font-bold text-[10.5px] border border-purple-300/60 cursor-pointer transition-transform disabled:opacity-60"
             >
               <Send className="w-3 h-3" />
-              <span>{publishing ? 'جاري النشر...' : 'نشر منشور'}</span>
+              <span>{publishing ? 'جاري النشر...' : 'نشر'}</span>
             </button>
           </div>
         </form>
 
-        {/* Featured Post Card OR Clean Fresh Empty State */}
-        {featuredPost ? (
-          <div
-            onClick={(e) => {
-              e.stopPropagation();
-              onExpand();
-            }}
-            className="mt-2 rounded-xl bg-slate-950/65 border border-purple-400/25 p-2.5 space-y-1.5 hover:border-cyan-400/45 transition-colors"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <UserAvatar
-                  size="sm"
-                  photoUrl={
-                    featuredPost.authorPhoto ??
-                    (featuredPost.author === userName ? photoUrl : undefined)
-                  }
-                />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1">
-                    <span className="font-display font-bold text-xs text-white truncate">
-                      بقلم: {featuredPost.author}
-                    </span>
-                    {featuredPost.verified && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-sky-400 fill-sky-400/20 shrink-0" />
+        {/* Vertically Responsive Compact Feed Strip */}
+        <div className="mt-2 flex-1 min-h-0 overflow-y-auto cosmic-scroll space-y-2 pr-0.5">
+          {compactPosts.length > 0 ? (
+            compactPosts.map((featuredPost) => {
+              const isFeaturedFav = favoritePostIds.includes(featuredPost.id);
+              const FeaturedPrivIcon =
+                PRIVACY_META[featuredPost.privacy ?? 'public'].Icon;
+              return (
+                <div
+                  key={featuredPost.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onExpand();
+                  }}
+                  className="rounded-xl bg-slate-950/65 border border-purple-400/25 p-2 space-y-1 hover:border-cyan-400/45 transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <UserAvatar
+                        size="sm"
+                        photoUrl={
+                          featuredPost.authorPhoto ??
+                          (featuredPost.author === userName ? photoUrl : undefined)
+                        }
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1">
+                          <span className="font-display font-bold text-[11px] text-white truncate">
+                            {featuredPost.author}
+                          </span>
+                          {featuredPost.verified && (
+                            <CheckCircle2 className="w-3 h-3 text-sky-400 fill-sky-400/20 shrink-0" />
+                          )}
+                          <FeaturedPrivIcon className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                        </div>
+                        <p className="text-[9.5px] text-slate-400 truncate" dir="ltr">
+                          {featuredPost.timestamp}
+                        </p>
+                      </div>
+                    </div>
+                    {onToggleFavoritePost && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleFavoritePost(featuredPost);
+                        }}
+                        title={isFeaturedFav ? 'محفوظ في المفضلة' : 'حفظ في المفضلة'}
+                        className={`p-1 rounded-lg border cursor-pointer shrink-0 ${
+                          isFeaturedFav
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                            : 'bg-slate-900 border-white/10 text-slate-300 hover:text-amber-200'
+                        }`}
+                      >
+                        <Bookmark
+                          className={`w-3 h-3 ${isFeaturedFav ? 'fill-amber-300' : ''}`}
+                        />
+                      </button>
                     )}
-                    <FeaturedPrivIcon className="w-3 h-3 text-slate-400 shrink-0" />
                   </div>
-                  <p className="text-[10px] text-slate-400 truncate" dir="ltr">
-                    {featuredPost.timestamp}
+
+                  <p className="text-[11px] text-slate-200 leading-relaxed line-clamp-2">
+                    {featuredPost.content}
                   </p>
+
+                  {featuredPost.mediaType && (
+                    <PostMediaBlock post={featuredPost} compact />
+                  )}
+
+                  <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[10px] text-slate-300">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleLike(featuredPost.id);
+                      }}
+                      className="flex items-center gap-1 hover:text-rose-400 cursor-pointer"
+                    >
+                      <Heart
+                        className={`w-3 h-3 ${
+                          featuredPost.likedByMe
+                            ? 'text-rose-500 fill-rose-500'
+                            : 'text-rose-400'
+                        }`}
+                      />
+                      <span className="tabular-nums">{featuredPost.likes}</span>
+                    </button>
+
+                    <span className="flex items-center gap-1">
+                      <MessageCircle className="w-3 h-3 text-sky-300" />
+                      <span>({featuredPost.comments.length})</span>
+                    </span>
+
+                    {onSharePost && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSharePost(featuredPost);
+                        }}
+                        className="flex items-center gap-1 text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                      >
+                        <Share2 className="w-3 h-3" />
+                        <span>مشاركة</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-              {onToggleFavoritePost && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleFavoritePost(featuredPost);
-                  }}
-                  title={isFeaturedFav ? 'محفوظ في المفضلة' : 'حفظ في المفضلة'}
-                  className={`p-1.5 rounded-lg border cursor-pointer shrink-0 ${
-                    isFeaturedFav
-                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                      : 'bg-slate-900 border-white/10 text-slate-300 hover:text-amber-200'
-                  }`}
-                >
-                  <Bookmark
-                    className={`w-3.5 h-3.5 ${isFeaturedFav ? 'fill-amber-300' : ''}`}
-                  />
-                </button>
-              )}
+              );
+            })
+          ) : (
+            <div className="rounded-xl bg-slate-950/60 border border-purple-400/20 p-4 text-center text-xs text-slate-300">
+              لا توجد منشورات بعد — شارك أول منشور أو صورة أو فيديو!
             </div>
-
-            <p className="text-xs text-slate-200 leading-relaxed line-clamp-2">
-              {featuredPost.content}
-            </p>
-
-            {featuredPost.mediaType && (
-              <PostMediaBlock post={featuredPost} compact />
-            )}
-
-            <div className="flex items-center justify-between pt-1 border-t border-white/10 text-[11px] text-slate-300">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleLike(featuredPost.id);
-                }}
-                className="flex items-center gap-1 hover:text-rose-400 cursor-pointer"
-              >
-                <Heart
-                  className={`w-3.5 h-3.5 ${
-                    featuredPost.likedByMe
-                      ? 'text-rose-500 fill-rose-500'
-                      : 'text-rose-400'
-                  }`}
-                />
-                <span className="tabular-nums">{featuredPost.likes}</span>
-              </button>
-
-              <span className="flex items-center gap-1">
-                <MessageCircle className="w-3.5 h-3.5 text-sky-300" />
-                <span>تعليقات ({featuredPost.comments.length})</span>
-              </span>
-
-              {onSharePost && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSharePost(featuredPost);
-                  }}
-                  className="flex items-center gap-1 hover:text-cyan-300 cursor-pointer"
-                >
-                  <Share2 className="w-3.5 h-3.5 text-cyan-300" />
-                  <span>مشاركة</span>
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="mt-2 flex-1 rounded-xl bg-slate-950/55 border border-dashed border-purple-400/30 p-3 flex flex-col items-center justify-center text-center gap-1">
-            <p className="font-display font-bold text-xs text-purple-100">
-              ساحة المنشورات جديدة وفارغة
-            </p>
-            <p className="text-[11px] text-slate-300/80">
-              اكتب أول منشور أو أرفق صورة أو فيديو ليظهر للجميع هنا.
-            </p>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     );
   }

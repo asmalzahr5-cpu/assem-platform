@@ -8,9 +8,10 @@ import {
   Sparkles,
   UploadCloud,
 } from 'lucide-react';
-import type { MediaFileItem, SocialPost } from '../../types';
+import type { MediaFileItem, Novel, SocialPost } from '../../types';
+import { AssemEmblemA3D } from '../Artwork';
 import { PostMediaBlock } from './PostMediaBlock';
-import { VidMateHub } from './VidMateHub';
+import { AssemBrowserPanel } from './AssemBrowserPanel';
 
 interface FloatingPhotosMiniPanelProps {
   posts: SocialPost[];
@@ -87,12 +88,13 @@ export const FloatingPhotosMiniPanel: React.FC<FloatingPhotosMiniPanelProps> = (
       </div>
 
       {/* Floating Mini Thumbnails Preview */}
-      <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+      <div className="hidden xl:flex items-center gap-1.5 shrink-0">
         {photoItems.slice(0, 3).map((item) => (
           <img
             key={item.id}
             src={item.url}
             alt={item.label}
+            referrerPolicy="no-referrer"
             className="w-11 h-11 rounded-lg object-cover border border-cyan-300/50 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
           />
         ))}
@@ -186,13 +188,13 @@ export const FloatingVideosMiniPanel: React.FC<FloatingVideosMiniPanelProps> = (
           <p className="text-[10.5px] text-purple-200/85 truncate tabular-nums">
             {totalCount > 0
               ? `${totalCount} مقاطع فيديو · جاهزة للعرض`
-              : 'مقاطع الفيديو الفضائية · وVidMate'}
+              : 'مقاطع الفيديو الفضائية · ومتصفح عاصم'}
           </p>
         </div>
       </div>
 
       {/* Floating Mini Video Poster Strip */}
-      <div className="hidden sm:flex items-center gap-1.5 shrink-0">
+      <div className="hidden xl:flex items-center gap-1.5 shrink-0">
         {videoPosts.slice(0, 2).map((vp) => (
           <div
             key={vp.id}
@@ -202,6 +204,7 @@ export const FloatingVideosMiniPanel: React.FC<FloatingVideosMiniPanelProps> = (
               <img
                 src={vp.mediaPosterUrl}
                 alt={vp.mediaName || 'فيديو'}
+                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover opacity-80"
               />
             ) : (
@@ -220,11 +223,11 @@ export const FloatingVideosMiniPanel: React.FC<FloatingVideosMiniPanelProps> = (
           <button
             type="button"
             onClick={onOpenVidMate}
-            title="فتح نافذة VidMate للبحث والتنزيل"
-            className="px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-[#d90429] to-[#e50914] hover:brightness-110 border border-rose-300/60 text-white text-[11px] font-black flex items-center gap-1 cursor-pointer shadow"
+            title="فتح متصفح عاصم الحقيقي 𝓐"
+            className="px-2 py-1 rounded-xl bg-slate-900/90 hover:bg-cyan-500/20 border border-cyan-400/65 text-white text-[11px] font-black flex items-center gap-1.5 cursor-pointer shadow-[0_0_16px_rgba(34,211,238,0.35)]"
           >
-            <Play className="w-3 h-3 fill-white" />
-            <span>VidMate</span>
+            <AssemEmblemA3D size="xs" />
+            <span>متصفح عاصم</span>
           </button>
         )}
         <button
@@ -234,7 +237,7 @@ export const FloatingVideosMiniPanel: React.FC<FloatingVideosMiniPanelProps> = (
           className="btn-3d-purple px-2.5 py-1.5 rounded-xl bg-fuchsia-500/25 hover:bg-fuchsia-500/40 border border-fuchsia-300/60 text-fuchsia-50 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">رفع فيديو</span>
+          <span className="hidden lg:inline">رفع فيديو</span>
         </button>
         <button
           type="button"
@@ -255,6 +258,13 @@ interface MediaGalleryWorkspaceProps {
   files?: MediaFileItem[];
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
   initialVideoTab?: 'gallery' | 'vidmate';
+  novels?: Novel[];
+  publishedNovels?: Novel[];
+  favoriteNovelIds?: string[];
+  onSelectNovel?: (id: string) => void;
+  onSaveToLibrary?: (novel: Novel) => void;
+  onPublishNovelToFeed?: (novel: Novel) => void;
+  onToggleFavoriteNovel?: (novel: Novel) => void;
   onUploadMediaPost: (caption: string, file: File) => void | Promise<void>;
   onSaveToVault?: (file: File) => void | Promise<void>;
   onAttachToPost?: (file: File, caption: string) => void;
@@ -268,6 +278,13 @@ export const MediaGalleryWorkspace: React.FC<MediaGalleryWorkspaceProps> = ({
   files = [],
   variant = 'cosmic',
   initialVideoTab = 'gallery',
+  novels = [],
+  publishedNovels = [],
+  favoriteNovelIds = [],
+  onSelectNovel,
+  onSaveToLibrary,
+  onPublishNovelToFeed,
+  onToggleFavoriteNovel,
   onUploadMediaPost,
   onSaveToVault,
   onAttachToPost,
@@ -336,24 +353,28 @@ export const MediaGalleryWorkspace: React.FC<MediaGalleryWorkspaceProps> = ({
             onClick={() => setVideoTab('vidmate')}
             className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
               videoTab === 'vidmate'
-                ? 'bg-gradient-to-r from-[#d90429] to-[#e50914] text-white shadow-[0_0_18px_rgba(229,9,20,0.45)]'
-                : 'text-rose-200 hover:bg-rose-500/15'
+                ? 'bg-gradient-to-r from-cyan-500 via-indigo-500 to-purple-600 text-white shadow-[0_0_18px_rgba(34,211,238,0.45)]'
+                : 'text-cyan-200 hover:bg-cyan-500/15'
             }`}
           >
-            <Play className="w-4 h-4 fill-current" />
-            <span>VidMate بحث وتنزيل الفيديو</span>
+            <AssemEmblemA3D size="xs" />
+            <span>متصفح عاصم 𝓐</span>
           </button>
         </div>
       )}
 
       {mode === 'videos' && videoTab === 'vidmate' ? (
-        <VidMateHub
-          posts={posts}
-          files={files}
+        <AssemBrowserPanel
           variant={variant}
-          onSaveToVault={onSaveToVault}
-          onAttachToPost={onAttachToPost}
-          onAttachToChat={onAttachToChat}
+          novels={novels}
+          publishedNovels={publishedNovels}
+          favoriteNovelIds={favoriteNovelIds}
+          onSelectNovel={onSelectNovel}
+          onSaveToLibrary={onSaveToLibrary}
+          onPublishNovelToFeed={onPublishNovelToFeed}
+          onToggleFavoriteNovel={onToggleFavoriteNovel}
+          onAttachMediaToPost={onAttachToPost}
+          onAttachMediaToChat={onAttachToChat}
           onToast={onToast ?? (() => {})}
         />
       ) : (
@@ -429,7 +450,7 @@ export const MediaGalleryWorkspace: React.FC<MediaGalleryWorkspaceProps> = ({
                   : 'لا توجد مقاطع فيديو مشتركة بعد'}
               </p>
               <p className="text-xs text-slate-300 max-w-md mx-auto">
-                اضغط على زر المشاركة أعلاه أو افتح تبويب VidMate للبحث وتشغيل وتنزيل الفيديوهات مباشرة.
+                اضغط على زر المشاركة أعلاه أو افتح متصفح عاصم للبحث وتصفح الويب مباشرة.
               </p>
             </div>
           ) : (

@@ -2,22 +2,28 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  Copy,
   Download,
+  ExternalLink,
   Film,
   FolderPlus,
   Image as ImageIcon,
+  Loader2,
   MessageCircle,
   Pause,
   Play,
   RotateCcw,
+  Send,
   Share2,
   Sparkles,
+  Trash2,
   UserCheck,
   Video,
   Wand2,
+  X,
 } from 'lucide-react';
 import type { RegisteredUser } from '../../types';
-import { UserAvatar } from '../Artwork';
+import { AssemEmblemA3D, UserAvatar } from '../Artwork';
 import {
   CREATIVE_STYLES,
   CreativeAspectRatio,
@@ -32,6 +38,7 @@ import {
 
 interface CreativeStudioPanelProps {
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
+  initialTool?: 'ai' | 'image' | 'video';
   registeredUsers: RegisteredUser[];
   currentUid: string;
   selectedPeerId: string | null;
@@ -40,6 +47,22 @@ interface CreativeStudioPanelProps {
   onSaveToVault?: (file: File) => void | Promise<void>;
   onToast: (msg: string) => void;
 }
+
+interface AiChatMessage {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  imagePreview?: string;
+  sources?: { title: string; url: string }[];
+}
+
+const AI_QUICK_PROMPTS = [
+  'من أنت؟',
+  'من صانعك؟',
+  'من هو عاصم زاهر؟',
+  'أخبرني عن ثلاثية وريث العنقاء: رمح الثأر',
+  'لخّص فكرة رواية خيال علمي مشوقة',
+];
 
 const IMAGE_PROMPT_PRESETS = [
   'قلعة كونية مضيئة تطفو بين المجرات والنجوم الذهبية',
@@ -62,8 +85,48 @@ function formatClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+async function rasterizeSvgToPngFile(
+  svgMarkup: string,
+  width: number,
+  height: number
+): Promise<{ dataUrl: string; file: File }> {
+  const cleanSvg = svgMarkup.trim();
+  const blob = new Blob([cleanSvg], { type: 'image/svg+xml;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('SVG render error'));
+      el.src = blobUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('No canvas context');
+    ctx.fillStyle = '#050819';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL('image/png');
+    const pngBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Blob encode failed'))),
+        'image/png'
+      );
+    });
+    const file = new File([pngBlob], `assem-ai-${Date.now()}.png`, {
+      type: 'image/png',
+    });
+    return { dataUrl, file };
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
 export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
   variant = 'cosmic',
+  initialTool = 'ai',
   registeredUsers,
   currentUid,
   selectedPeerId,
@@ -72,7 +135,23 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
   onSaveToVault,
   onToast,
 }) => {
-  const [activeTool, setActiveTool] = useState<'image' | 'video'>('image');
+  const [activeTool, setActiveTool] = useState<'ai' | 'image' | 'video'>(initialTool);
+
+  // Assem AI («ذكاء عاصم») State
+  const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([
+    {
+      id: 'welcome-ai',
+      role: 'model',
+      text: 'أهلاً بك! أنا «ذكاء عاصم»، المساعد الذكي المتكامل لمنصة عاصم. يمكنك سؤالي عن أي موضوع، أو رفع صورة لتحليلها وشرحها، كما يمكنك إنشاء الصور وتحويل النصوص إلى مشاهد فيديو.',
+    },
+  ]);
+  const [aiInput, setAiInput] = useState('');
+  const [aiImageDataUrl, setAiImageDataUrl] = useState<string | null>(null);
+  const [aiImageMime, setAiImageMime] = useState<string>('image/jpeg');
+  const [aiImageName, setAiImageName] = useState<string>('');
+  const [aiSending, setAiSending] = useState(false);
+  const aiImageInputRef = useRef<HTMLInputElement | null>(null);
+  const aiMessagesEndRef = useRef<HTMLDivElement | null>(null);
 
   // Image Generator State
   const [imgPrompt, setImgPrompt] = useState(IMAGE_PROMPT_PRESETS[0]);
@@ -129,6 +208,8 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
     : isFB
     ? 'bg-[#18191a] border-[#3e4042]'
     : 'bg-slate-900/90 border-white/15';
+
+  const innerBg = innerSurface;
 
   const primaryBtn = isWA
     ? 'bg-[#00a884] hover:bg-[#029676] text-[#111b21]'
@@ -254,11 +335,153 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
     showOverlayCaption,
   ]);
 
+  const handlePickAiImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onToast('يرجى اختيار ملف صورة صالح');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setAiImageDataUrl(String(reader.result));
+      setAiImageMime(file.type || 'image/jpeg');
+      setAiImageName(file.name);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSendAiPrompt = async (customText?: string) => {
+    const cleanText = (customText ?? aiInput).trim();
+    if ((!cleanText && !aiImageDataUrl) || aiSending) return;
+
+    const userMsg: AiChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text: cleanText || 'حلّل هذه الصورة المرفقة واشرح محتواها.',
+      imagePreview: aiImageDataUrl || undefined,
+    };
+
+    const capturedImg = aiImageDataUrl;
+    const capturedMime = aiImageMime;
+
+    setAiMessages((prev) => [...prev, userMsg]);
+    if (!customText) setAiInput('');
+    setAiImageDataUrl(null);
+    setAiImageName('');
+    setAiSending(true);
+    requestAnimationFrame(() =>
+      aiMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    );
+
+    try {
+      const historyPayload = aiMessages
+        .slice(-10)
+        .map((m) => ({ role: m.role, text: m.text }));
+
+      const resp = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: userMsg.text,
+          history: historyPayload,
+          imageBase64: capturedImg || undefined,
+          imageMimeType: capturedMime,
+          useSearch: true,
+        }),
+      });
+      const data = (await resp.json()) as {
+        reply?: string;
+        sources?: { title: string; url: string }[];
+        error?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(data.error || 'تعذر الاتصال بمحرك ذكاء عاصم');
+      }
+
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: `m-${Date.now()}`,
+          role: 'model',
+          text: data.reply || 'تم استلام رد ذكاء عاصم.',
+          sources: Array.isArray(data.sources) ? data.sources : [],
+        },
+      ]);
+      requestAnimationFrame(() =>
+        aiMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      );
+    } catch (err) {
+      const q = userMsg.text.toLowerCase();
+      let fallbackReply = '';
+      if (q.includes('من أنت') || q.includes('ماذا يمكنك') || q.includes('هل تستطيع') || q.includes('عرف بنفسك')) {
+        fallbackReply =
+          'أنا «ذكاء عاصم»، المساعد الذكي الرسمي لمنصة عاصم الكونية. طوّرني وابتكر خوارزمياتي المبدع عاصم حسن زاهر حسن زاهر. يمكنني مساعدتك في كتابة وقراءة وتحليل الروايات، توليد الأفكار والنصوص، استكشاف المعرفة، وإرشادك في كافة واجهات التطبيق المتطورة. كيف أستطيع خدمتك اليوم؟';
+      } else if (q.includes('صانعك') || q.includes('من صنعك') || q.includes('المطور') || q.includes('من طورك')) {
+        fallbackReply =
+          'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر»، مهندس ومصمم هذه المنصة الكونية الفريدة التي تجمع الأدب والتقنية والتواصل.';
+      } else if (q.includes('عاصم زاهر') || q.includes('من هو عاصم')) {
+        fallbackReply =
+          'عاصم حسن زاهر حسن زاهر: شاب يمني موهوب ومبدع، من مواليد 2006/02/08، من أبناء اليمن — محافظة حجة — مديرية خيران المحرق — بيت خليل. روائي فانتازيا بارع ومؤلف ثلاثية الفانتازيا الشهيرة «وريث العنقاء: رمح الثأر»، ومبتكر هذا العالم الرقمي المترابط.';
+      } else if (q.includes('وريث العنقاء') || q.includes('رمح الثأر') || q.includes('رواية') || q.includes('روايات')) {
+        fallbackReply =
+          'ثلاثية «وريث العنقاء: رمح الثأر» هي الملحمة الأدبية الكبرى للكاتب عاصم حسن زاهر. تحكي صراع الأجيال وقوى النور ضد أسرار الظلام في حبكة ملحمية شائقة، وتتوفر فصولها الكاملة داخل قسم الروايات في منصتنا ومكتبة كتوباتي وواتباد.';
+      } else {
+        fallbackReply =
+          'أهلاً بك! أنا «ذكاء عاصم» معك دائماً. يمكنني مساعدتك في الإجابة عن أي استفسار أدبي أو علمي أو تقني، واستكشاف فصول الروايات، ومشاركتها في مجتمع التواصل. كيف تفضل أن نبدأ؟';
+      }
+
+      setAiMessages((prev) => [
+        ...prev,
+        {
+          id: `m-fb-${Date.now()}`,
+          role: 'model',
+          text: fallbackReply,
+        },
+      ]);
+      requestAnimationFrame(() =>
+        aiMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+      );
+    } finally {
+      setAiSending(false);
+    }
+  };
+
   const handleGenerateImage = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = imgPrompt.trim() || IMAGE_PROMPT_PRESETS[0];
     setGeneratingImg(true);
     try {
+      const dims = getDimensionsForRatio(imgRatio, 900);
+      const resp = await fetch('/api/ai/generate-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: clean,
+          style: imgStyle,
+          width: dims.width,
+          height: dims.height,
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { svg?: string };
+        if (data.svg) {
+          const rendered = await rasterizeSvgToPngFile(
+            data.svg,
+            dims.width,
+            dims.height
+          );
+          setGeneratedImg({
+            dataUrl: rendered.dataUrl,
+            file: rendered.file,
+            prompt: clean,
+          });
+          onToast('تم توليد اللوحة الفنية عبر ذكاء عاصم بنجاح');
+          return;
+        }
+      }
+      // Offline / fallback creative raster engine
       const res = await generateCreativeImageFile({
         prompt: clean,
         style: imgStyle,
@@ -271,7 +494,21 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       });
       onToast('تم توليد الصورة الإبداعية بنجاح');
     } catch {
-      onToast('تعذر توليد الصورة');
+      try {
+        const res = await generateCreativeImageFile({
+          prompt: clean,
+          style: imgStyle,
+          ratio: imgRatio,
+        });
+        setGeneratedImg({
+          dataUrl: res.dataUrl,
+          file: res.file,
+          prompt: clean,
+        });
+        onToast('تم توليد الصورة محلياً بنجاح');
+      } catch {
+        onToast('تعذر توليد الصورة');
+      }
     } finally {
       setGeneratingImg(false);
     }
@@ -341,20 +578,30 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       <div className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${cardSurface}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-fuchsia-500 via-purple-500 to-cyan-400 flex items-center justify-center shadow-[0_0_20px_rgba(168,85,247,0.45)] shrink-0">
-              <Wand2 className="w-6 h-6 text-white" />
-            </div>
+            <AssemEmblemA3D size="md" />
             <div>
               <h2 className="font-display font-black text-base sm:text-lg text-white">
-                قسم الأدوات الإبداعية
+                ذكاء عاصم والأدوات الإبداعية
               </h2>
               <p className="text-xs text-slate-300">
-                حوّل أفكارك إلى صور فنية أو مشاهد فيديو متحركة وأرفقها مباشرة بالمنشورات والمحادثات
+                تحدّث مع «ذكاء عاصم» وحلّل الصور، أو حوّل أفكارك إلى صور ومشاهد فيديو وأرفقها بالمنشورات والمحادثات
               </p>
             </div>
           </div>
 
-          <div className={`inline-flex rounded-xl border p-1 gap-1 ${innerSurface}`}>
+          <div className={`inline-flex flex-wrap rounded-xl border p-1 gap-1 ${innerSurface}`}>
+            <button
+              type="button"
+              onClick={() => setActiveTool('ai')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                activeTool === 'ai'
+                  ? primaryBtn
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <AssemEmblemA3D size="xs" />
+              <span>ذكاء عاصم</span>
+            </button>
             <button
               type="button"
               onClick={() => setActiveTool('image')}
@@ -442,6 +689,207 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
               <span>إرفاق وفتح المحادثة</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {/* TOOL 0: ASSEM AI MULTIMODAL ASSISTANT («ذكاء عاصم 𝓐») */}
+      {activeTool === 'ai' && (
+        <div className={`rounded-2xl border p-4 sm:p-5 flex flex-col gap-4 ${cardSurface}`}>
+          <input
+            ref={aiImageInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handlePickAiImage}
+            className="hidden"
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-white/10">
+            <div className="flex items-center gap-2.5">
+              <AssemEmblemA3D size="sm" />
+              <div>
+                <h3 className="font-display font-extrabold text-sm sm:text-base text-white">
+                  ذكاء عاصم — المساعد الذكي متعدد الوسائط
+                </h3>
+                <p className="text-[11px] text-cyan-200/85">
+                  اسأل عن أي موضوع، حلّل الصور، أو استكشف الروايات والأفكار فوراً
+                </p>
+              </div>
+            </div>
+
+            {aiMessages.length > 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setAiMessages((prev) => prev.slice(0, 1))
+                }
+                className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-white/15 hover:border-rose-400/60 text-[11px] font-bold text-slate-300 hover:text-rose-200 flex items-center gap-1 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>محادثة جديدة</span>
+              </button>
+            )}
+          </div>
+
+          {/* Quick Suggestion Chips */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {AI_QUICK_PROMPTS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={aiSending}
+                onClick={() => void handleSendAiPrompt(chip)}
+                className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${innerSurface} text-cyan-100 hover:border-amber-300/70`}
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+
+          {/* Conversation Messages Stream */}
+          <div className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 max-h-[380px] min-h-[240px] overflow-y-auto cosmic-scroll ${innerBg}`}>
+            {aiMessages.map((msg) => {
+              const isUser = msg.role === 'user';
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${isUser ? 'items-start' : 'items-end'}`}
+                >
+                  <div
+                    className={`max-w-[90%] sm:max-w-[80%] rounded-2xl p-3 sm:p-3.5 border space-y-2 ${
+                      isUser
+                        ? 'bg-gradient-to-br from-cyan-900/65 to-indigo-950/90 border-cyan-400/50 text-white'
+                        : 'bg-gradient-to-br from-purple-950/75 via-slate-900/95 to-slate-950 border-purple-400/45 text-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[10.5px] font-extrabold text-amber-200 flex items-center gap-1.5">
+                        {!isUser && <AssemEmblemA3D size="xs" />}
+                        <span>{isUser ? 'أنت' : 'ذكاء عاصم'}</span>
+                      </span>
+                      {!isUser && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(msg.text);
+                            onToast('تم نسخ رد ذكاء عاصم');
+                          }}
+                          title="نسخ الرد"
+                          className="text-slate-400 hover:text-cyan-200 cursor-pointer"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {msg.imagePreview && (
+                      <img
+                        src={msg.imagePreview}
+                        alt="الصورة المرفقة"
+                        className="max-h-48 rounded-xl border border-white/15 object-contain"
+                      />
+                    )}
+
+                    <p className="text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words">
+                      {msg.text}
+                    </p>
+
+                    {msg.sources && msg.sources.length > 0 && (
+                      <div className="pt-2 border-t border-white/10 flex flex-wrap gap-1.5">
+                        {msg.sources.map((src, sIdx) => (
+                          <a
+                            key={`${src.url}-${sIdx}`}
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-cyan-500/15 border border-cyan-400/40 text-[10px] text-cyan-200 hover:bg-cyan-500/30"
+                          >
+                            <ExternalLink className="w-2.5 h-2.5" />
+                            <span className="truncate max-w-[180px]">
+                              {src.title}
+                            </span>
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+            {aiSending && (
+              <div className="flex items-center gap-2 text-xs text-cyan-200 font-bold">
+                <Loader2 className="w-4 h-4 animate-spin text-cyan-300" />
+                <span>ذكاء عاصم يكتب الإجابة...</span>
+              </div>
+            )}
+            <div ref={aiMessagesEndRef} />
+          </div>
+
+          {/* Pending Image Attachment Preview */}
+          {aiImageDataUrl && (
+            <div className={`rounded-xl border border-cyan-400/50 p-2.5 flex items-center justify-between gap-3 ${innerBg}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src={aiImageDataUrl}
+                  alt={aiImageName || 'صورة'}
+                  className="w-12 h-12 rounded-lg object-cover border border-white/20 shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-cyan-200 truncate">
+                    {aiImageName || 'صورة مرفقة للتحليل'}
+                  </p>
+                  <p className="text-[10.5px] text-slate-400">
+                    جاهزة للتحليل عبر ذكاء عاصم — أضف سؤالك أدناه أو أرسل مباشرة
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiImageDataUrl(null);
+                  setAiImageName('');
+                }}
+                className="w-7 h-7 rounded-lg bg-slate-900 text-slate-300 hover:text-rose-300 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Input Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSendAiPrompt();
+            }}
+            className="flex items-center gap-2"
+          >
+            <button
+              type="button"
+              onClick={() => aiImageInputRef.current?.click()}
+              title="إرفاق صورة لتحليلها"
+              className={`px-3 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 ${innerBg} text-cyan-200 hover:border-cyan-400/70`}
+            >
+              <ImageIcon className="w-4 h-4 text-cyan-300" />
+              <span className="hidden sm:inline">صورة</span>
+            </button>
+
+            <input
+              type="text"
+              value={aiInput}
+              onChange={(e) => setAiInput(e.target.value)}
+              placeholder="اسأل ذكاء عاصم أي سؤال أو اطلب تحليل صورة..."
+              className={`flex-1 rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm text-white placeholder:text-slate-400 outline-none focus:border-cyan-400 min-w-0 ${innerBg}`}
+            />
+
+            <button
+              type="submit"
+              disabled={aiSending || (!aiInput.trim() && !aiImageDataUrl)}
+              className={`px-4 py-2.5 rounded-xl font-display font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 ${primaryBtn}`}
+            >
+              <Send className="w-4 h-4" />
+              <span>إرسال</span>
+            </button>
+          </form>
         </div>
       )}
 

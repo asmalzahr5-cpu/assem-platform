@@ -45,15 +45,15 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onRestore]);
 
-  // Smooth 60fps GPU-accelerated fly-to-fullscreen timing
+  // Smooth 60fps GPU-accelerated two-stage fly-to-center-then-fullscreen timing
   const duration =
-    flightSpeed === 'ultra-slow' ? 0.68 : flightSpeed === 'slow' ? 0.42 : 0.26;
+    flightSpeed === 'ultra-slow' ? 0.78 : flightSpeed === 'slow' ? 0.54 : 0.34;
 
-  const pad = viewport.w < 640 ? 8 : 14;
+  const pad = viewport.w < 640 ? 6 : 12;
   const targetLeft = pad;
   const targetTop = pad;
-  const targetWidth = Math.max(300, viewport.w - pad * 2);
-  const targetHeight = Math.max(360, viewport.h - pad * 2);
+  const targetWidth = Math.max(296, viewport.w - pad * 2);
+  const targetHeight = Math.max(340, viewport.h - pad * 2);
 
   const fallbackRect: PanelRect = {
     left: viewport.w * 0.3,
@@ -74,8 +74,9 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
   const offsetY = startCenterY - targetCenterY;
   const initialScale = Math.max(
     0.22,
-    Math.min(0.92, Math.min(start.width / targetWidth, start.height / targetHeight))
+    Math.min(0.88, Math.min(start.width / targetWidth, start.height / targetHeight))
   );
+  const midScale = Math.max(initialScale + 0.08, Math.min(0.62, 0.56));
 
   const borderGlowClass =
     accent === 'gold'
@@ -104,32 +105,33 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
             className="fixed inset-0 bg-[#020514]/82 backdrop-blur-md"
           />
 
-          {/* Silky GPU-Composited Flying 3D Window */}
+          {/* Silky Two-Stage GPU-Composited Flying 3D Window (Origin -> Half-Screen Center -> Full Fit) */}
           <motion.div
             initial={{
               x: offsetX,
               y: offsetY,
               scale: initialScale,
-              rotateY: 8,
+              rotateY: 10,
               opacity: 0.45,
             }}
             animate={{
-              x: 0,
-              y: 0,
-              scale: 1,
-              rotateY: 0,
-              opacity: 1,
+              x: [offsetX, 0, 0],
+              y: [offsetY, 0, 0],
+              scale: [initialScale, midScale, 1],
+              rotateY: [10, 2, 0],
+              opacity: [0.45, 0.96, 1],
             }}
             exit={{
-              x: offsetX,
-              y: offsetY,
-              scale: initialScale,
-              rotateY: -6,
-              opacity: 0,
+              x: [0, 0, offsetX],
+              y: [0, 0, offsetY],
+              scale: [1, midScale, initialScale],
+              rotateY: [0, -3, -8],
+              opacity: [1, 0.85, 0],
             }}
             transition={{
               duration,
-              ease: [0.16, 1, 0.3, 1],
+              times: [0, 0.44, 1],
+              ease: [0.22, 1, 0.36, 1],
             }}
             style={{
               position: 'fixed',

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bell,
   Bookmark,
@@ -35,7 +35,7 @@ import type {
   SocialPost,
 } from '../../types';
 import type { WebRTCCallController } from '../../hooks/useWebRTCCall';
-import { UserAvatar } from '../Artwork';
+import { AssemEmblemA3D, UserAvatar } from '../Artwork';
 import { ChatPanel } from '../panels/ChatPanel';
 import { SocialPanel } from '../panels/SocialPanel';
 import { NovelsShowcasePanel } from '../panels/NovelsShowcasePanel';
@@ -45,7 +45,11 @@ import { DockWorkspaceModal } from '../panels/DockWorkspaceModal';
 import { MediaGalleryWorkspace } from '../panels/MediaShowcasePanels';
 import { CreativeStudioPanel } from '../panels/CreativeStudioPanel';
 import { FavoritesWorkspace } from '../panels/FavoritesWorkspace';
-import { VidMateHub } from '../panels/VidMateHub';
+import { AssemBrowserPanel } from '../panels/AssemBrowserPanel';
+
+const AssemNavEmblem: React.FC<{ className?: string }> = () => (
+  <AssemEmblemA3D size="xs" />
+);
 
 interface WhatsAppLayoutProps {
   authUser: { uid: string; displayName: string; photoUrl?: string } | null;
@@ -135,6 +139,7 @@ interface WhatsAppLayoutProps {
   onResetLocalCache: () => void;
   onLogout: () => void;
   onToast: (msg: string) => void;
+  onRegisterBackLayer?: (handler: (() => boolean) | null) => void;
 }
 
 type WhatsAppTab =
@@ -156,6 +161,27 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
   const [activeTab, setActiveTab] = useState<WhatsAppTab>('chats');
   const [callMode, setCallMode] = useState<'voice' | 'video'>('voice');
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+
+  const { onRegisterBackLayer } = props;
+  useEffect(() => {
+    if (!onRegisterBackLayer) return;
+    if (accountMenuOpen) {
+      onRegisterBackLayer(() => {
+        setAccountMenuOpen(false);
+        return true;
+      });
+      return () => onRegisterBackLayer(null);
+    }
+    if (activeTab !== 'chats') {
+      onRegisterBackLayer(() => {
+        setActiveTab('chats');
+        return true;
+      });
+      return () => onRegisterBackLayer(null);
+    }
+    onRegisterBackLayer(null);
+    return () => onRegisterBackLayer(null);
+  }, [accountMenuOpen, activeTab, onRegisterBackLayer]);
 
   const favCount =
     (props.favoritePosts?.length ?? 0) + (props.favoriteNovels?.length ?? 0);
@@ -186,7 +212,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
     { id: 'library', label: 'المكتبة', icon: Library },
     { id: 'photos', label: 'الصور', icon: ImageIcon },
     { id: 'videos', label: 'الفيديو', icon: Film },
-    { id: 'vidmate', label: 'VidMate', icon: Play },
+    { id: 'vidmate', label: 'متصفح 𝓐', icon: AssemNavEmblem },
     { id: 'files', label: 'الملفات', icon: FolderDown },
     { id: 'calls', label: 'المكالمات', icon: Phone },
     {
@@ -212,38 +238,39 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
   return (
     <div
       dir="rtl"
-      className="h-dvh w-screen bg-[#0b141a] text-[#e9edef] flex flex-col overflow-hidden"
+      className="h-dvh w-screen wa-cosmic-shell text-[#e9edef] flex flex-col overflow-hidden"
     >
-      {/* Top WhatsApp Web Desktop Bar */}
-      <header className="h-14 bg-[#202c33] border-b border-[#2a3942] px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-30">
-        <div className="flex items-center gap-3 min-w-0">
+      {/* Top WhatsApp Web Luminous Bar */}
+      <header className="h-14 wa-luminous-bar border-b px-2.5 sm:px-5 flex items-center justify-between gap-2 shrink-0 z-30">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab('chats')}
-            className="w-9 h-9 rounded-full bg-[#00a884] text-[#111b21] flex items-center justify-center font-display font-black text-base shrink-0 shadow cursor-pointer"
+            className="shrink-0 cursor-pointer transition-transform hover:scale-105"
+            title="عاصم"
           >
-            ع
+            <AssemEmblemA3D size="sm" />
           </button>
           <div className="min-w-0">
-            <h1 className="font-display font-extrabold text-sm sm:text-base text-white truncate">
-              عاصم · واتساب ويب
+            <h1 className="font-display font-extrabold text-xs sm:text-base text-white truncate drop-shadow-[0_0_10px_rgba(34,211,238,0.4)]">
+              {props.settings.userName} · واتساب
             </h1>
-            <p className="text-[11px] text-[#8696a0] truncate">
-              {props.settings.userName} · {props.settings.onlineStatus}
+            <p className="text-[10.5px] text-cyan-200/80 truncate">
+              {props.settings.onlineStatus}
             </p>
           </div>
         </div>
 
         {/* Quick Interface Switcher + Notifications + Profile */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {props.isOnline === false && (
             <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10.5px] font-bold">
               <WifiOff className="w-3 h-3" />
-              <span>وضع عدم الاتصال</span>
+              <span>دون اتصال</span>
             </span>
           )}
-          <div className="hidden md:flex items-center gap-1 bg-[#111b21] border border-[#2a3942] rounded-xl p-1">
-            <Layers className="w-3.5 h-3.5 text-[#00a884] mx-1.5" />
+          <div className="hidden md:flex items-center gap-1 bg-slate-950/80 border border-cyan-400/35 rounded-xl p-1 shadow-[0_0_16px_rgba(34,211,238,0.2)]">
+            <Layers className="w-3.5 h-3.5 text-[#00d4a8] mx-1.5" />
             {(
               [
                 ['whatsapp', 'واتساب'],
@@ -255,9 +282,9 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                 key={mode}
                 type="button"
                 onClick={() => handleQuickSwitchLayout(mode)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
                   props.settings.interfaceLayout === mode
-                    ? 'bg-[#00a884] text-[#111b21]'
+                    ? 'bg-gradient-to-r from-[#00d4a8] to-cyan-400 text-[#09151d] shadow-[0_0_14px_rgba(0,212,168,0.5)]'
                     : 'text-[#aebac1] hover:text-white'
                 }`}
               >
@@ -270,15 +297,15 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
             type="button"
             onClick={() => setActiveTab('notifications')}
             title="الإشعارات"
-            className={`relative w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer transition-colors ${
+            className={`relative w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer transition-all ${
               activeTab === 'notifications'
-                ? 'bg-[#00a884] border-[#00a884] text-[#111b21]'
-                : 'bg-[#111b21] hover:bg-[#2a3942] border-[#2a3942] text-[#aebac1]'
+                ? 'bg-[#00d4a8] border-cyan-300 text-[#09151d] shadow-[0_0_16px_rgba(0,212,168,0.55)]'
+                : 'bg-slate-950/80 hover:bg-slate-900 border-cyan-400/40 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.2)]'
             }`}
           >
             <Bell className="w-4 h-4" />
             {unreadNotifs > 0 && (
-              <span className="absolute -top-1 -left-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#00a884] text-[#111b21] text-[10px] font-black flex items-center justify-center tabular-nums border border-[#202c33]">
+              <span className="absolute -top-1 -left-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#00d4a8] text-[#09151d] text-[10px] font-black flex items-center justify-center tabular-nums border border-[#0b141a]">
                 {unreadNotifs}
               </span>
             )}
@@ -288,7 +315,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
             <button
               type="button"
               onClick={() => setAccountMenuOpen((v) => !v)}
-              className="flex items-center gap-2 rounded-full bg-[#111b21] hover:bg-[#2a3942] border border-[#2a3942] px-2.5 py-1 cursor-pointer transition-colors"
+              className="flex items-center gap-1.5 sm:gap-2 rounded-full bg-slate-950/85 hover:bg-slate-900 border border-cyan-400/55 px-2 sm:px-2.5 py-1 cursor-pointer transition-all shadow-[0_0_18px_rgba(34,211,238,0.28)]"
               title="الملف الشخصي وتبديل الحسابات"
             >
               <UserAvatar
@@ -296,15 +323,15 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                 withCrown={props.settings.showCrown !== false}
                 photoUrl={props.settings.photoUrl}
               />
-              <span className="hidden sm:inline text-xs font-bold text-[#e9edef]">
+              <span className="text-[11px] sm:text-xs font-extrabold text-white max-w-[92px] sm:max-w-[150px] truncate">
                 {props.settings.userName}
               </span>
             </button>
 
             {accountMenuOpen && (
-              <div className="absolute left-0 top-12 z-50 w-72 rounded-2xl bg-[#202c33] border border-[#2a3942] shadow-2xl p-3 space-y-2.5">
+              <div className="absolute left-0 top-12 z-50 w-72 rounded-2xl wa-luminous-card shadow-2xl p-3 space-y-2.5">
                 {/* Lightweight Profile Card */}
-                <div className="rounded-xl bg-[#111b21] border border-[#2a3942] p-2.5 flex items-center gap-2.5">
+                <div className="rounded-xl bg-slate-950/80 border border-cyan-400/35 p-2.5 flex items-center gap-2.5">
                   <UserAvatar
                     size="md"
                     withCrown={props.settings.showCrown !== false}
@@ -314,18 +341,18 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                     <p className="font-display font-bold text-xs text-white truncate">
                       {props.settings.userName}
                     </p>
-                    <p className="text-[11px] text-[#00a884] truncate">
+                    <p className="text-[11px] text-[#00d4a8] truncate">
                       {props.settings.role || 'قارئ وكاتب'}
                     </p>
                     {props.settings.bio && (
-                      <p className="text-[10.5px] text-[#8696a0] line-clamp-1 mt-0.5">
+                      <p className="text-[10.5px] text-slate-300 line-clamp-1 mt-0.5">
                         {props.settings.bio}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <p className="px-1 text-[10px] font-bold text-[#00a884]">
+                <p className="px-1 text-[10px] font-bold text-cyan-300">
                   تبديل الحسابات وإدارتها
                 </p>
                 <div className="space-y-1 max-h-40 overflow-y-auto cosmic-scroll">
@@ -341,8 +368,8 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                         }}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-right cursor-pointer ${
                           isActive
-                            ? 'bg-[#00a884]/20 text-white'
-                            : 'hover:bg-[#2a3942] text-[#e9edef]'
+                            ? 'bg-[#00a884]/25 border border-[#00d4a8]/50 text-white'
+                            : 'hover:bg-slate-800/80 text-[#e9edef]'
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
@@ -351,7 +378,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                             {acc.displayName}
                           </span>
                         </div>
-                        <span className="text-[10px] text-[#00a884] shrink-0">
+                        <span className="text-[10px] text-[#00d4a8] shrink-0">
                           {isActive ? 'نشط' : 'تبديل'}
                         </span>
                       </button>
@@ -364,7 +391,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                     setAccountMenuOpen(false);
                     props.onAddAccount?.();
                   }}
-                  className="w-full px-3 py-1.5 rounded-xl bg-[#00a884] text-[#111b21] text-xs font-black cursor-pointer"
+                  className="w-full px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#00d4a8] to-cyan-400 text-[#09151d] text-xs font-black cursor-pointer shadow-[0_0_16px_rgba(0,212,168,0.45)]"
                 >
                   + إضافة حساب جديد
                 </button>
@@ -374,7 +401,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                     setAccountMenuOpen(false);
                     setActiveTab('settings');
                   }}
-                  className="w-full px-3 py-1.5 rounded-xl bg-[#111b21] hover:bg-[#2a3942] text-xs text-[#e9edef] font-bold cursor-pointer"
+                  className="w-full px-3 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800 border border-white/15 text-xs text-[#e9edef] font-bold cursor-pointer"
                 >
                   إعدادات الحساب والواجهة
                 </button>
@@ -386,8 +413,8 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
 
       {/* Main WhatsApp Body: Right Navigation Rail + Active Workspace */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
-        {/* Desktop Vertical Navigation Rail */}
-        <nav className="hidden md:flex w-20 bg-[#202c33] border-l border-[#2a3942] flex-col items-center py-2.5 gap-1.5 shrink-0 overflow-y-auto cosmic-scroll">
+        {/* Desktop Vertical Luminous Navigation Rail */}
+        <nav className="hidden md:flex w-20 wa-luminous-bar border-l flex-col items-center py-2.5 gap-1.5 shrink-0 overflow-y-auto cosmic-scroll">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -397,10 +424,10 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 title={item.label}
-                className={`relative w-16 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer shrink-0 ${
+                className={`relative w-16 py-2 rounded-xl flex flex-col items-center justify-center gap-1 transition-all cursor-pointer shrink-0 ${
                   active
-                    ? 'bg-[#00a884]/20 text-[#00a884]'
-                    : 'text-[#aebac1] hover:bg-[#2a3942] hover:text-white'
+                    ? 'bg-gradient-to-b from-[#00d4a8]/25 to-cyan-500/20 border border-cyan-300/60 text-cyan-200 shadow-[0_0_16px_rgba(0,212,168,0.35)]'
+                    : 'text-[#aebac1] hover:bg-white/10 hover:text-white'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -408,7 +435,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                   {item.label}
                 </span>
                 {item.badge && item.badge > 0 ? (
-                  <span className="absolute top-1 left-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#00a884] text-[#111b21] text-[9.5px] font-black flex items-center justify-center tabular-nums">
+                  <span className="absolute top-1 left-1.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#00d4a8] text-[#09151d] text-[9.5px] font-black flex items-center justify-center tabular-nums">
                     {item.badge}
                   </span>
                 ) : null}
@@ -418,7 +445,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
         </nav>
 
         {/* Active Content Pane */}
-        <main className="flex-1 min-h-0 overflow-y-auto cosmic-scroll p-3 sm:p-4 bg-[#0b141a]">
+        <main className="flex-1 min-h-0 overflow-y-auto cosmic-scroll p-2.5 sm:p-4">
           {activeTab === 'chats' && (
             <div className="h-full min-h-[520px]">
               <ChatPanel
@@ -544,19 +571,25 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
           )}
 
           {activeTab === 'vidmate' && (
-            <VidMateHub
-              posts={props.posts}
-              files={props.files}
+            <AssemBrowserPanel
               variant="whatsapp"
-              onSaveToVault={props.onUploadFile}
-              onAttachToPost={(file, caption) => {
-                props.onAttachCreativeToPost?.(file, caption);
-                setActiveTab('status');
+              novels={props.novels}
+              publishedNovels={props.publishedNovels}
+              favoriteNovelIds={props.favoriteNovelIds}
+              onSelectNovel={(id) => {
+                props.onSelectNovel(id);
+                setActiveTab('novels');
               }}
-              onAttachToChat={(file, caption) => {
-                props.onAttachCreativeToChat?.(file, caption);
-                setActiveTab('chats');
+              onSaveToLibrary={props.onSaveToLibrary}
+              onPublishNovelToFeed={(novel) => {
+                void props.onAddPost(
+                  `📖 رواية مميزة من متصفح عاصم: «${novel.title}» بقلم ${novel.author}\n${novel.tagline}`,
+                  'مراجعات القراء'
+                );
               }}
+              onToggleFavoriteNovel={props.onToggleFavoriteNovel}
+              onAttachMediaToPost={props.onAttachCreativeToPost}
+              onAttachMediaToChat={props.onAttachCreativeToChat}
               onToast={props.onToast}
             />
           )}
@@ -714,8 +747,8 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
           )}
         </main>
 
-        {/* Mobile Bottom Scrollable Navigation Bar covering ALL sections */}
-        <nav className="md:hidden bg-[#202c33] border-t border-[#2a3942] px-1.5 py-1.5 flex items-center gap-1 shrink-0 overflow-x-auto">
+        {/* Mobile Bottom Luminous Navigation Bar covering ALL sections */}
+        <nav className="md:hidden wa-luminous-bar border-t px-1.5 py-1.5 flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -724,8 +757,10 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`relative px-2.5 py-1 rounded-lg flex flex-col items-center gap-0.5 cursor-pointer shrink-0 ${
-                  active ? 'text-[#00a884] bg-[#00a884]/10' : 'text-[#8696a0]'
+                className={`relative px-2.5 py-1 rounded-xl flex flex-col items-center gap-0.5 cursor-pointer shrink-0 transition-all ${
+                  active
+                    ? 'text-cyan-200 bg-gradient-to-b from-[#00d4a8]/25 to-cyan-500/20 border border-cyan-300/50 shadow-[0_0_12px_rgba(0,212,168,0.35)]'
+                    : 'text-[#8696a0] hover:text-white'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -733,7 +768,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                   {item.label}
                 </span>
                 {item.badge && item.badge > 0 ? (
-                  <span className="absolute top-0 left-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#00a884] text-[#111b21] text-[8.5px] font-black flex items-center justify-center tabular-nums">
+                  <span className="absolute top-0 left-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#00d4a8] text-[#09151d] text-[8.5px] font-black flex items-center justify-center tabular-nums">
                     {item.badge}
                   </span>
                 ) : null}

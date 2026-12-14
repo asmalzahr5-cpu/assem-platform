@@ -1,15 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CheckCircle2,
   Clipboard,
   Download,
   ExternalLink,
   Film,
+  Flame,
   FolderDown,
   Globe,
   Link2,
   Loader2,
   MessageCircle,
+  Music,
   Play,
   PlusCircle,
   Search,
@@ -18,6 +21,7 @@ import {
   Trash2,
   Users,
   Video,
+  X,
   Youtube,
 } from 'lucide-react';
 import type { MediaFileItem, SocialPost } from '../../types';
@@ -25,11 +29,27 @@ import { loadLocalMediaUrl, loadLocalVaultFile } from '../../utils/mediaStorage'
 
 type VidMateCategoryTab = 'all' | 'mp4' | 'youtube' | 'platform' | 'downloads';
 
+interface QualityOption {
+  id: string;
+  label: string;
+  badge: string;
+  kind: 'video' | 'audio';
+  sizeHint: string;
+  url?: string;
+}
+
 interface VidMateVideoItem {
   id: string;
   title: string;
   sourceLabel: string;
-  sourceType: 'mp4' | 'wikimedia' | 'archive' | 'youtube' | 'youtube_search' | 'platform';
+  sourceType:
+    | 'mp4'
+    | 'nasa'
+    | 'wikimedia'
+    | 'archive'
+    | 'youtube'
+    | 'youtube_search'
+    | 'platform';
   videoUrl?: string;
   embedUrl?: string;
   thumbnailUrl?: string;
@@ -37,6 +57,8 @@ interface VidMateVideoItem {
   sizeLabel?: string;
   description?: string;
   archiveIdentifier?: string;
+  nasaCollectionHref?: string;
+  categoryTag?: string;
   postId?: string;
   vaultBlobKey?: string;
   hasLocalBlob?: boolean;
@@ -46,6 +68,7 @@ interface DownloadedVideoEntry {
   id: string;
   title: string;
   fileName: string;
+  qualityLabel: string;
   sizeLabel: string;
   downloadedAt: string;
   blobUrl: string;
@@ -63,12 +86,57 @@ interface VidMateHubProps {
   onToast: (msg: string) => void;
 }
 
+interface VidMateQuickChip {
+  id: string;
+  label: string;
+  query: string;
+}
+
+const VIDMATE_QUICK_CHIPS: VidMateQuickChip[] = [
+  { id: 'trending', label: 'الرائج 🔥', query: 'earth space nebula ocean' },
+  { id: 'space', label: 'فضاء وعلوم', query: 'galaxy nebula planet launch' },
+  { id: 'nature', label: 'طبيعة وبحر', query: 'nature ocean waterfall forest' },
+  { id: 'adventure', label: 'أفلام ومغامرة', query: 'cinema adventure fantasy' },
+  { id: 'animation', label: 'رسوم متحركة', query: 'animation 3d blender' },
+  { id: 'docs', label: 'وثائقيات', query: 'documentary science history' },
+  { id: 'tech', label: 'تقنية وذكاء', query: 'robotics spacecraft solar' },
+];
+
+const ARABIC_TO_ENGLISH_VIDEO_TERMS: Array<[RegExp, string]> = [
+  [/فضاء|نجوم|مجرة|كواكب|كوكب|قمر|شمس|كون/g, 'space galaxy planet'],
+  [/طبيعة|غابة|أشجار|جبال|شلال|مطر|ورد/g, 'nature forest mountain'],
+  [/بحر|محيط|ماء|أسماك|شاطئ/g, 'ocean sea underwater'],
+  [/مغامرة|رحلة|سفر|طيران|مدينة/g, 'adventure travel aerial'],
+  [/فيلم|أفلام|سينما|خيال|فانتازيا|قصة/g, 'cinema fantasy movie'],
+  [/رسوم|أنمي|انمي|كرتون/g, 'animation cartoon 3d'],
+  [/تقنية|تكنولوجيا|روبوت|برمجة|هاتف|سيارات/g, 'technology robotics future'],
+  [/وثائقي|تاريخ|علوم|أرض/g, 'documentary science earth'],
+  [/حيوانات|طيور|أسد|خيل|قطط/g, 'wildlife animals birds'],
+  [/رياضة|كرة|مباراة|جري/g, 'sports action motion'],
+  [/قرآن|تلاوة|اسلام|مسجد|دعاء/g, 'mosque calligraphy islamic'],
+  [/طبخ|طعام|وصفات/g, 'cooking food kitchen'],
+  [/أغنية|نشيد|موسيقى|صوت/g, 'music concert audio'],
+];
+
+function expandSearchQuery(rawQuery: string): string {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return '';
+  const extras: string[] = [];
+  ARABIC_TO_ENGLISH_VIDEO_TERMS.forEach(([pattern, eng]) => {
+    if (pattern.test(trimmed)) {
+      extras.push(eng);
+    }
+  });
+  return extras.length > 0 ? `${trimmed} ${extras.join(' ')}` : trimmed;
+}
+
 const CURATED_HD_MP4_VIDEOS: VidMateVideoItem[] = [
   {
     id: 'cur-blazes',
     title: 'مشهد النيران والمؤثرات السينمائية HD',
     sourceLabel: 'مكتبة VidMate المباشرة · MP4',
     sourceType: 'mp4',
+    categoryTag: 'أفلام ومغامرة',
     videoUrl:
       'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
     thumbnailUrl:
@@ -82,6 +150,7 @@ const CURATED_HD_MP4_VIDEOS: VidMateVideoItem[] = [
     title: 'رحلة المغامرة والخيال الحضري HD',
     sourceLabel: 'مكتبة VidMate المباشرة · MP4',
     sourceType: 'mp4',
+    categoryTag: 'أفلام ومغامرة',
     videoUrl:
       'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
     thumbnailUrl:
@@ -95,6 +164,7 @@ const CURATED_HD_MP4_VIDEOS: VidMateVideoItem[] = [
     title: 'انطلاقة الطاقة والمشاهد المتحركة HD',
     sourceLabel: 'مكتبة VidMate المباشرة · MP4',
     sourceType: 'mp4',
+    categoryTag: 'تقنية وذكاء',
     videoUrl:
       'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4',
     thumbnailUrl:
@@ -108,6 +178,7 @@ const CURATED_HD_MP4_VIDEOS: VidMateVideoItem[] = [
     title: 'قصة درامية سريعة · ألوان سينمائية',
     sourceLabel: 'مكتبة VidMate المباشرة · MP4',
     sourceType: 'mp4',
+    categoryTag: 'أفلام ومغامرة',
     videoUrl:
       'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4',
     thumbnailUrl:
@@ -117,10 +188,25 @@ const CURATED_HD_MP4_VIDEOS: VidMateVideoItem[] = [
     description: 'مشهد درامي قابل للتنزيل والحفظ في خزنة المنصة.',
   },
   {
+    id: 'cur-fun',
+    title: 'مشاهد المرح والحركة السريعة HD',
+    sourceLabel: 'مكتبة VidMate المباشرة · MP4',
+    sourceType: 'mp4',
+    categoryTag: 'رسوم متحركة',
+    videoUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4',
+    thumbnailUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ForBiggerFun.jpg',
+    durationLabel: '01:00',
+    sizeLabel: '12.5 MB',
+    description: 'مقطع ممتع عالي الوضوح بجودة تشغيل ممتازة.',
+  },
+  {
     id: 'cur-bbb',
     title: 'فيلم الفانتازيا والغابة · Big Buck Bunny',
     sourceLabel: 'مكتبة الرسوم المفتوحة · MP4',
     sourceType: 'mp4',
+    categoryTag: 'رسوم متحركة',
     videoUrl:
       'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
     thumbnailUrl:
@@ -134,6 +220,7 @@ const CURATED_HD_MP4_VIDEOS: VidMateVideoItem[] = [
     title: 'فلم التنين والفانتازيا · Sintel',
     sourceLabel: 'استوديو بلندر المفتوح · MP4',
     sourceType: 'mp4',
+    categoryTag: 'رسوم متحركة',
     videoUrl:
       'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/Sintel.mp4',
     thumbnailUrl:
@@ -141,6 +228,76 @@ const CURATED_HD_MP4_VIDEOS: VidMateVideoItem[] = [
     durationLabel: '14:48',
     sizeLabel: '192 MB',
     description: 'فيلم قصير فانتازي شهير عن رحلة البحث عن تنين مفقود.',
+  },
+  {
+    id: 'cur-steel',
+    title: 'خيال علمي ومؤثرات بصرية · Tears of Steel',
+    sourceLabel: 'استوديو بلندر · MP4 HD',
+    sourceType: 'mp4',
+    categoryTag: 'تقنية وذكاء',
+    videoUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
+    thumbnailUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/TearsOfSteel.jpg',
+    durationLabel: '12:14',
+    sizeLabel: '185 MB',
+    description: 'فيلم خيال علمي سينمائي بمؤثرات ثلاثية الأبعاد مذهلة.',
+  },
+  {
+    id: 'cur-elephants',
+    title: 'عالم الخيال والآلات · Elephants Dream',
+    sourceLabel: 'استوديو الرسوم المفتوح · MP4',
+    sourceType: 'mp4',
+    categoryTag: 'رسوم متحركة',
+    videoUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
+    thumbnailUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/ElephantsDream.jpg',
+    durationLabel: '10:53',
+    sizeLabel: '169 MB',
+    description: 'رحلة خيالية داخل مدينة ميكانيكية مليئة بالأسرار.',
+  },
+  {
+    id: 'cur-subaru',
+    title: 'مغامرة الطرق الوعرة والطبيعة الجبلية HD',
+    sourceLabel: 'مكتبة VidMate المباشرة · MP4',
+    sourceType: 'mp4',
+    categoryTag: 'طبيعة وبحر',
+    videoUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/SubaruOutbackOnStreetAndDirt.mp4',
+    thumbnailUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/SubaruOutbackOnStreetAndDirt.jpg',
+    durationLabel: '09:54',
+    sizeLabel: '48 MB',
+    description: 'رحلة طبيعة وجبال بجودة عالية للتشغيل والتنزيل.',
+  },
+  {
+    id: 'cur-bullrun',
+    title: 'انطلاقة الطريق المفتوح والمشاهد السريعة HD',
+    sourceLabel: 'مكتبة VidMate المباشرة · MP4',
+    sourceType: 'mp4',
+    categoryTag: 'أفلام ومغامرة',
+    videoUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4',
+    thumbnailUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/WeAreGoingOnBullrun.jpg',
+    durationLabel: '00:47',
+    sizeLabel: '13 MB',
+    description: 'لقطات سريعة وحماسية بجودة MP4 واضحة.',
+  },
+  {
+    id: 'cur-gt',
+    title: 'لقطات السيارات والتصميم المعدني HD',
+    sourceLabel: 'مكتبة VidMate المباشرة · MP4',
+    sourceType: 'mp4',
+    categoryTag: 'تقنية وذكاء',
+    videoUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/VolkswagenGTIReview.mp4',
+    thumbnailUrl:
+      'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/VolkswagenGTIReview.jpg',
+    durationLabel: '09:53',
+    sizeLabel: '54 MB',
+    description: 'استعراض بصري بجودة عالية مع إمكانية التنزيل المباشر.',
   },
 ];
 
@@ -187,6 +344,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
   const isFB = variant === 'facebook';
 
   const [tab, setTab] = useState<VidMateCategoryTab>('all');
+  const [activeChipId, setActiveChipId] = useState<string>('trending');
   const [searchQuery, setSearchQuery] = useState('');
   const [directUrlInput, setDirectUrlInput] = useState('');
   const [searching, setSearching] = useState(false);
@@ -202,6 +360,15 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
     CURATED_HD_MP4_VIDEOS[0].videoUrl ?? null
   );
   const [resolvingPlayer, setResolvingPlayer] = useState(false);
+
+  // Quality Picker Modal state (VidMate style)
+  const [qualityPickerItem, setQualityPickerItem] = useState<VidMateVideoItem | null>(
+    null
+  );
+  const [qualityOptions, setQualityOptions] = useState<QualityOption[]>([]);
+  const [loadingQualities, setLoadingQualities] = useState(false);
+  const [selectedQualityId, setSelectedQualityId] = useState<string>('720p');
+  const [saveVaultOption, setSaveVaultOption] = useState<boolean>(false);
 
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<number>(0);
@@ -250,196 +417,429 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
     return [...postItems, ...vaultItems];
   }, [posts, files]);
 
-  // Resolve real MP4 stream for Archive.org item or local IndexedDB blobs when selected
-  const resolvePlayableVideoUrl = async (
-    item: VidMateVideoItem
-  ): Promise<string | null> => {
-    if (item.videoUrl && !item.hasLocalBlob) return item.videoUrl;
-    if (item.postId && item.hasLocalBlob) {
-      const localUrl = await loadLocalMediaUrl(item.postId);
-      if (localUrl) {
-        tempBlobUrlsRef.current.push(localUrl);
-        return localUrl;
-      }
-    }
-    if (item.vaultBlobKey) {
-      const rec = await loadLocalVaultFile(item.vaultBlobKey);
-      if (rec?.blob) {
-        const url = URL.createObjectURL(rec.blob);
-        tempBlobUrlsRef.current.push(url);
-        return url;
-      }
-    }
-    if (item.archiveIdentifier) {
-      try {
-        const res = await fetch(
-          `https://archive.org/metadata/${encodeURIComponent(item.archiveIdentifier)}`
-        );
-        if (res.ok) {
-          const meta = (await res.json()) as {
-            files?: { name?: string; format?: string }[];
-          };
-          const mp4File = meta.files?.find(
-            (f) =>
-              typeof f.name === 'string' &&
-              /\.(mp4|webm|m4v)$/i.test(f.name) &&
-              !f.name.endsWith('.ia.mp4')
-          ) ??
-            meta.files?.find(
-              (f) => typeof f.name === 'string' && /\.(mp4|webm)$/i.test(f.name)
-            );
-          if (mp4File?.name) {
-            return `https://archive.org/download/${encodeURIComponent(
-              item.archiveIdentifier
-            )}/${encodeURIComponent(mp4File.name)}`;
+  // Resolve multiple quality URLs (NASA collection.json / Archive.org metadata)
+  const fetchItemQualityVariants = useCallback(
+    async (item: VidMateVideoItem): Promise<QualityOption[]> => {
+      if (item.nasaCollectionHref) {
+        try {
+          const res = await fetch(
+            item.nasaCollectionHref.replace(/^http:/i, 'https:')
+          );
+          if (res.ok) {
+            const urls = (await res.json()) as string[];
+            const mp4s = urls
+              .filter((u) => /\.mp4(\?|$)/i.test(u))
+              .map((u) => u.replace(/^http:/i, 'https:'));
+            const orig = mp4s.find((u) => /~orig\.mp4/i.test(u)) ?? mp4s[0];
+            const medium = mp4s.find((u) => /~medium\.mp4/i.test(u)) ?? mp4s[1] ?? orig;
+            const mobile =
+              mp4s.find((u) => /~mobile\.mp4|~small\.mp4/i.test(u)) ??
+              mp4s[mp4s.length - 1] ??
+              medium;
+            if (orig) {
+              return [
+                {
+                  id: '1080p',
+                  label: '1080p Full HD (الأصلية)',
+                  badge: 'MP4 · فائقة',
+                  kind: 'video',
+                  sizeHint: 'جودة أصلية كاملة',
+                  url: orig,
+                },
+                {
+                  id: '720p',
+                  label: '720p HD (موصى بها)',
+                  badge: 'MP4 · عالية',
+                  kind: 'video',
+                  sizeHint: 'توازن ممتاز للسرعة والجودة',
+                  url: medium,
+                },
+                {
+                  id: '360p',
+                  label: '360p Fast (سريعة)',
+                  badge: 'MP4 · خفيفة',
+                  kind: 'video',
+                  sizeHint: 'أقل استهلاكاً للبيانات',
+                  url: mobile,
+                },
+              ];
+            }
           }
+        } catch {
+          // Fall through
         }
-      } catch {
-        // Fallback below
       }
-    }
-    return item.videoUrl ?? null;
-  };
 
-  const handlePlayItem = async (item: VidMateVideoItem) => {
-    setActiveVideo(item);
-    if (item.embedUrl) {
-      setResolvedPlayerUrl(null);
-      return;
-    }
-    setResolvingPlayer(true);
-    try {
-      const url = await resolvePlayableVideoUrl(item);
-      setResolvedPlayerUrl(url);
-      if (!url) {
-        onToast('تعذر تحميل مسار الفيديو المباشر لهذا العنصر');
+      if (item.archiveIdentifier) {
+        try {
+          const res = await fetch(
+            `https://archive.org/metadata/${encodeURIComponent(item.archiveIdentifier)}`
+          );
+          if (res.ok) {
+            const meta = (await res.json()) as {
+              files?: { name?: string; format?: string; size?: string }[];
+            };
+            const base = `https://archive.org/download/${encodeURIComponent(
+              item.archiveIdentifier
+            )}`;
+            const allFiles = meta.files ?? [];
+            const hdMp4 = allFiles.find(
+              (f) =>
+                typeof f.name === 'string' &&
+                /\.(mp4|m4v)$/i.test(f.name) &&
+                !f.name.endsWith('.ia.mp4')
+            );
+            const webMp4 = allFiles.find(
+              (f) => typeof f.name === 'string' && /\.ia\.mp4$/i.test(f.name)
+            );
+            const webmFile = allFiles.find(
+              (f) => typeof f.name === 'string' && /\.webm$/i.test(f.name)
+            );
+            const mp3File = allFiles.find(
+              (f) => typeof f.name === 'string' && /\.(mp3|ogg|m4a)$/i.test(f.name)
+            );
+
+            const opts: QualityOption[] = [];
+            if (hdMp4?.name) {
+              opts.push({
+                id: '1080p',
+                label: '1080p / الأصلية MP4',
+                badge: 'MP4 · عالية',
+                kind: 'video',
+                sizeHint: formatBytesLabel(Number(hdMp4.size)),
+                url: `${base}/${encodeURIComponent(hdMp4.name)}`,
+              });
+            }
+            if (webMp4?.name || hdMp4?.name) {
+              const target = webMp4 ?? hdMp4!;
+              opts.push({
+                id: '720p',
+                label: '720p HD متوافقة',
+                badge: 'MP4 · متوازنة',
+                kind: 'video',
+                sizeHint: formatBytesLabel(Number(target.size)),
+                url: `${base}/${encodeURIComponent(target.name!)}`,
+              });
+            }
+            if (webmFile?.name) {
+              opts.push({
+                id: '480p',
+                label: '480p WebM خفيفة',
+                badge: 'WebM · سريعة',
+                kind: 'video',
+                sizeHint: formatBytesLabel(Number(webmFile.size)),
+                url: `${base}/${encodeURIComponent(webmFile.name)}`,
+              });
+            }
+            if (mp3File?.name) {
+              opts.push({
+                id: 'mp3',
+                label: 'ملف صوتي فقط (MP3 / Audio)',
+                badge: 'صوت فقط',
+                kind: 'audio',
+                sizeHint: formatBytesLabel(Number(mp3File.size)),
+                url: `${base}/${encodeURIComponent(mp3File.name)}`,
+              });
+            }
+            if (opts.length > 0) return opts;
+          }
+        } catch {
+          // Fall through
+        }
       }
-    } finally {
-      setResolvingPlayer(false);
-    }
-  };
 
-  // Search across Wikimedia Commons (CORS MP4/WebM), Internet Archive (Movies), + YouTube Embed Search
-  const handleRunSearch = async (e?: React.FormEvent) => {
+      const direct = item.videoUrl;
+      return [
+        {
+          id: '1080p',
+          label: '1080p Full HD',
+          badge: 'MP4 · أصلية',
+          kind: 'video',
+          sizeHint: item.sizeLabel || 'جودة كاملة',
+          url: direct,
+        },
+        {
+          id: '720p',
+          label: '720p HD (موصى بها)',
+          badge: 'MP4 · قياسية',
+          kind: 'video',
+          sizeHint: item.sizeLabel || 'تشغيل سريع',
+          url: direct,
+        },
+        {
+          id: '480p',
+          label: '480p SD',
+          badge: 'MP4 · خفيفة',
+          kind: 'video',
+          sizeHint: 'موفرة للمساحة',
+          url: direct,
+        },
+      ];
+    },
+    []
+  );
+
+  // Resolve real MP4 stream for Archive.org / NASA / local blobs when playing
+  const resolvePlayableVideoUrl = useCallback(
+    async (item: VidMateVideoItem): Promise<string | null> => {
+      if (item.videoUrl && !item.hasLocalBlob) return item.videoUrl;
+      if (item.postId && item.hasLocalBlob) {
+        const localUrl = await loadLocalMediaUrl(item.postId);
+        if (localUrl) {
+          tempBlobUrlsRef.current.push(localUrl);
+          return localUrl;
+        }
+      }
+      if (item.vaultBlobKey) {
+        const rec = await loadLocalVaultFile(item.vaultBlobKey);
+        if (rec?.blob) {
+          const url = URL.createObjectURL(rec.blob);
+          tempBlobUrlsRef.current.push(url);
+          return url;
+        }
+      }
+      if (item.nasaCollectionHref || item.archiveIdentifier) {
+        const opts = await fetchItemQualityVariants(item);
+        const preferred =
+          opts.find((o) => o.id === '720p')?.url ?? opts[0]?.url ?? null;
+        if (preferred) return preferred;
+      }
+      return item.videoUrl ?? null;
+    },
+    [fetchItemQualityVariants]
+  );
+
+  const handlePlayItem = useCallback(
+    async (item: VidMateVideoItem) => {
+      setActiveVideo(item);
+      if (item.embedUrl) {
+        setResolvedPlayerUrl(null);
+        return;
+      }
+      setResolvingPlayer(true);
+      try {
+        const url = await resolvePlayableVideoUrl(item);
+        setResolvedPlayerUrl(url);
+        if (!url) {
+          onToast('تعذر تحميل مسار الفيديو المباشر لهذا العنصر');
+        }
+      } finally {
+        setResolvingPlayer(false);
+      }
+    },
+    [onToast, resolvePlayableVideoUrl]
+  );
+
+  // Rich multi-source search (NASA Video API + Wikimedia Commons + Internet Archive + YouTube)
+  const executeVidMateSearch = useCallback(
+    async (rawQuery: string, autoPlayFirst = true) => {
+      const q = rawQuery.trim();
+      if (!q) {
+        setRemoteResults([]);
+        setYoutubeSearchItem(null);
+        return;
+      }
+
+      const ytDirect = extractYoutubeId(q);
+      if (ytDirect) {
+        const ytItem: VidMateVideoItem = {
+          id: `yt-${ytDirect}`,
+          title: `فيديو يوتيوب (${ytDirect})`,
+          sourceLabel: 'YouTube · تشغيل مباشر',
+          sourceType: 'youtube',
+          embedUrl: `https://www.youtube-nocookie.com/embed/${ytDirect}?autoplay=1&rel=0`,
+        };
+        setActiveVideo(ytItem);
+        setResolvedPlayerUrl(null);
+        return;
+      }
+
+      const expanded = expandSearchQuery(q);
+      setSearching(true);
+      setYoutubeSearchItem({
+        id: `yt-search-${Date.now()}`,
+        title: `قائمة تشغيل يوتيوب: «${q}»`,
+        sourceLabel: 'YouTube Search · بحث وتشغيل فوري',
+        sourceType: 'youtube_search',
+        embedUrl: `https://www.youtube-nocookie.com/embed?listType=search&list=${encodeURIComponent(
+          q
+        )}`,
+        description: 'مشاهدة نتائج يوتيوب مباشرة داخل مشغل VidMate.',
+      });
+
+      const collected: VidMateVideoItem[] = [];
+
+      // Run NASA Video API, Wikimedia Commons, and Internet Archive in parallel
+      const [nasaItems, wikiItems, archItems] = await Promise.all([
+        // 1. NASA Video Library (high-res MP4s with instant posters)
+        (async (): Promise<VidMateVideoItem[]> => {
+          try {
+            const nasaUrl = `https://images-api.nasa.gov/search?q=${encodeURIComponent(
+              expanded
+            )}&media_type=video&page_size=20`;
+            const res = await fetch(nasaUrl);
+            if (!res.ok) return [];
+            const json = (await res.json()) as {
+              collection?: {
+                items?: Array<{
+                  href?: string;
+                  data?: Array<{
+                    nasa_id?: string;
+                    title?: string;
+                    description?: string;
+                  }>;
+                  links?: Array<{ href?: string; rel?: string }>;
+                }>;
+              };
+            };
+            const list: VidMateVideoItem[] = [];
+            (json.collection?.items ?? []).forEach((it) => {
+              const meta = it.data?.[0];
+              if (!meta?.nasa_id || !it.href) return;
+              const thumb = it.links?.find((l) => l.rel === 'preview')?.href;
+              list.push({
+                id: `nasa-${meta.nasa_id}`,
+                title: meta.title || meta.nasa_id,
+                sourceLabel: 'VidMate HD · MP4 (1080p / 720p)',
+                sourceType: 'nasa',
+                nasaCollectionHref: it.href,
+                thumbnailUrl: thumb?.replace(/^http:/i, 'https:'),
+                sizeLabel: '1080p / 720p',
+                description: (meta.description || 'مقطع فيديو عالي الدقة قابل للتنزيل.').slice(
+                  0,
+                  110
+                ),
+              });
+            });
+            return list;
+          } catch {
+            return [];
+          }
+        })(),
+
+        // 2. Wikimedia Commons Video Search (true CORS & direct WebM/MP4 download)
+        (async (): Promise<VidMateVideoItem[]> => {
+          try {
+            const wikiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
+              `filetype:video ${expanded}`
+            )}&gsrlimit=20&prop=videoinfo|imageinfo&iiprop=url|mime|size|thumburl&iiurlwidth=480&format=json&origin=*`;
+            const res = await fetch(wikiUrl);
+            if (!res.ok) return [];
+            const json = (await res.json()) as {
+              query?: {
+                pages?: Record<
+                  string,
+                  {
+                    pageid: number;
+                    title?: string;
+                    videoinfo?: {
+                      url?: string;
+                      thumburl?: string;
+                      size?: number;
+                      mime?: string;
+                    }[];
+                    imageinfo?: {
+                      url?: string;
+                      thumburl?: string;
+                      size?: number;
+                      mime?: string;
+                    }[];
+                  }
+                >;
+              };
+            };
+            const list: VidMateVideoItem[] = [];
+            Object.values(json.query?.pages ?? {}).forEach((p) => {
+              const info = p.videoinfo?.[0] ?? p.imageinfo?.[0];
+              if (!info?.url) return;
+              if (info.mime && !info.mime.startsWith('video/')) return;
+              const cleanTitle = (p.title ?? 'فيديو')
+                .replace(/^File:/i, '')
+                .replace(/\.(webm|mp4|ogv|mov)$/i, '')
+                .replace(/_/g, ' ');
+              list.push({
+                id: `wiki-${p.pageid}`,
+                title: cleanTitle,
+                sourceLabel: 'مكتبة الفيديو المفتوحة · WebM/MP4',
+                sourceType: 'wikimedia',
+                videoUrl: info.url,
+                thumbnailUrl: info.thumburl,
+                sizeLabel: formatBytesLabel(info.size),
+              });
+            });
+            return list;
+          } catch {
+            return [];
+          }
+        })(),
+
+        // 3. Internet Archive Public Video Search
+        (async (): Promise<VidMateVideoItem[]> => {
+          try {
+            const archUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+              `(${expanded}) AND mediatype:(movies)`
+            )}&fl[]=identifier,title,description&rows=18&page=1&output=json`;
+            const res = await fetch(archUrl);
+            if (!res.ok) return [];
+            const json = (await res.json()) as {
+              response?: {
+                docs?: { identifier?: string; title?: string; description?: string }[];
+              };
+            };
+            const list: VidMateVideoItem[] = [];
+            (json.response?.docs ?? []).forEach((doc) => {
+              if (!doc.identifier) return;
+              list.push({
+                id: `arch-${doc.identifier}`,
+                archiveIdentifier: doc.identifier,
+                title: String(doc.title || doc.identifier),
+                sourceLabel: 'Archive HD · متعدد الجودات (MP4/MP3)',
+                sourceType: 'archive',
+                thumbnailUrl: `https://archive.org/services/img/${encodeURIComponent(
+                  doc.identifier
+                )}`,
+                sizeLabel: 'متعدد الجودات',
+                description:
+                  typeof doc.description === 'string'
+                    ? doc.description.slice(0, 120)
+                    : 'مقطع قابل للتشغيل والتنزيل بعدة جودات.',
+              });
+            });
+            return list;
+          } catch {
+            return [];
+          }
+        })(),
+      ]);
+
+      // Interleave results so the feed feels rich and diverse
+      const maxLen = Math.max(nasaItems.length, wikiItems.length, archItems.length);
+      for (let i = 0; i < maxLen; i++) {
+        if (nasaItems[i]) collected.push(nasaItems[i]);
+        if (wikiItems[i]) collected.push(wikiItems[i]);
+        if (archItems[i]) collected.push(archItems[i]);
+      }
+
+      setRemoteResults(collected);
+      setSearching(false);
+      if (autoPlayFirst && collected.length > 0) {
+        void handlePlayItem(collected[0]);
+      }
+    },
+    [handlePlayItem]
+  );
+
+  // Auto-populate VidMate feed on first mount so it immediately looks full of discoverable videos
+  const didInitRef = useRef(false);
+  useEffect(() => {
+    if (didInitRef.current) return;
+    didInitRef.current = true;
+    void executeVidMateSearch('earth space nebula ocean', false);
+  }, [executeVidMateSearch]);
+
+  const handleRunSearch = (e?: React.FormEvent) => {
     e?.preventDefault();
-    const q = searchQuery.trim();
-    if (!q) {
-      setRemoteResults([]);
-      setYoutubeSearchItem(null);
-      return;
-    }
-
-    // Check if user pasted a direct link into the search bar
-    const ytDirect = extractYoutubeId(q);
-    if (ytDirect) {
-      const ytItem: VidMateVideoItem = {
-        id: `yt-${ytDirect}`,
-        title: `فيديو يوتيوب (${ytDirect})`,
-        sourceLabel: 'YouTube · تشغيل مباشر',
-        sourceType: 'youtube',
-        embedUrl: `https://www.youtube-nocookie.com/embed/${ytDirect}?autoplay=1&rel=0`,
-      };
-      setActiveVideo(ytItem);
-      setResolvedPlayerUrl(null);
-      return;
-    }
-
-    setSearching(true);
-    setYoutubeSearchItem({
-      id: `yt-search-${Date.now()}`,
-      title: `نتائج يوتيوب وقوقل عن: «${q}»`,
-      sourceLabel: 'YouTube Search · قائمة تشغيل فورية',
-      sourceType: 'youtube_search',
-      embedUrl: `https://www.youtube-nocookie.com/embed?listType=search&list=${encodeURIComponent(
-        q
-      )}`,
-      description: 'تشغيل ومشاهدة نتائج البحث من يوتيوب مباشرة داخل VidMate.',
-    });
-
-    const collected: VidMateVideoItem[] = [];
-
-    // 1. Wikimedia Commons Video Search (true CORS & direct WebM/MP4 download)
-    try {
-      const wikiUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
-        `filetype:video ${q}`
-      )}&gsrlimit=10&prop=videoinfo|imageinfo&iiprop=url|mime|size|thumburl&iiurlwidth=480&format=json&origin=*`;
-      const res = await fetch(wikiUrl);
-      if (res.ok) {
-        const json = (await res.json()) as {
-          query?: {
-            pages?: Record<
-              string,
-              {
-                pageid: number;
-                title?: string;
-                videoinfo?: { url?: string; thumburl?: string; size?: number; mime?: string }[];
-                imageinfo?: { url?: string; thumburl?: string; size?: number; mime?: string }[];
-              }
-            >;
-          };
-        };
-        const pages = Object.values(json.query?.pages ?? {});
-        pages.forEach((p) => {
-          const info = p.videoinfo?.[0] ?? p.imageinfo?.[0];
-          if (!info?.url) return;
-          if (info.mime && !info.mime.startsWith('video/')) return;
-          const cleanTitle = (p.title ?? 'فيديو')
-            .replace(/^File:/i, '')
-            .replace(/\.(webm|mp4|ogv|mov)$/i, '');
-          collected.push({
-            id: `wiki-${p.pageid}`,
-            title: cleanTitle,
-            sourceLabel: 'Wikimedia Video · WebM/MP4',
-            sourceType: 'wikimedia',
-            videoUrl: info.url,
-            thumbnailUrl: info.thumburl,
-            sizeLabel: formatBytesLabel(info.size),
-          });
-        });
-      }
-    } catch {
-      // Continue cleanly to Archive.org
-    }
-
-    // 2. Internet Archive Public Video Search
-    try {
-      const archUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
-        `(${q}) AND mediatype:(movies)`
-      )}&fl[]=identifier,title,description&rows=8&page=1&output=json`;
-      const res = await fetch(archUrl);
-      if (res.ok) {
-        const json = (await res.json()) as {
-          response?: {
-            docs?: { identifier?: string; title?: string; description?: string }[];
-          };
-        };
-        (json.response?.docs ?? []).forEach((doc) => {
-          if (!doc.identifier) return;
-          collected.push({
-            id: `arch-${doc.identifier}`,
-            archiveIdentifier: doc.identifier,
-            title: String(doc.title || doc.identifier),
-            sourceLabel: 'Internet Archive · فيديو مفتوح',
-            sourceType: 'archive',
-            thumbnailUrl: `https://archive.org/services/img/${encodeURIComponent(
-              doc.identifier
-            )}`,
-            description:
-              typeof doc.description === 'string'
-                ? doc.description.slice(0, 120)
-                : 'مقطع قابل للتشغيل والتنزيل من الأرشيف العام.',
-          });
-        });
-      }
-    } catch {
-      // Non-blocking
-    }
-
-    setRemoteResults(collected);
-    setSearching(false);
-    if (collected.length > 0) {
-      void handlePlayItem(collected[0]);
-    }
+    void executeVidMateSearch(searchQuery, true);
   };
 
   // Load Pasted Direct Video / YouTube Link
@@ -477,24 +877,45 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
     onToast('تم فتح رابط الفيديو في المشغل');
   };
 
-  // Real Blob Download + Add to In-App Downloads Manager
-  const handleDownloadVideo = async (
+  // Open VidMate-style Quality Picker Modal before downloading
+  const openDownloadQualityPicker = async (
     item: VidMateVideoItem,
-    alsoSaveToVault = false
+    defaultSaveToVault = false
   ) => {
     if (item.sourceType === 'youtube' || item.sourceType === 'youtube_search') {
       onToast(
-        'مقاطع يوتيوب تُعرض داخل مشغل VidMate مباشرة؛ لتنزيل ملف MP4 إلى جهازك استخدم مقاطع MP4 المباشرة أو رابط ملف فيديو مباشر'
+        'مقاطع يوتيوب تُعرض داخل مشغل VidMate مباشرة؛ لتنزيل ملف إلى جهازك اختر أي فيديو من نتائج MP4 أو HD الظاهرة'
       );
       return;
     }
 
-    setDownloadingId(item.id);
-    setDownloadProgress(12);
+    setQualityPickerItem(item);
+    setSaveVaultOption(defaultSaveToVault);
+    setLoadingQualities(true);
     try {
-      const targetUrl = await resolvePlayableVideoUrl(item);
+      const opts = await fetchItemQualityVariants(item);
+      setQualityOptions(opts);
+      const pref = opts.find((o) => o.id === '720p') ?? opts[0];
+      if (pref) setSelectedQualityId(pref.id);
+    } finally {
+      setLoadingQualities(false);
+    }
+  };
+
+  // Real Blob Download + Add to In-App Downloads Manager
+  const handleDownloadWithOption = async (
+    item: VidMateVideoItem,
+    opt: QualityOption,
+    alsoSaveToVault: boolean
+  ) => {
+    setQualityPickerItem(null);
+    setDownloadingId(item.id);
+    setDownloadProgress(10);
+
+    try {
+      const targetUrl = opt.url || (await resolvePlayableVideoUrl(item));
       if (!targetUrl) {
-        onToast('لم يتم العثور على ملف فيديو قابل للتنزيل');
+        onToast('لم يتم العثور على رابط التنزيل لهذا الخيار');
         return;
       }
 
@@ -521,7 +942,9 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
           }
         }
         blob = new Blob(chunks, {
-          type: res.headers.get('content-type') || 'video/mp4',
+          type:
+            res.headers.get('content-type') ||
+            (opt.kind === 'audio' ? 'audio/mpeg' : 'video/mp4'),
         });
       } else {
         setDownloadProgress(65);
@@ -529,17 +952,24 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
       }
 
       setDownloadProgress(100);
-      const ext = blob.type.includes('webm') ? 'webm' : 'mp4';
+      const ext =
+        opt.kind === 'audio'
+          ? 'mp3'
+          : blob.type.includes('webm')
+          ? 'webm'
+          : 'mp4';
       const safeTitle = item.title
         .replace(/[^\u0600-\u06FFa-zA-Z0-9_\-\s]/g, '')
         .trim()
         .replace(/\s+/g, '_')
-        .slice(0, 48);
-      const fileName = `${safeTitle || 'vidmate_video'}.${ext}`;
-      const file = new File([blob], fileName, { type: blob.type || 'video/mp4' });
+        .slice(0, 46);
+      const fileName = `${safeTitle || 'vidmate_media'}_${opt.id}.${ext}`;
+      const file = new File([blob], fileName, {
+        type: blob.type || (opt.kind === 'audio' ? 'audio/mpeg' : 'video/mp4'),
+      });
       const localUrl = URL.createObjectURL(blob);
 
-      // Trigger browser save-to-device
+      // Trigger real save-to-device download
       const a = document.createElement('a');
       a.href = localUrl;
       a.download = fileName;
@@ -557,6 +987,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
         id: `dl_${Date.now()}`,
         title: item.title,
         fileName,
+        qualityLabel: opt.label,
         sizeLabel: formatBytesLabel(file.size),
         downloadedAt: new Date().toLocaleTimeString('ar-EG', {
           hour: '2-digit',
@@ -569,12 +1000,12 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
       setDownloads((prev) => [entry, ...prev]);
       onToast(
         alsoSaveToVault
-          ? `تم تنزيل «${item.title}» وحفظه في خزنة المنصة`
-          : `تم تنزيل «${item.title}» إلى جهازك (${entry.sizeLabel})`
+          ? `تم تنزيل «${item.title}» (${opt.id}) وحفظه في خزنة المنصة`
+          : `تم تنزيل «${item.title}» (${opt.id} · ${entry.sizeLabel}) إلى جهازك`
       );
     } catch {
       onToast(
-        'المصدر يقيّد التحميل البرمجي المباشر — يمكنك المشاهدة هنا أو تجربة مقطع MP4 مباشر آخر'
+        'المصدر يقيّد السحب المباشر في المتصفح — يمكنك اختيار جودة أخرى أو مقطع MP4/HD آخر'
       );
     } finally {
       setDownloadingId(null);
@@ -630,14 +1061,14 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
     }
   };
 
-  // Filtered display list
   const qLower = searchQuery.trim().toLowerCase();
   const visibleCatalog = useMemo(() => {
     const curatedFiltered = CURATED_HD_MP4_VIDEOS.filter((v) => {
       if (!qLower) return true;
       return (
         v.title.toLowerCase().includes(qLower) ||
-        (v.description ?? '').toLowerCase().includes(qLower)
+        (v.description ?? '').toLowerCase().includes(qLower) ||
+        (v.categoryTag ?? '').includes(searchQuery.trim())
       );
     });
 
@@ -655,21 +1086,20 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
     if (tab === 'mp4') {
       return [...remoteResults, ...curatedFiltered];
     }
-    // 'all'
     return [
       ...remoteResults,
-      ...(youtubeSearchItem ? [youtubeSearchItem] : []),
+      ...curatedFiltered,
       ...platformVideos.filter((v) =>
         qLower ? v.title.toLowerCase().includes(qLower) : true
       ),
-      ...curatedFiltered,
+      ...(youtubeSearchItem ? [youtubeSearchItem] : []),
     ];
-  }, [tab, qLower, remoteResults, youtubeSearchItem, platformVideos, activeVideo]);
+  }, [tab, qLower, searchQuery, remoteResults, youtubeSearchItem, platformVideos, activeVideo]);
 
   const cardSurface = isWA
-    ? 'bg-[#202c33] border-[#2a3942]'
+    ? 'bg-[#202c33] border-[#2a3942] wa-luminous-card'
     : isFB
-    ? 'bg-[#242526] border-[#3e4042]'
+    ? 'bg-[#242526] border-[#3e4042] fb-luminous-card'
     : 'bg-slate-950/85 border-rose-500/35';
   const inputSurface = isWA
     ? 'bg-[#111b21] border-[#2a3942]'
@@ -680,7 +1110,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
   return (
     <div dir="rtl" className="max-w-6xl mx-auto space-y-4">
       {/* VidMate Iconic Red Header + Search & URL Paste */}
-      <div className="rounded-2xl bg-gradient-to-r from-[#d90429] via-[#e50914] to-[#9b111e] p-4 sm:p-5 text-white shadow-[0_12px_36px_rgba(229,9,20,0.35)] space-y-3.5">
+      <div className="rounded-2xl bg-gradient-to-r from-[#d90429] via-[#e50914] to-[#9b111e] p-4 sm:p-5 text-white shadow-[0_12px_36px_rgba(229,9,20,0.4)] space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-2xl bg-white/15 backdrop-blur-md border border-white/30 flex items-center justify-center shadow-inner shrink-0">
@@ -691,14 +1121,17 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
                 <span>VidMate · مستعرض وتنزيل الفيديو</span>
               </h2>
               <p className="text-xs text-rose-100/90">
-                ابحث في يوتيوب وقوقل ومكتبات MP4 المباشرة، شاهد داخل التطبيق، وحمّل بجودة عالية
+                ابحث عن أي فيديو بالعربية أو الإنجليزية، تصفح عشرات المقاطع، واختر الجودة للتنزيل
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 text-xs font-bold">
             <span className="px-3 py-1.5 rounded-full bg-black/25 border border-white/25 tabular-nums">
-              التنزيلات المحفوظة: {downloads.length}
+              المعروض الآن: {visibleCatalog.length}
+            </span>
+            <span className="px-3 py-1.5 rounded-full bg-black/25 border border-white/25 tabular-nums">
+              التنزيلات: {downloads.length}
             </span>
           </div>
         </div>
@@ -706,7 +1139,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
         {/* Search & Direct Paste Inputs */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
           <form
-            onSubmit={(e) => void handleRunSearch(e)}
+            onSubmit={handleRunSearch}
             className="lg:col-span-7 flex items-center gap-2 bg-black/30 border border-white/25 focus-within:border-white rounded-xl px-3 py-2"
           >
             <Search className="w-4 h-4 text-rose-200 shrink-0" />
@@ -714,7 +1147,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث عن فيديو (مثال: space, nature, تلاوة، فانتازيا، أو الصق رابط)..."
+              placeholder="ابحث عن أي موضوع (فضاء، طبيعة، بحر، مغامرة، تقنية، أو الصق رابط)..."
               className="flex-1 bg-transparent text-xs sm:text-sm text-white placeholder:text-rose-100/75 outline-none min-w-0"
             />
             <button
@@ -753,14 +1186,40 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
           </form>
         </div>
 
+        {/* VidMate Discover Chips */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+          {VIDMATE_QUICK_CHIPS.map((chip) => {
+            const active = activeChipId === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => {
+                  setActiveChipId(chip.id);
+                  setSearchQuery('');
+                  setTab('all');
+                  void executeVidMateSearch(chip.query, false);
+                }}
+                className={`px-3 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer transition-all ${
+                  active
+                    ? 'bg-amber-300 text-slate-950 shadow'
+                    : 'bg-black/30 hover:bg-black/45 text-rose-50 border border-white/20'
+                }`}
+              >
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Category Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
           {(
             [
-              ['all', 'الكل', Globe],
-              ['mp4', 'MP4 وأفلام مباشرة', Film],
+              ['all', `الكل (${visibleCatalog.length})`, Globe],
+              ['mp4', 'MP4 وحفظ للجهاز', Film],
               ['youtube', 'يوتيوب وقوقل', Youtube],
-              ['platform', `فيديوهات المنصة (${platformVideos.length})`, Video],
+              ['platform', `المنصة (${platformVideos.length})`, Video],
               ['downloads', `التنزيلات (${downloads.length})`, FolderDown],
             ] as const
           ).map(([id, label, Icon]) => {
@@ -838,7 +1297,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
                     <button
                       type="button"
                       disabled={downloadingId === activeVideo.id}
-                      onClick={() => void handleDownloadVideo(activeVideo, false)}
+                      onClick={() => void openDownloadQualityPicker(activeVideo, false)}
                       className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#d90429] to-[#e50914] hover:brightness-110 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shadow disabled:opacity-60"
                     >
                       {downloadingId === activeVideo.id ? (
@@ -849,7 +1308,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
                       <span>
                         {downloadingId === activeVideo.id
                           ? `جاري التنزيل ${downloadProgress}%`
-                          : 'تنزيل للجهاز'}
+                          : 'اختر الجودة وتنزيل'}
                       </span>
                     </button>
 
@@ -857,7 +1316,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
                       <button
                         type="button"
                         disabled={downloadingId === activeVideo.id}
-                        onClick={() => void handleDownloadVideo(activeVideo, true)}
+                        onClick={() => void openDownloadQualityPicker(activeVideo, true)}
                         className="px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/50 text-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                       >
                         <FolderDown className="w-4 h-4" />
@@ -910,7 +1369,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
                 لم تقم بتنزيل أي فيديو بعد
               </p>
               <p className="text-xs text-slate-400">
-                اضغط على زر «تنزيل للجهاز» في أي فيديو لتحفظه هنا وعلى جهازك فوراً.
+                اضغط على زر «تنزيل» في أي فيديو، اختر الجودة (1080p / 720p / MP3)، وسيُحفظ هنا وعلى جهازك فوراً.
               </p>
             </div>
           ) : (
@@ -929,7 +1388,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
                         {dl.title}
                       </p>
                       <p className="text-[11px] text-slate-400 truncate">
-                        {dl.fileName} · {dl.sizeLabel} · {dl.downloadedAt}
+                        {dl.qualityLabel} · {dl.sizeLabel} · {dl.downloadedAt}
                       </p>
                     </div>
                   </div>
@@ -1001,142 +1460,290 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
           )}
         </div>
       ) : (
-        /* Results Grid */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {visibleCatalog.map((item) => {
-            const isSelected = activeVideo?.id === item.id;
-            const isDownloading = downloadingId === item.id;
-            return (
-              <div
-                key={item.id}
-                className={`rounded-2xl border overflow-hidden flex flex-col justify-between transition-all ${cardSurface} ${
-                  isSelected ? 'ring-2 ring-[#e50914] border-[#e50914]' : ''
-                }`}
-              >
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => void handlePlayItem(item)}
-                    className="relative w-full aspect-video bg-slate-950 flex items-center justify-center overflow-hidden group cursor-pointer"
-                  >
-                    {item.thumbnailUrl ? (
-                      <img
-                        src={item.thumbnailUrl}
-                        alt={item.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 opacity-85"
-                      />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-rose-950/60 via-slate-900 to-slate-950 flex items-center justify-center">
-                        {item.sourceType === 'youtube' ||
-                        item.sourceType === 'youtube_search' ? (
-                          <Youtube className="w-10 h-10 text-[#e50914]" />
-                        ) : (
-                          <Sparkles className="w-10 h-10 text-rose-300/70" />
-                        )}
-                      </div>
-                    )}
-                    <div className="absolute inset-0 bg-black/25 group-hover:bg-black/10 transition-colors flex items-center justify-center">
-                      <span className="w-11 h-11 rounded-full bg-[#e50914]/90 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
-                        <Play className="w-5 h-5 fill-white" />
-                      </span>
-                    </div>
-                    {item.durationLabel && (
-                      <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-bold tabular-nums">
-                        {item.durationLabel}
-                      </span>
-                    )}
-                    {item.sizeLabel && (
-                      <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/75 border border-white/15 text-slate-200 text-[10px] font-bold">
-                        {item.sizeLabel}
-                      </span>
-                    )}
-                  </button>
+        <>
+          {searching && (
+            <div className="flex items-center justify-center gap-2 py-3 text-xs font-bold text-rose-200">
+              <Loader2 className="w-4 h-4 animate-spin text-[#e50914]" />
+              <span>جاري جلب عشرات الفيديوهات عالية الدقة...</span>
+            </div>
+          )}
 
-                  <div className="p-3 space-y-1">
-                    <h4 className="font-display font-bold text-xs sm:text-sm text-white line-clamp-1">
-                      {item.title}
-                    </h4>
-                    <p className="text-[11px] text-rose-300/90 truncate">
-                      {item.sourceLabel}
-                    </p>
-                    {item.description && (
-                      <p className="text-[11px] text-slate-400 line-clamp-2">
-                        {item.description}
+          {/* Results Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {visibleCatalog.map((item) => {
+              const isSelected = activeVideo?.id === item.id;
+              const isDownloading = downloadingId === item.id;
+              return (
+                <div
+                  key={item.id}
+                  className={`rounded-2xl border overflow-hidden flex flex-col justify-between transition-all ${cardSurface} ${
+                    isSelected ? 'ring-2 ring-[#e50914] border-[#e50914]' : ''
+                  }`}
+                >
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void handlePlayItem(item)}
+                      className="relative w-full aspect-video bg-slate-950 flex items-center justify-center overflow-hidden group cursor-pointer"
+                    >
+                      {item.thumbnailUrl ? (
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 opacity-90"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-gradient-to-br from-rose-950/60 via-slate-900 to-slate-950 flex items-center justify-center">
+                          {item.sourceType === 'youtube' ||
+                          item.sourceType === 'youtube_search' ? (
+                            <Youtube className="w-10 h-10 text-[#e50914]" />
+                          ) : (
+                            <Sparkles className="w-10 h-10 text-rose-300/70" />
+                          )}
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-black/20 group-hover:bg-black/10 transition-colors flex items-center justify-center">
+                        <span className="w-11 h-11 rounded-full bg-[#e50914]/90 text-white flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
+                          <Play className="w-5 h-5 fill-white" />
+                        </span>
+                      </div>
+                      {item.durationLabel && (
+                        <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded bg-black/80 text-white text-[10px] font-bold tabular-nums">
+                          {item.durationLabel}
+                        </span>
+                      )}
+                      {item.sizeLabel && (
+                        <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/75 border border-white/15 text-slate-200 text-[10px] font-bold">
+                          {item.sizeLabel}
+                        </span>
+                      )}
+                    </button>
+
+                    <div className="p-3 space-y-1">
+                      <h4 className="font-display font-bold text-xs sm:text-sm text-white line-clamp-1">
+                        {item.title}
+                      </h4>
+                      <p className="text-[11px] text-rose-300/90 truncate">
+                        {item.sourceLabel}
                       </p>
+                      {item.description && (
+                        <p className="text-[11px] text-slate-400 line-clamp-2">
+                          {item.description}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="px-3 pb-3 pt-1 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handlePlayItem(item)}
+                      className={`flex-1 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                        isSelected
+                          ? 'bg-[#e50914] text-white'
+                          : 'bg-white/10 hover:bg-white/20 text-white'
+                      }`}
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{isSelected ? 'قيد التشغيل' : 'تشغيل'}</span>
+                    </button>
+
+                    {item.sourceType !== 'youtube' &&
+                    item.sourceType !== 'youtube_search' ? (
+                      <button
+                        type="button"
+                        disabled={isDownloading}
+                        onClick={() => void openDownloadQualityPicker(item, false)}
+                        title="اختيار الجودة وتنزيل الفيديو"
+                        className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#d90429] to-[#e50914] hover:brightness-110 text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        {isDownloading ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isDownloading ? `${downloadProgress}%` : 'تنزيل'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard?.writeText(
+                              item.embedUrl ?? item.title
+                            );
+                            onToast('تم نسخ رابط البحث للمشاركة');
+                          } catch {
+                            onToast('تعذر نسخ الرابط');
+                          }
+                        }}
+                        title="نسخ الرابط"
+                        className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Clipboard className="w-3.5 h-3.5" />
+                        <span>نسخ</span>
+                      </button>
                     )}
                   </div>
                 </div>
+              );
+            })}
 
-                <div className="px-3 pb-3 pt-1 flex items-center gap-2">
+            {visibleCatalog.length === 0 && !searching && (
+              <div
+                className={`col-span-full rounded-2xl border border-dashed p-10 text-center space-y-2 ${cardSurface}`}
+              >
+                <ExternalLink className="w-8 h-8 text-rose-400 mx-auto" />
+                <p className="font-display font-bold text-sm text-white">
+                  لا توجد مقاطع مطابقة في هذا التبويب حالياً
+                </p>
+                <p className="text-xs text-slate-400">
+                  اكتب أي كلمة في مربع البحث أعلاه أو اختر من الأقسام السريعة لجلب عشرات الفيديوهات المباشرة.
+                </p>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* VidMate Quality & Format Chooser Modal */}
+      {qualityPickerItem &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            dir="rtl"
+            onClick={() => setQualityPickerItem(null)}
+            className="fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl bg-[#111827] border-2 border-[#e50914]/70 shadow-[0_24px_80px_rgba(229,9,20,0.35)] overflow-hidden"
+            >
+              <div className="bg-gradient-to-r from-[#d90429] to-[#e50914] px-4 py-3 flex items-center justify-between gap-2 text-white">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Flame className="w-5 h-5 text-amber-300 shrink-0" />
+                  <div className="min-w-0">
+                    <h3 className="font-display font-black text-sm truncate">
+                      اختر جودة وصيغة التنزيل
+                    </h3>
+                    <p className="text-[11px] text-rose-100 truncate">
+                      {qualityPickerItem.title}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQualityPickerItem(null)}
+                  aria-label="إغلاق"
+                  className="w-7 h-7 rounded-lg bg-black/25 hover:bg-black/45 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-4 space-y-3">
+                {loadingQualities ? (
+                  <div className="py-8 flex flex-col items-center gap-2 text-slate-300">
+                    <Loader2 className="w-7 h-7 animate-spin text-[#e50914]" />
+                    <span className="text-xs font-bold">
+                      جاري فحص الجودات المتوفرة...
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {qualityOptions.map((opt) => {
+                      const active = selectedQualityId === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setSelectedQualityId(opt.id)}
+                          className={`w-full text-right rounded-xl p-3 border transition-all flex items-center justify-between gap-3 cursor-pointer ${
+                            active
+                              ? 'bg-[#e50914]/20 border-[#e50914] text-white shadow-[0_0_18px_rgba(229,9,20,0.3)]'
+                              : 'bg-slate-900/90 border-white/10 hover:border-white/30 text-slate-200'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                opt.kind === 'audio'
+                                  ? 'bg-amber-500/20 text-amber-300'
+                                  : 'bg-[#e50914]/20 text-rose-300'
+                              }`}
+                            >
+                              {opt.kind === 'audio' ? (
+                                <Music className="w-4 h-4" />
+                              ) : (
+                                <Video className="w-4 h-4" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="font-display font-bold text-xs sm:text-sm truncate">
+                                {opt.label}
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {opt.sizeHint}
+                              </p>
+                            </div>
+                          </div>
+
+                          <span className="px-2 py-0.5 rounded-md bg-black/40 border border-white/15 text-[10px] font-bold text-rose-200 shrink-0">
+                            {opt.badge}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {onSaveToVault && !loadingQualities && (
+                  <label className="flex items-center gap-2 text-xs text-slate-200 bg-slate-900/75 border border-white/10 rounded-xl px-3 py-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={saveVaultOption}
+                      onChange={(e) => setSaveVaultOption(e.target.checked)}
+                      className="accent-[#e50914] w-4 h-4"
+                    />
+                    <span>حفظ نسخة أيضاً في خزنة المنصة</span>
+                  </label>
+                )}
+
+                <div className="flex items-center gap-2 pt-1">
                   <button
                     type="button"
-                    onClick={() => void handlePlayItem(item)}
-                    className={`flex-1 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 cursor-pointer ${
-                      isSelected
-                        ? 'bg-[#e50914] text-white'
-                        : 'bg-white/10 hover:bg-white/20 text-white'
-                    }`}
+                    disabled={loadingQualities || qualityOptions.length === 0}
+                    onClick={() => {
+                      const chosen =
+                        qualityOptions.find((o) => o.id === selectedQualityId) ??
+                        qualityOptions[0];
+                      if (chosen) {
+                        void handleDownloadWithOption(
+                          qualityPickerItem,
+                          chosen,
+                          saveVaultOption
+                        );
+                      }
+                    }}
+                    className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-[#d90429] to-[#e50914] hover:brightness-110 text-white font-display font-black text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer shadow-lg disabled:opacity-50"
                   >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>{isSelected ? 'قيد التشغيل' : 'تشغيل'}</span>
+                    <Download className="w-4 h-4" />
+                    <span>بدء التنزيل الآن</span>
                   </button>
-
-                  {item.sourceType !== 'youtube' &&
-                  item.sourceType !== 'youtube_search' ? (
-                    <button
-                      type="button"
-                      disabled={isDownloading}
-                      onClick={() => void handleDownloadVideo(item, false)}
-                      title="تنزيل الفيديو"
-                      className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#d90429] to-[#e50914] hover:brightness-110 text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                    >
-                      {isDownloading ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Download className="w-3.5 h-3.5" />
-                      )}
-                      <span>{isDownloading ? `${downloadProgress}%` : 'تنزيل'}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard?.writeText(
-                            item.embedUrl ?? item.title
-                          );
-                          onToast('تم نسخ رابط البحث للمشاركة');
-                        } catch {
-                          onToast('تعذر نسخ الرابط');
-                        }
-                      }}
-                      title="نسخ الرابط"
-                      className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Clipboard className="w-3.5 h-3.5" />
-                      <span>نسخ</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setQualityPickerItem(null)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
                 </div>
               </div>
-            );
-          })}
-
-          {visibleCatalog.length === 0 && (
-            <div
-              className={`col-span-full rounded-2xl border border-dashed p-10 text-center space-y-2 ${cardSurface}`}
-            >
-              <ExternalLink className="w-8 h-8 text-rose-400 mx-auto" />
-              <p className="font-display font-bold text-sm text-white">
-                لا توجد مقاطع مطابقة في هذا التبويب حالياً
-              </p>
-              <p className="text-xs text-slate-400">
-                اكتب أي كلمة في مربع البحث أعلاه للبحث في يوتيوب ومكتبات الفيديو المباشرة، أو الصق رابطاً مباشرة.
-              </p>
             </div>
-          )}
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

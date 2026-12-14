@@ -58,6 +58,7 @@ interface NovelsShowcasePanelProps {
   onUpdateReaderSettings: (patch: Partial<AppSettings>) => void;
   onExpand: () => void;
   expanded?: boolean;
+  isPortrait?: boolean;
 }
 
 export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
@@ -82,6 +83,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   onUpdateReaderSettings,
   onExpand,
   expanded = false,
+  isPortrait = false,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
@@ -170,7 +172,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
     return (
       <div
         onDoubleClick={onExpand}
-        className="card-3d-depth cosmic-panel cosmic-panel-cyan rounded-2xl p-3.5 relative overflow-hidden group cursor-pointer select-none h-full flex flex-col justify-between"
+        className="card-3d-depth cosmic-panel cosmic-panel-cyan rounded-2xl p-3.5 relative overflow-hidden group cursor-pointer select-none h-full min-h-0 flex flex-col justify-between"
         title="انقر نقرتين للتكبير والطيران لملء الشاشة"
       >
         {/* Subtle Corner Expand Button */}
@@ -188,7 +190,11 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
         </button>
 
         {/* Main Content Matching Screenshot */}
-        <div className="flex flex-row-reverse items-center gap-3.5 sm:gap-4 flex-1">
+        <div
+          className={`flex flex-row-reverse items-center gap-2.5 sm:gap-3.5 min-h-0 min-w-0 ${
+            isPortrait ? 'shrink-0' : 'flex-1'
+          }`}
+        >
           {/* Left 3D Tilted Book Cover */}
           <div
             onClick={(e) => {
@@ -196,7 +202,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
               onSelectNovel(compactNovel.id);
               onExpand();
             }}
-            className="w-[108px] sm:w-[126px] md:w-[138px] aspect-[180/250] shrink-0 book-3d-hero"
+            className="w-[92px] sm:w-[114px] md:w-[132px] aspect-[180/250] shrink-0 book-3d-hero"
           >
             <BookCoverArt
               theme={compactNovel.coverTheme}
@@ -206,30 +212,30 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
           </div>
 
           {/* Right Literary Info */}
-          <div className="flex-1 min-w-0 flex flex-col items-start text-right space-y-2 py-1">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/80 border border-amber-400/45 shadow-[0_0_12px_rgba(251,191,36,0.2)]">
+          <div className="flex-1 min-w-0 flex flex-col items-start text-right space-y-1.5 py-0.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-900/80 border border-amber-400/45 shadow-[0_0_12px_rgba(251,191,36,0.2)] max-w-full">
               <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span className="font-display font-bold text-xs text-amber-100 whitespace-nowrap">
+              <span className="font-display font-bold text-[11px] sm:text-xs text-amber-100 truncate">
                 الروايات المنشورة ({compactNovels.length})
               </span>
             </div>
 
             <div className="min-w-0 w-full">
-              <h3 className="font-display font-extrabold text-xl sm:text-2xl text-white leading-tight truncate drop-shadow-[0_2px_10px_rgba(56,189,248,0.45)]">
+              <h3 className="font-display font-extrabold text-base sm:text-xl text-white leading-tight truncate drop-shadow-[0_2px_10px_rgba(56,189,248,0.45)]">
                 {compactNovel.title}
               </h3>
-              <p className="text-xs sm:text-sm text-sky-200/85 mt-0.5 truncate">
+              <p className="text-[11px] sm:text-xs text-sky-200/85 mt-0.5 truncate">
                 {compactNovel.author} • {compactNovel.chapters.length} فصول
               </p>
             </div>
 
-            <div className="w-full border-t border-cyan-400/20 pt-2 flex items-center gap-2 text-xs sm:text-sm text-amber-100/90">
-              <Feather className="w-4 h-4 text-amber-300 shrink-0" />
+            <div className="w-full border-t border-cyan-400/20 pt-1.5 flex items-center gap-1.5 text-[11px] sm:text-xs text-amber-100/90 min-w-0">
+              <Feather className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span className="truncate">{compactNovel.tagline}</span>
             </div>
 
             {/* Action Buttons Row */}
-            <div className="flex items-center gap-2 pt-1 relative">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5 relative max-w-full">
               <button
                 type="button"
                 onClick={(e) => {
@@ -237,7 +243,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                   onSelectNovel(compactNovel.id);
                   onExpand();
                 }}
-                className="shimmer-sweep btn-3d-gold flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-display font-bold text-xs sm:text-sm transition-transform cursor-pointer whitespace-nowrap"
+                className="shimmer-sweep btn-3d-gold flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-500 via-amber-400 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-display font-bold text-[11px] sm:text-xs transition-transform cursor-pointer whitespace-nowrap"
               >
                 <BookOpen className="w-3.5 h-3.5" />
                 <span>قراءة الفصل</span>
@@ -361,8 +367,46 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
           </div>
         </div>
 
+        {/* Portrait Vertical Literary Quick Switcher & Chapter Snippet */}
+        {isPortrait && (
+          <div className="mt-2 pt-2 border-t border-cyan-400/20 flex-1 min-h-0 flex flex-col justify-between gap-1.5 overflow-hidden">
+            <div className="flex flex-wrap items-center gap-1.5 overflow-hidden">
+              {compactNovels.slice(0, 4).map((item) => {
+                const active = item.id === compactNovel.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectNovel(item.id);
+                    }}
+                    className={`px-2 py-0.5 rounded-lg border text-[10px] font-bold truncate max-w-[140px] cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-amber-500/25 border-amber-300/75 text-amber-100'
+                        : 'bg-slate-900/75 border-white/10 text-sky-200 hover:border-cyan-400/45'
+                    }`}
+                  >
+                    {item.title}
+                  </button>
+                );
+              })}
+            </div>
+            {compactNovel.chapters[0]?.content?.[0] && (
+              <div className="rounded-xl bg-slate-950/60 border border-cyan-400/20 px-2.5 py-1.5 overflow-hidden">
+                <p className="text-[10.5px] text-amber-200/90 font-bold truncate">
+                  {compactNovel.chapters[0].title}
+                </p>
+                <p className="text-[10.5px] text-slate-200/85 leading-relaxed line-clamp-3 mt-0.5">
+                  {compactNovel.chapters[0].content[0]}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Bottom Pagination Dots */}
-        <div className="flex items-center justify-center gap-1.5 pt-2.5 overflow-x-auto">
+        <div className="flex items-center justify-center gap-1.5 pt-2.5 overflow-x-auto shrink-0">
           {compactNovels.slice(0, 8).map((item) => {
             const active = item.id === compactNovel.id;
             return (

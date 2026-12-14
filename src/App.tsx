@@ -26,6 +26,7 @@ import {
   Layers,
   Wand2,
   WifiOff,
+  Maximize2,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
@@ -82,7 +83,9 @@ import type {
   SocialPost,
 } from './types';
 import { CosmicBackground } from './components/CosmicBackground';
-import { AssemLogo3D, UserAvatar } from './components/Artwork';
+import { AssemEmblemA3D, AssemLogo3D, UserAvatar } from './components/Artwork';
+import { KeyboardToggleController } from './components/KeyboardToggleController';
+import { AccountSwitchModal } from './components/AccountSwitchModal';
 import { LoginScreen, type OnboardingResult } from './components/LoginScreen';
 import { FlyingPanelOverlay } from './components/FlyingPanelOverlay';
 import { SidebarPanel } from './components/panels/SidebarPanel';
@@ -95,6 +98,7 @@ import { SettingsPanel } from './components/panels/SettingsPanel';
 import { PdfPickerModal } from './components/panels/PdfPickerModal';
 import { FileReaderModal } from './components/panels/FileReaderModal';
 import { CreativeStudioPanel } from './components/panels/CreativeStudioPanel';
+import { AssemBrowserPanel } from './components/panels/AssemBrowserPanel';
 import { VidMateHub } from './components/panels/VidMateHub';
 import {
   FloatingPhotosMiniPanel,
@@ -336,14 +340,15 @@ export default function App() {
     return () => window.removeEventListener('resize', updateSize);
   }, []);
 
-  const isPortrait = viewport.w < 900;
-  const stageW = isPortrait ? 680 : 1280;
-  const stageScale = isPortrait
-    ? viewport.w / stageW
-    : Math.min(viewport.w / stageW, viewport.h / 870);
+  const isPortrait = viewport.h > viewport.w;
+  const safePad = viewport.w < 500 ? 12 : 16;
+  const availW = Math.max(280, viewport.w - safePad * 2);
+  const availH = Math.max(400, viewport.h - safePad * 2);
+  const stageW = isPortrait ? 800 : 1280;
   const stageH = isPortrait
-    ? Math.max(850, Math.round(viewport.h / stageScale))
-    : Math.max(820, Math.round(viewport.h / stageScale));
+    ? Math.min(1960, Math.max(1060, Math.round(availH / (availW / stageW))))
+    : 840;
+  const stageScale = Math.min(availW / stageW, availH / stageH);
 
   // Search State
   const [searchQuery, setSearchQuery] = useState('');
@@ -357,6 +362,23 @@ export default function App() {
   const [expandedPanel, setExpandedPanel] = useState<PanelId | null>(null);
   const [originRect, setOriginRect] = useState<PanelRect | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Account Switch Confirmation & Translucent Centered Spinner State
+  const [pendingSwitchAccount, setPendingSwitchAccount] =
+    useState<SavedAccountProfile | null>(null);
+  const [switchingAccount, setSwitchingAccount] =
+    useState<SavedAccountProfile | null>(null);
+
+  // Phone Hardware Back Button Navigation Stack State
+  const [subLayoutHasBack, setSubLayoutHasBack] = useState(false);
+  const subLayoutBackRef = useRef<(() => boolean) | null>(null);
+  const handleRegisterBackLayer = useCallback(
+    (handler: (() => boolean) | null) => {
+      subLayoutBackRef.current = handler;
+      setSubLayoutHasBack(Boolean(handler));
+    },
+    []
+  );
 
   // Refs for capturing exact screen-space bounding boxes before flying expansion
   const sidebarRef = useRef<HTMLDivElement | null>(null);
@@ -381,6 +403,17 @@ export default function App() {
 
   // Real WebRTC Call Controller
   const rtc = useWebRTCCall(authUser, settings, showToast);
+
+  const activeAuthUid =
+    authUser?.uid && !authUser.uid.startsWith('offline_') ? authUser.uid : null;
+  const hasAuthUser = Boolean(authUser);
+  const activeCallIdRef = useRef<string | null>(null);
+  activeCallIdRef.current = rtc.activeCall?.callId ?? null;
+  const authDisplayNameRef = useRef<string>('عاصم');
+  authDisplayNameRef.current =
+    authUser?.displayName || settings.userName || 'عاصم';
+  const fetchedPostMetaRef = useRef<Set<string>>(new Set());
+  const postMetaSessionRef = useRef<string>('');
 
   // Online/Offline Connectivity Listener
   useEffect(() => {
@@ -412,9 +445,7 @@ export default function App() {
 
   // 1. Firebase Auth & Profile/Private-Settings Hydration (With Offline Entry Support)
   useEffect(() => {
-    if (navigator.onLine) {
-      void setFirestoreNetworkOnline(true).then(() => testConnection());
-    } else {
+    if (!navigator.onLine) {
       void setFirestoreNetworkOnline(false);
     }
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
@@ -436,6 +467,9 @@ export default function App() {
         }
         return;
       }
+      if (navigator.onLine) {
+        void testConnection();
+      }
       const isPhoneOrGoogle = fbUser.providerData.some(
         (p) => p.providerId === 'phone' || p.providerId === 'google.com'
       );
@@ -443,7 +477,11 @@ export default function App() {
         return;
       }
 
-      let resolvedName = fbUser.displayName || latestSettingsRef.current.userName || 'عاصم';
+      let resolvedName =
+        fbUser.displayName ||
+        (fbUser.email ? fbUser.email.split('@')[0] : '') ||
+        latestSettingsRef.current.userName ||
+        'عاصم';
       let resolvedPhoto = fbUser.photoURL ?? latestSettingsRef.current.photoUrl;
       let resolvedRole = latestSettingsRef.current.role || 'قارئ وكاتب';
       let resolvedCrown = latestSettingsRef.current.showCrown !== false;
@@ -461,6 +499,8 @@ export default function App() {
           isAuthenticated: true,
           contactType: cType,
           contactValue: cVal || undefined,
+          userName: resolvedName,
+          ...(resolvedPhoto ? { photoUrl: resolvedPhoto } : {}),
         };
 
         if (pubSnap.exists()) {
@@ -578,13 +618,13 @@ export default function App() {
 
   // 2. Real-time Presence Heartbeat (Online/LastSeen in Firestore)
   useEffect(() => {
-    if (!authUser) return;
-    const uid = authUser.uid;
+    if (!activeAuthUid) return;
+    const uid = activeAuthUid;
     const userRef = doc(db, 'users', uid);
 
     const pushPresence = (online: boolean) => {
       void updateDoc(userRef, {
-        isOnline: online && settings.showOnlineStatus,
+        isOnline: online && latestSettingsRef.current.showOnlineStatus,
         lastSeenAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       }).catch(() => {});
@@ -612,12 +652,12 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisChange);
       window.removeEventListener('beforeunload', onUnload);
     };
-  }, [authUser, accountEpoch, settings.showOnlineStatus]);
+  }, [activeAuthUid, accountEpoch, settings.showOnlineStatus]);
 
   // 3. Real-time Registered Users Directory
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_')) {
-      if (!authUser) setRegisteredUsers([]);
+    if (!activeAuthUid) {
+      if (!hasAuthUser) setRegisteredUsers([]);
       return;
     }
     const unsub = onSnapshot(
@@ -658,15 +698,15 @@ export default function App() {
       }
     );
     return () => unsub();
-  }, [authUser, accountEpoch, activeSlotId]);
+  }, [activeAuthUid, hasAuthUser, accountEpoch, activeSlotId]);
 
   // 4. Real-time Direct Chats + Automatic 'delivered' Delivery Tracking
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_')) {
-      if (!authUser) setChatThreads([]);
+    if (!activeAuthUid) {
+      if (!hasAuthUser) setChatThreads([]);
       return;
     }
-    const uid = authUser.uid;
+    const uid = activeAuthUid;
     const mapA = new Map<string, DirectChatThread>();
     const mapB = new Map<string, DirectChatThread>();
 
@@ -707,12 +747,16 @@ export default function App() {
       const totalUnread = sorted.reduce((acc, t) => {
         return acc + (t.userA === uid ? t.unreadForA : t.unreadForB);
       }, 0);
+      const liveSettings = latestSettingsRef.current;
       if (
         totalUnread > prevUnreadCountRef.current &&
-        settings.chatNotifications &&
-        settings.soundAlerts
+        liveSettings.chatNotifications &&
+        liveSettings.soundAlerts
       ) {
-        playNotificationSound(settings.notificationSound, settings.alertVolume);
+        playNotificationSound(
+          liveSettings.notificationSound,
+          liveSettings.alertVolume
+        );
       }
       prevUnreadCountRef.current = totalUnread;
 
@@ -779,31 +823,31 @@ export default function App() {
       unsubA();
       unsubB();
     };
-  }, [authUser, accountEpoch, settings.chatNotifications, settings.soundAlerts]);
+  }, [activeAuthUid, hasAuthUser, accountEpoch, activeSlotId]);
 
   // 5. Real-time Incoming WebRTC Call Listener
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_')) {
+    if (!activeAuthUid) {
       setIncomingCall(null);
       return;
     }
     const qCalls = query(
       collection(db, 'calls'),
-      where('calleeId', '==', authUser.uid),
+      where('calleeId', '==', activeAuthUid),
       where('status', '==', 'ringing')
     );
 
     const unsub = onSnapshot(
       qCalls,
       (snap) => {
-        if (snap.empty || settings.allowIncomingCalls === 'none') {
+        if (snap.empty || latestSettingsRef.current.allowIncomingCalls === 'none') {
           setIncomingCall(null);
           return;
         }
         const first = snap.docs[0];
         const data = first.data();
         // Don't interrupt if already on this call
-        if (rtc.activeCall?.callId === first.id) {
+        if (activeCallIdRef.current === first.id) {
           setIncomingCall(null);
           return;
         }
@@ -813,8 +857,8 @@ export default function App() {
           callerName: String(data.callerName || 'عضو المنصة'),
           callerPhoto:
             typeof data.callerPhoto === 'string' ? data.callerPhoto : undefined,
-          calleeId: String(data.calleeId || authUser.uid),
-          calleeName: String(data.calleeName || authUser.displayName),
+          calleeId: String(data.calleeId || activeAuthUid),
+          calleeName: String(data.calleeName || authDisplayNameRef.current),
           calleePhoto:
             typeof data.calleePhoto === 'string' ? data.calleePhoto : undefined,
           callType: data.callType === 'video' ? 'video' : 'audio',
@@ -829,7 +873,7 @@ export default function App() {
     );
 
     return () => unsub();
-  }, [authUser, accountEpoch, settings.allowIncomingCalls, rtc.activeCall?.callId]);
+  }, [activeAuthUid, accountEpoch]);
 
   // Incoming Call Ringtone Loop & Outgoing Dial Tone Effects
   useEffect(() => {
@@ -872,8 +916,8 @@ export default function App() {
 
   // 6. Real-time Shared Community Posts from Firestore
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_')) {
-      if (!authUser) {
+    if (!activeAuthUid) {
+      if (!hasAuthUser) {
         setCloudPosts([]);
         setCloudPrivatePosts([]);
       }
@@ -935,73 +979,72 @@ export default function App() {
       () => {}
     );
 
-    let unsubPrivate: (() => void) | undefined;
-    if (!authUser.uid.startsWith('offline_')) {
-      const qPrivate = query(
-        collection(db, 'users', authUser.uid, 'private_posts'),
-        orderBy('createdAt', 'desc'),
-        limit(40)
-      );
-      unsubPrivate = onSnapshot(
-        qPrivate,
-        (snap) => {
-          const privList: SocialPost[] = snap.docs.map((d) => {
-            const data = d.data();
-            const ms = toMs(data.createdAt);
-            const dateObj = new Date(ms);
-            return {
-              id: d.id,
-              authorId: String(data.authorId || authUser.uid),
-              author: String(data.authorName || settings.userName || 'مستخدم'),
-              authorPhoto:
-                typeof data.authorPhoto === 'string'
-                  ? data.authorPhoto
-                  : undefined,
-              verified: Boolean(data.verified ?? true),
-              timestamp: `${dateObj.toLocaleDateString('en-GB')} .. ${dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
-              content: String(data.content || ''),
-              category: String(data.category || 'عام'),
-              privacy: 'only_me',
-              editedAt:
-                typeof data.editedAt === 'number' ? data.editedAt : undefined,
-              sharesCount: Number(data.sharesCount ?? 0),
-              mediaType:
-                data.mediaType === 'image' || data.mediaType === 'video'
-                  ? data.mediaType
-                  : undefined,
-              mediaUrl:
-                typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-              mediaPosterUrl:
-                typeof data.mediaPosterUrl === 'string'
-                  ? data.mediaPosterUrl
-                  : undefined,
-              mediaName:
-                typeof data.mediaName === 'string' ? data.mediaName : undefined,
-              hasLocalBlob: Boolean(data.hasLocalBlob),
-              views: 1,
-              likes: Number(data.likesCount ?? 0),
-              likedByMe: false,
-              comments: [],
-            };
-          });
-          setCloudPrivatePosts(privList);
-          saveOfflineSlotCache(activeSlotId, {
-            cloudPrivatePosts: privList.slice(0, 40),
-          });
-        },
-        () => {}
-      );
-    }
+    const qPrivate = query(
+      collection(db, 'users', activeAuthUid, 'private_posts'),
+      orderBy('createdAt', 'desc'),
+      limit(40)
+    );
+    const unsubPrivate = onSnapshot(
+      qPrivate,
+      (snap) => {
+        const privList: SocialPost[] = snap.docs.map((d) => {
+          const data = d.data();
+          const ms = toMs(data.createdAt);
+          const dateObj = new Date(ms);
+          return {
+            id: d.id,
+            authorId: String(data.authorId || activeAuthUid),
+            author: String(
+              data.authorName || latestSettingsRef.current.userName || 'مستخدم'
+            ),
+            authorPhoto:
+              typeof data.authorPhoto === 'string'
+                ? data.authorPhoto
+                : undefined,
+            verified: Boolean(data.verified ?? true),
+            timestamp: `${dateObj.toLocaleDateString('en-GB')} .. ${dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
+            content: String(data.content || ''),
+            category: String(data.category || 'عام'),
+            privacy: 'only_me',
+            editedAt:
+              typeof data.editedAt === 'number' ? data.editedAt : undefined,
+            sharesCount: Number(data.sharesCount ?? 0),
+            mediaType:
+              data.mediaType === 'image' || data.mediaType === 'video'
+                ? data.mediaType
+                : undefined,
+            mediaUrl:
+              typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+            mediaPosterUrl:
+              typeof data.mediaPosterUrl === 'string'
+                ? data.mediaPosterUrl
+                : undefined,
+            mediaName:
+              typeof data.mediaName === 'string' ? data.mediaName : undefined,
+            hasLocalBlob: Boolean(data.hasLocalBlob),
+            views: 1,
+            likes: Number(data.likesCount ?? 0),
+            likedByMe: false,
+            comments: [],
+          };
+        });
+        setCloudPrivatePosts(privList);
+        saveOfflineSlotCache(activeSlotId, {
+          cloudPrivatePosts: privList.slice(0, 40),
+        });
+      },
+      () => {}
+    );
 
     return () => {
       unsub();
-      unsubPrivate?.();
+      unsubPrivate();
     };
-  }, [authUser, accountEpoch, activeSlotId, settings.userName]);
+  }, [activeAuthUid, hasAuthUser, accountEpoch, activeSlotId]);
 
   // 7. Real-time Shared Published Novels Feed (Global Visibility + Offline Cache)
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_')) return;
+    if (!activeAuthUid) return;
     const qPub = query(
       collection(db, 'published_novels'),
       orderBy('createdAt', 'desc'),
@@ -1049,13 +1092,13 @@ export default function App() {
       () => {}
     );
     return () => unsub();
-  }, [authUser, accountEpoch, activeSlotId]);
+  }, [activeAuthUid, accountEpoch, activeSlotId]);
 
   // 8. Real-time Personal Saved Library Novels Sync (/users/{uid}/saved_novels)
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_')) return;
+    if (!activeAuthUid) return;
     const unsub = onSnapshot(
-      collection(db, 'users', authUser.uid, 'saved_novels'),
+      collection(db, 'users', activeAuthUid, 'saved_novels'),
       (snap) => {
         if (snap.empty) return;
         setNovels((prev) => {
@@ -1102,15 +1145,19 @@ export default function App() {
       () => {}
     );
     return () => unsub();
-  }, [authUser, accountEpoch]);
+  }, [activeAuthUid, accountEpoch]);
 
-  // 9. Active Published Novel Live Comments Listener
+  // 9. Active Published Novel Live Comments Listener (primitive dependency avoids target churn)
+  const isReadablePublishedNovel = useMemo(
+    () =>
+      Boolean(activeNovelId) &&
+      (PUBLISHED_FANTASY_NOVELS.some((n) => n.id === activeNovelId) ||
+        cloudPublishedNovels.some((n) => n.id === activeNovelId)),
+    [activeNovelId, cloudPublishedNovels]
+  );
+
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_') || !activeNovelId) return;
-    const isBuiltInOrCloud =
-      PUBLISHED_FANTASY_NOVELS.some((n) => n.id === activeNovelId) ||
-      cloudPublishedNovels.some((n) => n.id === activeNovelId);
-    if (!isBuiltInOrCloud) return;
+    if (!activeAuthUid || !activeNovelId || !isReadablePublishedNovel) return;
 
     const qComments = query(
       collection(db, 'published_novels', activeNovelId, 'comments'),
@@ -1142,33 +1189,43 @@ export default function App() {
       () => {}
     );
     return () => unsub();
-  }, [authUser, activeNovelId, cloudPublishedNovels, activeSlotId]);
+  }, [activeAuthUid, activeNovelId, isReadablePublishedNovel, activeSlotId, accountEpoch]);
 
-  // 6b. Real-time Likes & Comments Hydration for Shared Community Posts
+  // 6b. Likes & Comments Hydration for Shared Community Posts (bounded one-time fetches; zero per-post Watch storm)
   const topCloudPostIdsKey = useMemo(
     () => cloudPosts.slice(0, 20).map((p) => p.id).join(','),
     [cloudPosts]
   );
 
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_') || !topCloudPostIdsKey) {
+    fetchedPostMetaRef.current.clear();
+    postMetaSessionRef.current = `${activeAuthUid ?? ''}:${accountEpoch}:${activeSlotId}`;
+  }, [activeAuthUid, accountEpoch, activeSlotId]);
+
+  useEffect(() => {
+    if (!activeAuthUid || !topCloudPostIdsKey) {
       return;
     }
-    const postIds = topCloudPostIdsKey.split(',').filter(Boolean);
-    let cancelled = false;
+    const postIds = topCloudPostIdsKey
+      .split(',')
+      .filter((pid) => pid && !fetchedPostMetaRef.current.has(pid));
+    if (postIds.length === 0) return;
+
+    postIds.forEach((pid) => fetchedPostMetaRef.current.add(pid));
+    const sessionToken = `${activeAuthUid}:${accountEpoch}:${activeSlotId}`;
 
     // Load which posts the current user has liked
     void Promise.all(
       postIds.map(async (pid) => {
         try {
-          const snap = await getDoc(doc(db, 'posts', pid, 'likes', authUser.uid));
+          const snap = await getDoc(doc(db, 'posts', pid, 'likes', activeAuthUid));
           return [pid, snap.exists()] as const;
         } catch {
           return null;
         }
       })
     ).then((pairs) => {
-      if (cancelled) return;
+      if (postMetaSessionRef.current !== sessionToken) return;
       setPostLikesByMe((prev) => {
         const next = { ...prev };
         pairs.forEach((entry) => {
@@ -1179,16 +1236,16 @@ export default function App() {
       });
     });
 
-    // Live subscribe to comments for active cloud posts
-    const unsubs = postIds.map((pid) => {
-      const qComments = query(
-        collection(db, 'posts', pid, 'comments'),
-        orderBy('createdAt', 'asc'),
-        limit(50)
-      );
-      return onSnapshot(
-        qComments,
-        (snap) => {
+    // Hydrate comments with bounded one-time reads instead of opening 20 simultaneous Watch streams
+    void Promise.all(
+      postIds.map(async (pid) => {
+        try {
+          const qComments = query(
+            collection(db, 'posts', pid, 'comments'),
+            orderBy('createdAt', 'asc'),
+            limit(30)
+          );
+          const snap = await getDocs(qComments);
           const list: PostComment[] = snap.docs.map((cDoc) => {
             const cData = cDoc.data();
             const ms = toMs(cData.createdAt);
@@ -1201,27 +1258,30 @@ export default function App() {
               text: String(cData.text || ''),
             };
           });
-          setPostCommentsMap((prev) => {
-            const next = { ...prev, [pid]: list };
-            saveOfflineSlotCache(activeSlotId, { postCommentsMap: next });
-            return next;
-          });
-        },
-        () => {}
-      );
+          return [pid, list] as const;
+        } catch {
+          fetchedPostMetaRef.current.delete(pid);
+          return null;
+        }
+      })
+    ).then((results) => {
+      if (postMetaSessionRef.current !== sessionToken) return;
+      setPostCommentsMap((prev) => {
+        const next = { ...prev };
+        results.forEach((entry) => {
+          if (entry) next[entry[0]] = entry[1];
+        });
+        saveOfflineSlotCache(activeSlotId, { postCommentsMap: next });
+        return next;
+      });
     });
-
-    return () => {
-      cancelled = true;
-      unsubs.forEach((u) => u());
-    };
-  }, [authUser, accountEpoch, activeSlotId, topCloudPostIdsKey]);
+  }, [activeAuthUid, accountEpoch, activeSlotId, topCloudPostIdsKey]);
 
   // 6c. Real-time Favorites Sync (/users/{uid}/favorite_posts & favorite_novels)
   useEffect(() => {
-    if (!authUser || authUser.uid.startsWith('offline_')) return;
+    if (!activeAuthUid) return;
     const unsubFavPosts = onSnapshot(
-      collection(db, 'users', authUser.uid, 'favorite_posts'),
+      collection(db, 'users', activeAuthUid, 'favorite_posts'),
       (snap) => {
         const ids: string[] = [];
         const snapshotsPatch: Record<string, SocialPost> = {};
@@ -1264,7 +1324,7 @@ export default function App() {
     );
 
     const unsubFavNovels = onSnapshot(
-      collection(db, 'users', authUser.uid, 'favorite_novels'),
+      collection(db, 'users', activeAuthUid, 'favorite_novels'),
       (snap) => {
         const ids = snap.docs.map((d) => String(d.data().novelId || d.id));
         setFavoriteNovelIds(ids);
@@ -1277,7 +1337,7 @@ export default function App() {
       unsubFavPosts();
       unsubFavNovels();
     };
-  }, [authUser, accountEpoch, activeSlotId]);
+  }, [activeAuthUid, accountEpoch, activeSlotId]);
 
   const displayedPublishedNovels = useMemo(() => {
     const cloudIds = new Set(cloudPublishedNovels.map((n) => n.id));
@@ -1493,6 +1553,40 @@ export default function App() {
     }
     setAccountEpoch((v) => v + 1);
   };
+
+  const requestSwitchAccount = useCallback(
+    (targetSlotId: string) => {
+      if (targetSlotId === activeSlotId && settings.isAuthenticated) {
+        showToast('هذا هو الحساب النشط حالياً');
+        return;
+      }
+      const targetMeta = savedAccounts.find((a) => a.slotId === targetSlotId);
+      setAccountMenuOpen(false);
+      if (targetMeta) {
+        setPendingSwitchAccount(targetMeta);
+      } else {
+        void handleSwitchAccount(targetSlotId);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeSlotId, savedAccounts, settings.isAuthenticated, showToast]
+  );
+
+  const confirmSwitchAccount = useCallback(async () => {
+    const target = pendingSwitchAccount;
+    if (!target) return;
+    setPendingSwitchAccount(null);
+    setSwitchingAccount(target);
+    try {
+      await Promise.all([
+        handleSwitchAccount(target.slotId),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 1350)),
+      ]);
+    } finally {
+      setSwitchingAccount(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingSwitchAccount]);
 
   const handleStartAddAccount = async () => {
     setAccountMenuOpen(false);
@@ -1758,29 +1852,119 @@ export default function App() {
     };
   };
 
-  const openFlyingPanel = (panelId: PanelId, sourceEl?: HTMLElement | null) => {
-    if (settings.uiSoundsEnabled) {
-      playUiFeedbackClick(settings.alertVolume);
+  const openFlyingPanel = useCallback(
+    (panelId: PanelId, sourceEl?: HTMLElement | null) => {
+      if (settings.uiSoundsEnabled) {
+        playUiFeedbackClick(settings.alertVolume);
+      }
+      let rect: PanelRect | null = null;
+      if (sourceEl) {
+        rect = captureRectFromEl(sourceEl);
+      } else if (panelId === 'sidebar') {
+        rect = captureRectFromEl(sidebarRef.current);
+      } else if (panelId === 'novels') {
+        rect = captureRectFromEl(novelsRef.current);
+      } else if (panelId === 'social') {
+        rect = captureRectFromEl(socialRef.current);
+      } else if (panelId === 'library') {
+        rect = captureRectFromEl(libraryRef.current);
+      } else if (panelId === 'photos') {
+        rect = captureRectFromEl(photosRef.current);
+      } else if (panelId === 'videos') {
+        rect = captureRectFromEl(videosRef.current);
+      }
+      setOriginRect(rect);
+      setExpandedPanel(panelId);
+    },
+    [settings.uiSoundsEnabled, settings.alertVolume]
+  );
+
+  // Unified Phone Hardware / Browser Back Button Handler Across All Panels & Chats
+  const hasBackableLayer = Boolean(
+    pendingSwitchAccount ||
+      openedFile ||
+      pdfPickerOpen ||
+      accountMenuOpen ||
+      layoutMenuOpen ||
+      filterDropdownOpen ||
+      expandedPanel ||
+      selectedChatPeerId ||
+      subLayoutHasBack
+  );
+  const backSentinelArmedRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (hasBackableLayer && !backSentinelArmedRef.current) {
+      window.history.pushState({ assemBackSentinel: true }, '');
+      backSentinelArmedRef.current = true;
+    } else if (!hasBackableLayer) {
+      backSentinelArmedRef.current = false;
     }
-    let rect: PanelRect | null = null;
-    if (sourceEl) {
-      rect = captureRectFromEl(sourceEl);
-    } else if (panelId === 'sidebar') {
-      rect = captureRectFromEl(sidebarRef.current);
-    } else if (panelId === 'novels') {
-      rect = captureRectFromEl(novelsRef.current);
-    } else if (panelId === 'social') {
-      rect = captureRectFromEl(socialRef.current);
-    } else if (panelId === 'library') {
-      rect = captureRectFromEl(libraryRef.current);
-    } else if (panelId === 'photos') {
-      rect = captureRectFromEl(photosRef.current);
-    } else if (panelId === 'videos') {
-      rect = captureRectFromEl(videosRef.current);
-    }
-    setOriginRect(rect);
-    setExpandedPanel(panelId);
-  };
+  }, [
+    hasBackableLayer,
+    pendingSwitchAccount,
+    openedFile,
+    pdfPickerOpen,
+    accountMenuOpen,
+    layoutMenuOpen,
+    filterDropdownOpen,
+    expandedPanel,
+    selectedChatPeerId,
+    subLayoutHasBack,
+  ]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      backSentinelArmedRef.current = false;
+
+      if (pendingSwitchAccount) {
+        setPendingSwitchAccount(null);
+        return;
+      }
+      if (openedFile) {
+        setOpenedFile(null);
+        return;
+      }
+      if (pdfPickerOpen) {
+        setPdfPickerOpen(false);
+        return;
+      }
+      if (accountMenuOpen || layoutMenuOpen || filterDropdownOpen) {
+        setAccountMenuOpen(false);
+        setLayoutMenuOpen(false);
+        setFilterDropdownOpen(false);
+        return;
+      }
+      if (expandedPanel === 'chat' && selectedChatPeerId) {
+        setSelectedChatPeerId(null);
+        return;
+      }
+      if (expandedPanel) {
+        setExpandedPanel(null);
+        return;
+      }
+      if (selectedChatPeerId) {
+        setSelectedChatPeerId(null);
+        return;
+      }
+      if (subLayoutBackRef.current?.()) {
+        return;
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [
+    pendingSwitchAccount,
+    openedFile,
+    pdfPickerOpen,
+    accountMenuOpen,
+    layoutMenuOpen,
+    filterDropdownOpen,
+    expandedPanel,
+    selectedChatPeerId,
+  ]);
 
   const handleStartDirectCall = async (
     peer: RegisteredUser,
@@ -2994,9 +3178,9 @@ export default function App() {
       icon: <Film className="w-5 h-5 text-fuchsia-300" />,
     },
     vidmate: {
-      title: 'VidMate — البحث والتشغيل وتنزيل الفيديو',
-      accent: 'purple',
-      icon: <Play className="w-5 h-5 text-rose-400" />,
+      title: 'متصفح عاصم 𝓐 — محرك البحث الشامل وتصفح الويب والروايات',
+      accent: 'cyan',
+      icon: <AssemEmblemA3D size="xs" />,
     },
     creative: {
       title: 'قسم الأدوات الإبداعية — الصور والفيديو',
@@ -3182,6 +3366,17 @@ export default function App() {
         onOpenExistingPdf={handleOpenExistingPdf}
       />
 
+      {/* On-Demand Keyboard Toggle Button Controller */}
+      <KeyboardToggleController />
+
+      {/* Account Switch Confirmation Dialog + Translucent Circular Spinner */}
+      <AccountSwitchModal
+        pendingAccount={pendingSwitchAccount}
+        switchingAccount={switchingAccount}
+        onConfirm={() => void confirmSwitchAccount()}
+        onCancel={() => setPendingSwitchAccount(null)}
+      />
+
       {/* 2. Smooth Transition Between Real 3D Auth Portal & Exact 3D Single-Screen Platform */}
       <AnimatePresence mode="wait">
         {!settings.isAuthenticated ? (
@@ -3197,7 +3392,7 @@ export default function App() {
               initialName={settings.userName}
               savedAccounts={savedAccounts}
               isAddingAccount={Boolean(addingAccountFromSlot)}
-              onSwitchSavedAccount={(slotId) => void handleSwitchAccount(slotId)}
+              onSwitchSavedAccount={requestSwitchAccount}
               onCancelAddAccount={handleCancelAddAccount}
               onComplete={handleOnboardingComplete}
             />
@@ -3294,13 +3489,14 @@ export default function App() {
               }}
               savedAccounts={savedAccounts}
               activeSlotId={activeSlotId}
-              onSwitchAccount={(slotId) => void handleSwitchAccount(slotId)}
+              onSwitchAccount={requestSwitchAccount}
               onAddAccount={() => void handleStartAddAccount()}
               onRemoveSavedAccount={handleRemoveSavedAccount}
               onUpdateSettings={handleUpdateSettings}
               onResetLocalCache={handleResetLocalCache}
               onLogout={handleLogout}
               onToast={showToast}
+              onRegisterBackLayer={handleRegisterBackLayer}
             />
           </motion.div>
         ) : settings.interfaceLayout === 'facebook' ? (
@@ -3395,13 +3591,14 @@ export default function App() {
               }}
               savedAccounts={savedAccounts}
               activeSlotId={activeSlotId}
-              onSwitchAccount={(slotId) => void handleSwitchAccount(slotId)}
+              onSwitchAccount={requestSwitchAccount}
               onAddAccount={() => void handleStartAddAccount()}
               onRemoveSavedAccount={handleRemoveSavedAccount}
               onUpdateSettings={handleUpdateSettings}
               onResetLocalCache={handleResetLocalCache}
               onLogout={handleLogout}
               onToast={showToast}
+              onRegisterBackLayer={handleRegisterBackLayer}
             />
           </motion.div>
         ) : (
@@ -3411,9 +3608,9 @@ export default function App() {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 h-dvh w-screen overflow-hidden flex items-center justify-center"
+            className="relative z-10 h-dvh w-screen overflow-hidden flex items-center justify-center p-2 sm:p-3"
           >
-            {/* Edge-to-Edge Proportional 3D Stage (Zero Top/Bottom Gaps on Mobile & Desktop) */}
+            {/* Edge-to-Edge Proportional 3D Stage Bounded Inside Screen Frame */}
             <div
               style={{
                 width: stageW,
@@ -3421,7 +3618,7 @@ export default function App() {
                 transform: `scale(${stageScale})`,
                 transformOrigin: 'center center',
               }}
-              className="shrink-0 flex flex-col justify-between px-3.5 py-2.5 select-none"
+              className="shrink-0 box-border overflow-hidden flex flex-col justify-between px-5 py-4 select-none"
             >
               {/* Top Header Row */}
               <header
@@ -3429,24 +3626,24 @@ export default function App() {
                 className="relative z-30 w-full flex items-center justify-between gap-2.5 shrink-0"
               >
                 {/* Visually Left: User Profile & Multi-Account Switcher + Notifications + Mail + Chat Button */}
-                <div className="flex items-center gap-2 relative">
+                <div className="flex items-center gap-2 relative min-w-0">
                   <button
                     type="button"
                     onClick={() => setAccountMenuOpen((v) => !v)}
                     dir="rtl"
-                    className="cosmic-panel cosmic-panel-cyan rounded-2xl px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:border-amber-300/80 transition-colors"
+                    className="cosmic-panel cosmic-panel-cyan rounded-2xl px-3 py-1.5 flex items-center gap-2 cursor-pointer hover:border-amber-300/80 transition-colors min-w-0 max-w-[205px]"
                     title="تبديل الحسابات وإعدادات الملف الشخصي"
                   >
-                    <div className="text-right">
-                      <div className="flex items-center gap-1">
-                        <span className="font-display font-extrabold text-sm text-white">
+                    <div className="text-right min-w-0 flex-1">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="font-display font-extrabold text-sm text-white truncate">
                           {settings.userName}
                         </span>
-                        <CheckCircle2 className="w-3.5 h-3.5 text-sky-400 fill-sky-400/20" />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-sky-400 fill-sky-400/20 shrink-0" />
                       </div>
                       <div className="flex items-center gap-1 text-[10px] text-emerald-300">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]" />
-                        <span>{settings.onlineStatus}</span>
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399] shrink-0" />
+                        <span className="truncate">{settings.onlineStatus}</span>
                       </div>
                     </div>
                     <UserAvatar
@@ -3496,10 +3693,10 @@ export default function App() {
                         {savedAccounts.map((acc) => {
                           const isActive = acc.slotId === activeSlotId;
                           return (
-                            <button
+                              <button
                               key={acc.slotId}
                               type="button"
-                              onClick={() => void handleSwitchAccount(acc.slotId)}
+                              onClick={() => requestSwitchAccount(acc.slotId)}
                               className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-right cursor-pointer transition-colors ${
                                 isActive
                                   ? 'bg-cyan-500/25 border border-amber-300/60 text-white'
@@ -3685,12 +3882,12 @@ export default function App() {
               {/* Center Hero & Main 3-Region Dashboard + Levitating Photos/Videos Panels */}
               <div
                 className={`flex-1 min-h-0 flex flex-col justify-between ${
-                  isPortrait ? 'gap-2.5 pt-8 pb-2' : 'gap-2 -mt-2 pb-1'
+                  isPortrait ? 'gap-2.5 pt-2 pb-1' : 'gap-1.5 pt-0.5 pb-1'
                 }`}
               >
                 {/* Centerpiece Hero Logo ("عاصم — لعالم مزدهر واسع") & Quick Search */}
                 <section className="relative z-20 flex flex-col items-center shrink-0">
-                  <div className={isPortrait ? 'scale-[0.94]' : 'scale-90'}>
+                  <div className={isPortrait ? 'scale-[0.86] -my-1.5' : 'scale-[0.88] -my-2'}>
                     <AssemLogo3D />
                   </div>
 
@@ -3792,8 +3989,8 @@ export default function App() {
                       ref={sidebarRef}
                       dir="rtl"
                       className={`${
-                        isPortrait ? 'col-span-3' : 'col-span-2'
-                      } flex flex-col h-full`}
+                        isPortrait ? 'col-span-3 min-w-0' : 'col-span-2 min-w-0'
+                      } relative z-20 flex flex-col h-full min-h-0`}
                     >
                       <SidebarPanel
                         activeSection={expandedPanel}
@@ -3807,7 +4004,7 @@ export default function App() {
                     {/* Center & Right Columns (2 Balanced Rows Filling Full Height) */}
                     <div
                       className={`${
-                        isPortrait ? 'col-span-9' : 'col-span-10'
+                        isPortrait ? 'col-span-9 min-w-0' : 'col-span-10 min-w-0'
                       } grid grid-rows-12 gap-3 h-full min-h-0`}
                     >
                       {/* Top Row (7/12 height): Novels Showcase + Social Posts */}
@@ -3818,6 +4015,7 @@ export default function App() {
                           className="col-span-7 h-full min-h-0"
                         >
                           <NovelsShowcasePanel
+                            isPortrait={isPortrait}
                             novels={novels}
                             publishedNovels={displayedPublishedNovels}
                             savedNovelIds={savedNovelIds}
@@ -3978,9 +4176,13 @@ export default function App() {
               {/* Bottom Thick 3D Hexagonal Dock */}
               <footer
                 dir="ltr"
-                className="relative z-20 w-full flex items-end justify-center shrink-0 pt-1 pb-1"
+                className="relative z-20 w-full flex items-end justify-center shrink-0 pt-1 pb-2"
               >
-                <div className="flex items-end justify-center gap-2 w-full max-w-[880px]">
+                <div
+                  className={`flex items-end justify-center w-full max-w-[880px] ${
+                    isPortrait ? 'gap-1.5' : 'gap-2'
+                  }`}
+                >
                   {dockItems.map((item, index) => {
                     const Icon = item.icon;
                     const isHero = Boolean(item.hero);
@@ -4031,7 +4233,7 @@ export default function App() {
                   })}
                 </div>
               </footer>
-            </div>
+              </div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -4169,6 +4371,21 @@ export default function App() {
             posts={displayedPosts}
             files={files}
             variant="cosmic"
+            novels={novels}
+            publishedNovels={displayedPublishedNovels}
+            favoriteNovelIds={favoriteNovelIds}
+            onSelectNovel={(id) => {
+              handleSelectNovel(id);
+              setExpandedPanel('novels');
+            }}
+            onSaveToLibrary={(novel) => void handleSaveNovelToLibrary(novel)}
+            onPublishNovelToFeed={(novel) => {
+              void handleAddPost(
+                `📖 رواية مميزة من متصفح عاصم: «${novel.title}» بقلم ${novel.author}\n${novel.tagline}`,
+                'مراجعات القراء'
+              );
+            }}
+            onToggleFavoriteNovel={(novel) => void handleToggleFavoriteNovel(novel)}
             onUploadMediaPost={(caption, file) =>
               handleAddPost(caption, 'صور وفيديو', file)
             }
@@ -4180,13 +4397,25 @@ export default function App() {
         )}
 
         {expandedPanel === 'vidmate' && (
-          <VidMateHub
-            posts={displayedPosts}
-            files={files}
+          <AssemBrowserPanel
             variant="cosmic"
-            onSaveToVault={handleUploadMediaFile}
-            onAttachToPost={handleAttachCreativeToPost}
-            onAttachToChat={handleAttachCreativeToChat}
+            novels={novels}
+            publishedNovels={displayedPublishedNovels}
+            favoriteNovelIds={favoriteNovelIds}
+            onSelectNovel={(id) => {
+              handleSelectNovel(id);
+              openFlyingPanel('novels', novelsRef.current);
+            }}
+            onSaveToLibrary={(novel) => void handleSaveNovelToLibrary(novel)}
+            onPublishNovelToFeed={(novel) => {
+              void handleAddPost(
+                `📖 رواية مميزة من متصفح عاصم: «${novel.title}» بقلم ${novel.author}\n${novel.tagline}`,
+                'مراجعات القراء'
+              );
+            }}
+            onToggleFavoriteNovel={(novel) => void handleToggleFavoriteNovel(novel)}
+            onAttachMediaToPost={handleAttachCreativeToPost}
+            onAttachMediaToChat={handleAttachCreativeToChat}
             onToast={showToast}
           />
         )}
@@ -4212,7 +4441,7 @@ export default function App() {
             novels={novels}
             savedAccounts={savedAccounts}
             activeSlotId={activeSlotId}
-            onSwitchAccount={(slotId) => void handleSwitchAccount(slotId)}
+            onSwitchAccount={requestSwitchAccount}
             onAddAccount={() => void handleStartAddAccount()}
             onRemoveSavedAccount={handleRemoveSavedAccount}
             onUpdateSettings={handleUpdateSettings}

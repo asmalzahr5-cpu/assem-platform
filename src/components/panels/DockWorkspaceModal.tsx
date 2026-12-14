@@ -608,7 +608,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
         <input
           ref={fileInputRef}
           type="file"
-          accept="application/pdf,.pdf,image/*,video/*,audio/*,.txt,.md,.json"
+          accept="*/*,application/pdf,.pdf,.doc,.docx,.epub,.txt,.rtf,.odt,.xlsx,.xls,.pptx,.ppt,.csv,.md,.json,image/*,video/*,audio/*"
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) onUploadFile(f);
@@ -628,10 +628,10 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
               <FileText className="w-6 h-6 text-amber-300" />
             </div>
             <h3 className="font-display font-bold text-base text-white">
-              رفع ملف PDF من الهاتف
+              رفع وتصفح مستندات PDF والروايات
             </h3>
             <p className="text-xs text-amber-100/80">
-              اضغط لفتح قائمة ملفات PDF الموجودة في تخزين الهاتف الداخلي
+              اختر ملف PDF من الذاكرة الداخلية أو بطاقة الذاكرة الخارجية لقراءته وتصفحه
             </p>
           </div>
 
@@ -643,10 +643,10 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
               <UploadCloud className="w-6 h-6 text-cyan-300" />
             </div>
             <h3 className="font-display font-bold text-base text-white">
-              رفع الملفات والوسائط
+              رفع كافة أنواع المستندات والوسائط
             </h3>
             <p className="text-xs text-sky-200/80">
-              اختر صورة أو فيديو أو ملفاً صوتياً أو مخطوطة نصية لحفظه في المنصة
+              يدعم ملفات Word (.docx/.doc)، النصوص، Excel، عروض تقديمية، صور، فيديو، وصوتيات من أي تخزين
             </p>
           </div>
         </div>

@@ -49,7 +49,7 @@ import type {
   SocialPost,
 } from '../../types';
 import type { WebRTCCallController } from '../../hooks/useWebRTCCall';
-import { BookCoverArt, UserAvatar } from '../Artwork';
+import { AssemEmblemA3D, BookCoverArt, UserAvatar } from '../Artwork';
 import { ChatPanel } from '../panels/ChatPanel';
 import { NovelsShowcasePanel } from '../panels/NovelsShowcasePanel';
 import { LibraryPanel } from '../panels/LibraryPanel';
@@ -60,7 +60,11 @@ import { PostMediaBlock } from '../panels/PostMediaBlock';
 import { WritingSuggestionsModal } from '../panels/WritingSuggestionsModal';
 import { CreativeStudioPanel } from '../panels/CreativeStudioPanel';
 import { FavoritesWorkspace } from '../panels/FavoritesWorkspace';
-import { VidMateHub } from '../panels/VidMateHub';
+import { AssemBrowserPanel } from '../panels/AssemBrowserPanel';
+
+const AssemNavEmblem: React.FC<{ className?: string }> = () => (
+  <AssemEmblemA3D size="xs" />
+);
 
 const FB_PRIVACY_META: Record<
   PostPrivacy,
@@ -159,6 +163,7 @@ interface FacebookLayoutProps {
   onResetLocalCache: () => void;
   onLogout: () => void;
   onToast: (msg: string) => void;
+  onRegisterBackLayer?: (handler: (() => boolean) | null) => void;
 }
 
 type FacebookTab =
@@ -196,6 +201,34 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
   const [editCategory, setEditCategory] = useState('عام');
   const [editPrivacy, setEditPrivacy] = useState<PostPrivacy>('public');
   const [savingEdit, setSavingEdit] = useState(false);
+
+  const { onRegisterBackLayer } = props;
+  useEffect(() => {
+    if (!onRegisterBackLayer) return;
+    if (postSuggestionsOpen) {
+      onRegisterBackLayer(() => {
+        setPostSuggestionsOpen(false);
+        return true;
+      });
+      return () => onRegisterBackLayer(null);
+    }
+    if (accountMenuOpen) {
+      onRegisterBackLayer(() => {
+        setAccountMenuOpen(false);
+        return true;
+      });
+      return () => onRegisterBackLayer(null);
+    }
+    if (activeTab !== 'feed') {
+      onRegisterBackLayer(() => {
+        setActiveTab('feed');
+        return true;
+      });
+      return () => onRegisterBackLayer(null);
+    }
+    onRegisterBackLayer(null);
+    return () => onRegisterBackLayer(null);
+  }, [postSuggestionsOpen, accountMenuOpen, activeTab, onRegisterBackLayer]);
 
   const imageRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLInputElement | null>(null);
@@ -337,7 +370,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
   return (
     <div
       dir="rtl"
-      className="h-dvh w-screen bg-[#18191a] text-[#e4e6eb] flex flex-col overflow-hidden"
+      className="h-dvh w-screen fb-cosmic-shell text-[#e4e6eb] flex flex-col overflow-hidden"
     >
       <input
         ref={imageRef}
@@ -374,38 +407,39 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
         onClose={() => setPostSuggestionsOpen(false)}
       />
 
-      {/* Top Facebook Navigation Bar */}
-      <header className="h-14 bg-[#242526] border-b border-[#3e4042] px-3 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-30">
+      {/* Top Facebook Luminous Navigation Bar */}
+      <header className="h-14 fb-luminous-bar border-b px-2.5 sm:px-5 flex items-center justify-between gap-2 shrink-0 z-30">
         {/* Right: Brand + Search */}
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab('feed')}
-            className="w-10 h-10 rounded-full bg-[#1877f2] text-white font-display font-black text-xl flex items-center justify-center shrink-0 shadow cursor-pointer"
+            className="shrink-0 cursor-pointer transition-transform hover:scale-105"
+            title="عاصم"
           >
-            ع
+            <AssemEmblemA3D size="sm" shape="circle" flashPulse />
           </button>
-          <div className="hidden sm:flex items-center gap-2 bg-[#3a3b3c] rounded-full px-3.5 py-2 w-52">
-            <Search className="w-4 h-4 text-[#b0b3b8] shrink-0" />
+          <div className="hidden md:flex items-center gap-2 bg-slate-950/75 border border-cyan-400/40 rounded-full px-3.5 py-1.5 w-48 shadow-[0_0_12px_rgba(56,189,248,0.18)]">
+            <Search className="w-4 h-4 text-cyan-300 shrink-0" />
             <input
               type="text"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="ابحث في عاصم..."
-              className="flex-1 bg-transparent text-xs text-[#e4e6eb] placeholder:text-[#b0b3b8] outline-none min-w-0"
+              placeholder="ابحث في المنصة..."
+              className="flex-1 bg-transparent text-xs text-[#e4e6eb] placeholder:text-slate-400 outline-none min-w-0"
             />
           </div>
         </div>
 
         {/* Center: Iconic Facebook Tabs */}
-        <nav className="flex items-center gap-1 h-full overflow-x-auto">
+        <nav className="hidden md:flex items-center gap-1 h-full overflow-x-auto no-scrollbar">
           {(
             [
               ['feed', 'الرئيسية', Home],
               ['creative', 'الإبداع', Wand2],
               ['saved', 'المحفوظات', Bookmark],
+              ['vidmate', 'متصفح 𝓐', AssemNavEmblem],
               ['videos', 'الفيديو', Film],
-              ['vidmate', 'VidMate', Play],
               ['photos', 'الصور', ImageIcon],
               ['novels', 'الروايات', BookOpen],
               ['library', 'المكتبة', Library],
@@ -418,10 +452,10 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                 type="button"
                 onClick={() => setActiveTab(id)}
                 title={label}
-                className={`relative h-full px-2.5 sm:px-4 flex items-center gap-1.5 border-b-[3px] transition-colors cursor-pointer shrink-0 ${
+                className={`relative h-full px-2.5 sm:px-3.5 flex items-center gap-1.5 border-b-[3px] transition-all cursor-pointer shrink-0 ${
                   active
-                    ? 'border-[#1877f2] text-[#1877f2]'
-                    : 'border-transparent text-[#b0b3b8] hover:bg-[#3a3b3c] rounded-t-lg'
+                    ? 'border-cyan-300 text-cyan-200 drop-shadow-[0_0_10px_rgba(56,189,248,0.55)]'
+                    : 'border-transparent text-slate-300 hover:bg-white/10 rounded-t-lg'
                 }`}
               >
                 <Icon className="w-5 h-5" />
@@ -429,7 +463,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                   {label}
                 </span>
                 {id === 'saved' && favTotal > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-[#1877f2] text-white text-[9.5px] font-bold tabular-nums">
+                  <span className="px-1.5 py-0.5 rounded-full bg-[#1877f2] text-white text-[9.5px] font-bold tabular-nums shadow-[0_0_10px_rgba(24,119,242,0.5)]">
                     {favTotal}
                   </span>
                 )}
@@ -438,16 +472,23 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
           })}
         </nav>
 
+        {/* Mobile Center Brand Title */}
+        <div className="md:hidden min-w-0 flex-1 text-center">
+          <p className="font-display font-extrabold text-xs text-white truncate drop-shadow-[0_0_10px_rgba(56,189,248,0.45)]">
+            {props.settings.userName} · مجتمع التواصل
+          </p>
+        </div>
+
         {/* Left: Switcher + Messenger + Notifications + Profile */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {props.isOnline === false && (
             <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[10.5px] font-bold">
               <WifiOff className="w-3 h-3" />
               <span>دون إنترنت</span>
             </span>
           )}
-          <div className="hidden xl:flex items-center gap-1 bg-[#3a3b3c] rounded-full p-1">
-            <Layers className="w-3.5 h-3.5 text-[#1877f2] mx-1.5" />
+          <div className="hidden xl:flex items-center gap-1 bg-slate-950/80 border border-cyan-400/35 rounded-full p-1">
+            <Layers className="w-3.5 h-3.5 text-cyan-300 mx-1.5" />
             {(
               [
                 ['facebook', 'فيسبوك'],
@@ -459,10 +500,10 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                 key={mode}
                 type="button"
                 onClick={() => handleSwitchLayout(mode)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
                   props.settings.interfaceLayout === mode
-                    ? 'bg-[#1877f2] text-white'
-                    : 'text-[#b0b3b8] hover:text-white'
+                    ? 'bg-gradient-to-r from-[#1877f2] to-cyan-500 text-white shadow-[0_0_14px_rgba(24,119,242,0.55)]'
+                    : 'text-slate-300 hover:text-white'
                 }`}
               >
                 {label}
@@ -474,15 +515,15 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             type="button"
             onClick={() => setActiveTab('messenger')}
             title="الماسنجر والدردشة"
-            className={`relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer ${
+            className={`relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer border transition-all ${
               activeTab === 'messenger'
-                ? 'bg-[#1877f2] text-white'
-                : 'bg-[#3a3b3c] hover:bg-[#4e4f50] text-[#e4e6eb]'
+                ? 'bg-[#1877f2] border-cyan-300 text-white shadow-[0_0_16px_rgba(24,119,242,0.65)]'
+                : 'bg-slate-950/80 hover:bg-slate-900 border-cyan-400/40 text-cyan-200'
             }`}
           >
-            <MessageCircle className="w-5 h-5" />
+            <MessageCircle className="w-4 h-4" />
             {props.unreadDirectCount > 0 && (
-              <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#e41e3f] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+              <span className="absolute -top-1 -left-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#e41e3f] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {props.unreadDirectCount}
               </span>
             )}
@@ -492,15 +533,15 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             type="button"
             onClick={() => setActiveTab('notifications')}
             title="الإشعارات"
-            className={`relative w-10 h-10 rounded-full flex items-center justify-center cursor-pointer ${
+            className={`relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer border transition-all ${
               activeTab === 'notifications'
-                ? 'bg-[#1877f2] text-white'
-                : 'bg-[#3a3b3c] hover:bg-[#4e4f50] text-[#e4e6eb]'
+                ? 'bg-[#1877f2] border-cyan-300 text-white shadow-[0_0_16px_rgba(24,119,242,0.65)]'
+                : 'bg-slate-950/80 hover:bg-slate-900 border-cyan-400/40 text-amber-200'
             }`}
           >
-            <Bell className="w-5 h-5" />
+            <Bell className="w-4 h-4" />
             {props.unreadNotifs > 0 && (
-              <span className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#e41e3f] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+              <span className="absolute -top-1 -left-1 min-w-[17px] h-[17px] px-1 rounded-full bg-[#e41e3f] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {props.unreadNotifs}
               </span>
             )}
@@ -511,19 +552,22 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
               type="button"
               onClick={() => setAccountMenuOpen((v) => !v)}
               title="الملف الشخصي وتبديل الحسابات"
-              className="w-10 h-10 rounded-full bg-[#3a3b3c] hover:bg-[#4e4f50] flex items-center justify-center text-[#e4e6eb] cursor-pointer overflow-hidden border border-[#4e4f50]"
+              className="flex items-center gap-1.5 sm:gap-2 rounded-full bg-slate-950/85 hover:bg-slate-900 border border-cyan-400/55 px-2 sm:px-2.5 py-1 cursor-pointer transition-all shadow-[0_0_18px_rgba(56,189,248,0.3)]"
             >
               <UserAvatar
                 size="sm"
                 withCrown={props.settings.showCrown !== false}
                 photoUrl={props.settings.photoUrl}
               />
+              <span className="text-[11px] sm:text-xs font-extrabold text-white max-w-[85px] sm:max-w-[140px] truncate">
+                {props.settings.userName}
+              </span>
             </button>
 
             {accountMenuOpen && (
-              <div className="absolute left-0 top-12 z-50 w-72 rounded-2xl bg-[#242526] border border-[#3e4042] shadow-2xl p-3 space-y-2.5">
+              <div className="absolute left-0 top-12 z-50 w-72 rounded-2xl fb-luminous-card shadow-2xl p-3 space-y-2.5">
                 {/* Lightweight Profile Summary Card */}
-                <div className="rounded-xl bg-[#18191a] border border-[#3e4042] p-2.5 flex items-center gap-2.5">
+                <div className="rounded-xl bg-slate-950/80 border border-cyan-400/35 p-2.5 flex items-center gap-2.5">
                   <UserAvatar
                     size="md"
                     withCrown={props.settings.showCrown !== false}
@@ -533,18 +577,18 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                     <p className="font-display font-bold text-xs text-white truncate">
                       {props.settings.userName}
                     </p>
-                    <p className="text-[11px] text-[#1877f2] truncate">
+                    <p className="text-[11px] text-cyan-300 truncate">
                       {props.settings.role || 'عضو في عالم عاصم'}
                     </p>
                     {props.settings.bio && (
-                      <p className="text-[10.5px] text-[#b0b3b8] line-clamp-1 mt-0.5">
+                      <p className="text-[10.5px] text-slate-300 line-clamp-1 mt-0.5">
                         {props.settings.bio}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <p className="px-1 text-[10px] font-bold text-[#1877f2]">
+                <p className="px-1 text-[10px] font-bold text-cyan-300">
                   تبديل الحسابات وإدارتها
                 </p>
                 <div className="space-y-1 max-h-40 overflow-y-auto cosmic-scroll">
@@ -560,8 +604,8 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                         }}
                         className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-right cursor-pointer ${
                           isActive
-                            ? 'bg-[#1877f2]/20 text-white'
-                            : 'hover:bg-[#3a3b3c] text-[#e4e6eb]'
+                            ? 'bg-[#1877f2]/25 border border-cyan-400/50 text-white'
+                            : 'hover:bg-white/10 text-[#e4e6eb]'
                         }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
@@ -583,7 +627,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                     setAccountMenuOpen(false);
                     props.onAddAccount?.();
                   }}
-                  className="w-full px-3 py-1.5 rounded-xl bg-[#1877f2] hover:bg-[#166fe5] text-white text-xs font-bold cursor-pointer"
+                  className="w-full px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#1877f2] to-cyan-500 text-white text-xs font-bold cursor-pointer shadow-[0_0_16px_rgba(24,119,242,0.5)]"
                 >
                   + إضافة حساب جديد
                 </button>
@@ -593,7 +637,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                     setAccountMenuOpen(false);
                     setActiveTab('settings');
                   }}
-                  className="w-full px-3 py-1.5 rounded-xl bg-[#3a3b3c] hover:bg-[#4e4f50] text-xs text-[#e4e6eb] font-bold cursor-pointer"
+                  className="w-full px-3 py-1.5 rounded-xl bg-slate-950/80 hover:bg-slate-800 border border-white/15 text-xs text-[#e4e6eb] font-bold cursor-pointer"
                 >
                   إعدادات الحساب والواجهة
                 </button>
@@ -605,15 +649,19 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             type="button"
             onClick={() => setActiveTab('settings')}
             title="الإعدادات وتغيير الواجهة"
-            className="w-10 h-10 rounded-full bg-[#3a3b3c] hover:bg-[#4e4f50] flex items-center justify-center text-[#e4e6eb] cursor-pointer"
+            className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer border transition-all ${
+              activeTab === 'settings'
+                ? 'bg-[#1877f2] border-cyan-300 text-white shadow-[0_0_16px_rgba(24,119,242,0.65)]'
+                : 'bg-slate-950/80 hover:bg-slate-900 border-amber-400/45 text-amber-200'
+            }`}
           >
-            <Settings className="w-5 h-5" />
+            <Settings className="w-4 h-4" />
           </button>
         </div>
       </header>
 
       {/* Main Content Scroll Container */}
-      <main className="flex-1 min-h-0 overflow-y-auto cosmic-scroll p-3 sm:p-5">
+      <main className="flex-1 min-h-0 overflow-y-auto cosmic-scroll p-2.5 sm:p-5">
         {activeTab === 'feed' && (
           <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Right Sidebar: User Profile & Shortcuts */}
@@ -648,7 +696,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                   ['files', 'الملفات والكتب المرفوعة', FolderDown, 'text-emerald-300'],
                   ['photos', 'ألبوم الصور', ImageIcon, 'text-[#45bd62]'],
                   ['videos', 'مقاطع الفيديو', Film, 'text-[#f3425f]'],
-                  ['vidmate', 'VidMate بحث وتنزيل الفيديو', Play, 'text-rose-400'],
+                  ['vidmate', 'متصفح عاصم 𝓐', AssemNavEmblem, 'text-cyan-300'],
                   ['calls', 'مكالمات الصوت والفيديو', Video, 'text-purple-400'],
                   ['settings', 'الإعدادات وتغيير الواجهة', Settings, 'text-[#b0b3b8]'],
                 ] as const
@@ -686,7 +734,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                       props.onSelectNovel(novel.id);
                       setActiveTab('novels');
                     }}
-                    className="relative w-28 sm:w-32 h-44 rounded-2xl overflow-hidden bg-[#242526] border border-[#3e4042] hover:border-[#1877f2] shrink-0 group cursor-pointer text-right"
+                    className="relative w-28 sm:w-32 h-44 rounded-2xl overflow-hidden fb-luminous-card fb-story-glow border-cyan-400/50 hover:border-amber-300/80 shrink-0 group cursor-pointer text-right transition-all"
                   >
                     <div className="w-full h-full flex items-center justify-center p-2">
                       <BookCoverArt
@@ -704,10 +752,10 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                 ))}
               </div>
 
-              {/* Facebook-Style Rich Composer with Photo, Video & Suggestions */}
+              {/* Facebook-Style Rich Luminous Composer with Photo, Video & Suggestions */}
               <form
                 onSubmit={(e) => void handlePublish(e)}
-                className="rounded-xl bg-[#242526] border border-[#3e4042] p-4 space-y-3"
+                className="rounded-2xl fb-luminous-card p-4 space-y-3"
               >
                 <div className="flex items-center gap-2.5">
                   <UserAvatar size="sm" photoUrl={props.settings.photoUrl} />
@@ -839,7 +887,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
               </form>
 
               {/* Quick Feed Search + Type & Author Filters */}
-              <div className="rounded-xl bg-[#242526] border border-[#3e4042] p-3 space-y-2.5">
+              <div className="rounded-2xl fb-luminous-card p-3 space-y-2.5">
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <div className="flex-1 flex items-center gap-2 bg-[#3a3b3c] rounded-full px-3 py-1.5">
                     <Search className="w-4 h-4 text-[#b0b3b8] shrink-0" />
@@ -907,7 +955,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                 return (
                   <article
                     key={post.id}
-                    className="rounded-xl bg-[#242526] border border-[#3e4042] overflow-hidden"
+                    className="rounded-2xl fb-luminous-card overflow-hidden"
                   >
                     <div className="p-4 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -1196,8 +1244,8 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
 
             {/* Left Sidebar: Live Contacts for Messenger & WebRTC Calls */}
             <aside className="hidden lg:flex lg:col-span-3 flex-col gap-3 sticky top-0">
-              <div className="rounded-xl bg-[#242526] border border-[#3e4042] p-3.5 space-y-3">
-                <div className="flex items-center justify-between border-b border-[#3e4042] pb-2">
+              <div className="rounded-2xl fb-luminous-card p-3.5 space-y-3">
+                <div className="flex items-center justify-between border-b border-cyan-400/25 pb-2">
                   <span className="font-display font-bold text-sm text-[#e4e6eb]">
                     جهات الاتصال
                   </span>
@@ -1338,19 +1386,25 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
         )}
 
         {activeTab === 'vidmate' && (
-          <VidMateHub
-            posts={props.posts}
-            files={props.files}
+          <AssemBrowserPanel
             variant="facebook"
-            onSaveToVault={props.onUploadFile}
-            onAttachToPost={(file, caption) => {
-              props.onAttachCreativeToPost?.(file, caption);
-              setActiveTab('feed');
+            novels={props.novels}
+            publishedNovels={props.publishedNovels}
+            favoriteNovelIds={props.favoriteNovelIds}
+            onSelectNovel={(id) => {
+              props.onSelectNovel(id);
+              setActiveTab('novels');
             }}
-            onAttachToChat={(file, caption) => {
-              props.onAttachCreativeToChat?.(file, caption);
-              setActiveTab('messenger');
+            onSaveToLibrary={props.onSaveToLibrary}
+            onPublishNovelToFeed={(novel) => {
+              void props.onAddPost(
+                `📖 رواية مميزة من متصفح عاصم: «${novel.title}» بقلم ${novel.author}\n${novel.tagline}`,
+                'مراجعات القراء'
+              );
             }}
+            onToggleFavoriteNovel={props.onToggleFavoriteNovel}
+            onAttachMediaToPost={props.onAttachCreativeToPost}
+            onAttachMediaToChat={props.onAttachCreativeToChat}
             onToast={props.onToast}
           />
         )}
@@ -1512,6 +1566,53 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
           />
         )}
       </main>
+
+      {/* Mobile Luminous Bottom Navigation Bar for Facebook Layout */}
+      <nav className="md:hidden fb-luminous-bar border-t px-1.5 py-1.5 flex items-center gap-1 shrink-0 overflow-x-auto no-scrollbar">
+        {(
+          [
+            ['messenger', 'الدردشات', MessageCircle],
+            ['feed', 'المنشورات', Home],
+            ['creative', 'الإبداع', Wand2],
+            ['saved', 'المحفوظات', Bookmark],
+            ['novels', 'الروايات', BookOpen],
+            ['library', 'المكتبة', Library],
+            ['vidmate', 'متصفح 𝓐', AssemNavEmblem],
+            ['videos', 'الفيديو', Film],
+            ['photos', 'الصور', ImageIcon],
+            ['settings', 'الإعدادات', Settings],
+          ] as const
+        ).map(([id, label, Icon]) => {
+          const active = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setActiveTab(id)}
+              className={`relative px-2.5 py-1 rounded-xl flex flex-col items-center gap-0.5 cursor-pointer shrink-0 transition-all ${
+                active
+                  ? 'text-cyan-200 bg-gradient-to-b from-[#1877f2]/35 to-cyan-500/20 border border-cyan-300/60 shadow-[0_0_12px_rgba(24,119,242,0.45)]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              <span className="text-[9.5px] font-bold whitespace-nowrap">
+                {label}
+              </span>
+              {id === 'messenger' && props.unreadDirectCount > 0 && (
+                <span className="absolute top-0 left-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#e41e3f] text-white text-[8.5px] font-black flex items-center justify-center tabular-nums">
+                  {props.unreadDirectCount}
+                </span>
+              )}
+              {id === 'saved' && favTotal > 0 && (
+                <span className="absolute top-0 left-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#1877f2] text-white text-[8.5px] font-black flex items-center justify-center tabular-nums">
+                  {favTotal}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 };
