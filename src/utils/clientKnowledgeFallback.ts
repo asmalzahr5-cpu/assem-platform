@@ -254,3 +254,144 @@ export async function resolveClientKnowledgeFallback(
     sources: [],
   };
 }
+
+export interface CorsWikiPageResult {
+  title: string;
+  extract: string;
+  url: string;
+  lang: 'ar' | 'en';
+}
+
+export async function searchBrowserCorsFallback(
+  query: string
+): Promise<ClientBrowserResult[]> {
+  const clean = query.trim();
+  if (!clean) return [];
+
+  const results: ClientBrowserResult[] = [];
+  const langs: Array<'ar' | 'en'> = ['ar', 'en'];
+
+  for (const lang of langs) {
+    try {
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 5000);
+      const url = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+        clean
+      )}&srlimit=4&utf8=1&format=json&origin=*`;
+      const res = await fetch(url, { signal: ctrl.signal });
+      window.clearTimeout(timer);
+      if (!res.ok) continue;
+
+      const data = (await res.json()) as {
+        query?: {
+          search?: Array<{
+            title?: string;
+            snippet?: string;
+            pageid?: number;
+          }>;
+        };
+      };
+
+      for (const item of data.query?.search ?? []) {
+        const title = (item.title || '').trim();
+        if (!title) continue;
+        const pageUrl =
+          typeof item.pageid === 'number'
+            ? `https://${lang}.wikipedia.org/?curid=${item.pageid}`
+            : `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(
+                title.replace(/ /g, '_')
+              )}`;
+
+        results.push({
+          title,
+          url: pageUrl,
+          domain: `${lang}.wikipedia.org`,
+          snippet: stripHtml(item.snippet || ''),
+          source: `Wikipedia (${lang.toUpperCase()})`,
+        });
+      }
+    } catch {
+      // ignore network timeout/CORS error on single source
+    }
+  }
+
+  return results;
+}
+
+export async function fetchWikipediaPageCorsFallback(
+  inputUrlOrTitle: string
+): Promise<CorsWikiPageResult | null> {
+  const raw = inputUrlOrTitle.trim();
+  if (!raw) return null;
+
+  let lang: 'ar' | 'en' = /[\u0600-\u06FF]/.test(raw) ? 'ar' : 'en';
+  let titleOrId = raw;
+
+  try {
+    if (/^https?:\/\//i.test(raw)) {
+      const parsed = new URL(raw);
+      if (parsed.hostname.startsWith('en.')) lang = 'en';
+      else if (parsed.hostname.startsWith('ar.')) lang = 'ar';
+
+      const curid = parsed.searchParams.get('curid');
+      if (curid) {
+        titleOrId = `curid:${curid}`;
+      } else {
+        const match = parsed.pathname.match(/\/wiki\/(.+)$/);
+        if (match && match[1]) {
+          titleOrId = decodeURIComponent(match[1]).replace(/_/g, ' ');
+        }
+      }
+    }
+  } catch {
+    // keep raw string as title
+  }
+
+  try {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 5000);
+
+    const queryParam = titleOrId.startsWith('curid:')
+      ? `pageids=${encodeURIComponent(titleOrId.replace(/^curid:/, ''))}`
+      : `titles=${encodeURIComponent(titleOrId)}`;
+
+    const url = `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&redirects=1&${queryParam}&format=json&origin=*`;
+    const res = await fetch(url, { signal: ctrl.signal });
+    window.clearTimeout(timer);
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          {
+            missing?: boolean;
+            title?: string;
+            extract?: string;
+            fullurl?: string;
+          }
+        >;
+      };
+    };
+
+    const pages = Object.values(data.query?.pages ?? {}).filter(
+      (p) => p && !p.missing && typeof p.extract === 'string' && p.extract.trim().length > 0
+    );
+    if (pages.length === 0) return null;
+
+    const page = pages[0];
+    const resolvedTitle = (page.title || titleOrId).trim();
+    return {
+      title: resolvedTitle,
+      extract: (page.extract || '').trim().slice(0, 6000),
+      url:
+        page.fullurl ||
+        `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(
+          resolvedTitle.replace(/ /g, '_')
+        )}`,
+      lang,
+    };
+  } catch {
+    return null;
+  }
+}
