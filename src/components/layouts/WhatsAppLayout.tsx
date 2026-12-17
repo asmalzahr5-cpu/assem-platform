@@ -3,8 +3,10 @@ import {
   Bell,
   Bookmark,
   BookOpen,
+  Compass,
   Film,
   FolderDown,
+  Headphones,
   Image as ImageIcon,
   Layers,
   Library,
@@ -44,6 +46,7 @@ import { SettingsPanel } from '../panels/SettingsPanel';
 import { DockWorkspaceModal } from '../panels/DockWorkspaceModal';
 import { MediaGalleryWorkspace } from '../panels/MediaShowcasePanels';
 import { CreativeStudioPanel } from '../panels/CreativeStudioPanel';
+import { DelightStudioPanel } from '../panels/DelightStudioPanel';
 import { FavoritesWorkspace } from '../panels/FavoritesWorkspace';
 import { AssemBrowserPanel } from '../panels/AssemBrowserPanel';
 
@@ -140,12 +143,14 @@ interface WhatsAppLayoutProps {
   onLogout: () => void;
   onToast: (msg: string) => void;
   onRegisterBackLayer?: (handler: (() => boolean) | null) => void;
+  onOpenCommandPalette?: () => void;
 }
 
 type WhatsAppTab =
   | 'chats'
   | 'status'
   | 'creative'
+  | 'oasis'
   | 'saved'
   | 'photos'
   | 'videos'
@@ -163,6 +168,11 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
 
   const { onRegisterBackLayer } = props;
+  useEffect(() => {
+    if (!props.pendingPostAttachment) return;
+    setActiveTab('status');
+  }, [props.pendingPostAttachment?.id]);
+
   useEffect(() => {
     if (!onRegisterBackLayer) return;
     if (accountMenuOpen) {
@@ -201,7 +211,8 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
       badge: props.unreadDirectCount,
     },
     { id: 'status', label: 'المنشورات', icon: Users },
-    { id: 'creative', label: 'الإبداع', icon: Wand2 },
+    { id: 'creative', label: 'الذكاء و3D', icon: Wand2 },
+    { id: 'oasis', label: 'الواحة', icon: Headphones },
     {
       id: 'saved',
       label: 'المحفوظات',
@@ -238,7 +249,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
   return (
     <div
       dir="rtl"
-      className="h-dvh w-screen wa-cosmic-shell text-[#e9edef] flex flex-col overflow-hidden"
+      className="h-[100lvh] w-screen wa-cosmic-shell text-[#e9edef] flex flex-col overflow-hidden"
     >
       {/* Top WhatsApp Web Luminous Bar */}
       <header className="h-14 wa-luminous-bar border-b px-2.5 sm:px-5 flex items-center justify-between gap-2 shrink-0 z-30">
@@ -292,6 +303,17 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
               </button>
             ))}
           </div>
+
+          {props.onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={props.onOpenCommandPalette}
+              title="الانتقال السريع والأوامر (Ctrl+K)"
+              className="w-9 h-9 rounded-full bg-slate-950/80 hover:bg-slate-900 border border-amber-400/50 text-amber-300 flex items-center justify-center cursor-pointer transition-all"
+            >
+              <Compass className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -502,6 +524,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
           {activeTab === 'creative' && (
             <CreativeStudioPanel
               variant="whatsapp"
+              settings={props.settings}
               registeredUsers={props.registeredUsers}
               currentUid={props.authUser?.uid ?? ''}
               selectedPeerId={props.selectedChatPeerId}
@@ -514,6 +537,31 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                 setActiveTab('chats');
               }}
               onSaveToVault={props.onUploadFile}
+              onToast={props.onToast}
+            />
+          )}
+
+          {activeTab === 'oasis' && (
+            <DelightStudioPanel
+              variant="whatsapp"
+              userName={props.settings.userName}
+              novels={props.novels}
+              posts={props.posts}
+              files={props.files}
+              bookmarksCount={props.bookmarks.length}
+              favoritesCount={favCount}
+              readingGoalMinutes={props.settings.readerReadingGoalMinutes ?? 30}
+              onAttachToPost={(file, caption) => {
+                props.onAttachCreativeToPost?.(file, caption);
+                setActiveTab('status');
+              }}
+              onAttachToChat={(file, caption) => {
+                props.onAttachCreativeToChat?.(file, caption);
+                setActiveTab('chats');
+              }}
+              onSaveToVault={props.onUploadFile}
+              onOpenNovels={() => setActiveTab('novels')}
+              onOpenAiHub={() => setActiveTab('creative')}
               onToast={props.onToast}
             />
           )}
@@ -624,20 +672,25 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
             <LibraryPanel
               expanded
               novels={props.novels}
+              publishedNovels={props.publishedNovels}
               favoriteNovelIds={props.favoriteNovelIds}
               activeNovelId={props.activeNovelId}
+              currentUserName={props.settings.userName}
               onSelectNovel={props.onSelectNovel}
               onOpenReader={(novelId) => {
                 props.onSelectNovel(novelId);
                 setActiveTab('novels');
               }}
               onDownloadNovel={props.onDownloadNovel}
+              onSaveToLibrary={props.onSaveToLibrary}
               onImportBookFile={props.onImportBookFile}
+              onPublishPdfToFeed={props.onAttachCreativeToPost}
               onOpenPdfPicker={props.onOpenPdfPicker}
               onBrowsePublished={() => setActiveTab('novels')}
               onRemoveFromLibrary={props.onRemoveFromLibrary}
               onToggleFavoriteNovel={props.onToggleFavoriteNovel}
               onCreateNovel={props.onCreateNovel}
+              onToast={props.onToast}
               onExpand={() => {}}
             />
           )}

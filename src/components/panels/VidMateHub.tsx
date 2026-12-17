@@ -919,7 +919,10 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
         return;
       }
 
-      const res = await fetch(targetUrl);
+      let res = await fetch(targetUrl).catch(() => null);
+      if (!res || !res.ok) {
+        res = await fetch(`/api/media/proxy?url=${encodeURIComponent(targetUrl)}`);
+      }
       if (!res.ok) throw new Error('HTTP error');
 
       const totalHeader = res.headers.get('content-length');
@@ -1041,7 +1044,10 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
       return;
     }
     try {
-      const res = await fetch(url);
+      let res = await fetch(url).catch(() => null);
+      if (!res || !res.ok) {
+        res = await fetch(`/api/media/proxy?url=${encodeURIComponent(url)}`);
+      }
       if (!res.ok) throw new Error('fetch failed');
       const blob = await res.blob();
       if (blob.size > 12 * 1024 * 1024) {

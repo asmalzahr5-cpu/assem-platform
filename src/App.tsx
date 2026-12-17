@@ -24,9 +24,12 @@ import {
   Film,
   Image as ImageIcon,
   Layers,
+  Lock,
   Wand2,
   WifiOff,
   Maximize2,
+  Box,
+  Compass,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
@@ -60,6 +63,11 @@ import {
 } from './firebase';
 import { DEFAULT_SETTINGS } from './data/initialData';
 import { PUBLISHED_FANTASY_NOVELS } from './data/publishedFantasyNovels';
+import {
+  ALL_ORIGINAL_NOVELS,
+  CURATED_BROWSER_NOVELS,
+  mergeNovelsCatalog,
+} from './data/originalNovels';
 import type {
   AppMessage,
   AppNotification,
@@ -87,6 +95,7 @@ import { AssemEmblemA3D, AssemLogo3D, UserAvatar } from './components/Artwork';
 import { KeyboardToggleController } from './components/KeyboardToggleController';
 import { AccountSwitchModal } from './components/AccountSwitchModal';
 import { LoginScreen, type OnboardingResult } from './components/LoginScreen';
+import { AppLockScreen } from './components/AppLockScreen';
 import { FlyingPanelOverlay } from './components/FlyingPanelOverlay';
 import { SidebarPanel } from './components/panels/SidebarPanel';
 import { NovelsShowcasePanel } from './components/panels/NovelsShowcasePanel';
@@ -98,6 +107,8 @@ import { SettingsPanel } from './components/panels/SettingsPanel';
 import { PdfPickerModal } from './components/panels/PdfPickerModal';
 import { FileReaderModal } from './components/panels/FileReaderModal';
 import { CreativeStudioPanel } from './components/panels/CreativeStudioPanel';
+import { DelightStudioPanel } from './components/panels/DelightStudioPanel';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { AssemBrowserPanel } from './components/panels/AssemBrowserPanel';
 import { VidMateHub } from './components/panels/VidMateHub';
 import {
@@ -116,6 +127,7 @@ import {
   saveLocalPdfBlob,
   saveLocalVaultFile,
 } from './utils/mediaStorage';
+import { recordDownloadedItem } from './utils/downloadsTracker';
 import {
   playCallRingtone,
   playDialTone,
@@ -292,6 +304,72 @@ export default function App() {
   );
   const [messages, setMessages] = useState<AppMessage[]>(initial.messages);
   const [settings, setSettings] = useState<AppSettings>(initial.settings);
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(`assem_platform_slot_${initialSlotId}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.settings?.appLockEnabled) {
+          return true;
+        }
+      }
+    } catch {}
+    return Boolean(initial.settings.appLockEnabled);
+  });
+
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+
+  const handleUnlockApp = useCallback(() => {
+    setIsAppLocked(false);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const pct = settings.uiScalePercent ?? 100;
+    root.style.fontSize = `${(pct / 100) * 16}px`;
+    root.style.setProperty(
+      '--panel-glass-opacity',
+      String(Math.max(0.65, Math.min(1, (settings.glassOpacity ?? 95) / 100)))
+    );
+    root.classList.toggle('no-3d-tilt', settings.panelTilt3d === false);
+    root.classList.toggle('calm-motion-mode', settings.calmMotionMode === true);
+    root.classList.toggle('high-contrast-mode', settings.highContrastMode === true);
+    root.classList.remove('palette-emerald', 'palette-phoenix', 'palette-amethyst');
+    if (settings.accentPalette === 'emerald-jade') root.classList.add('palette-emerald');
+    if (settings.accentPalette === 'crimson-phoenix') root.classList.add('palette-phoenix');
+    if (settings.accentPalette === 'royal-amethyst') root.classList.add('palette-amethyst');
+  }, [
+    settings.uiScalePercent,
+    settings.glassOpacity,
+    settings.panelTilt3d,
+    settings.calmMotionMode,
+    settings.highContrastMode,
+    settings.accentPalette,
+  ]);
+
+  useEffect(() => {
+    if (!settings.appLockEnabled) return;
+    const handleVis = () => {
+      if (document.visibilityState === 'hidden') {
+        if (settings.appLockAutoTimer === 'immediate') {
+          setIsAppLocked(true);
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVis);
+    return () => document.removeEventListener('visibilitychange', handleVis);
+  }, [settings.appLockEnabled, settings.appLockAutoTimer]);
 
   // Real Authenticated User, Directory, Chats & Incoming Calls (With Offline Hydration)
   const [authUser, setAuthUser] = useState<{
@@ -327,15 +405,35 @@ export default function App() {
       'phoenix-ch-1'
   );
 
-  // Adaptive Edge-to-Edge Viewport Stage Dimensions (Zero Top/Bottom Blank Space on Mobile & Desktop)
+  // Adaptive Edge-to-Edge Viewport Stage Dimensions (Strictly locked when software keyboard opens)
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1440,
     h: typeof window !== 'undefined' ? window.innerHeight : 900,
   }));
+  const baseViewportRef = useRef({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    h: typeof window !== 'undefined' ? window.innerHeight : 900,
+  });
 
   useEffect(() => {
-    const updateSize = () =>
-      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    const updateSize = () => {
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      const prev = baseViewportRef.current;
+      const active = document.activeElement;
+      const isTyping =
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        (active instanceof HTMLElement && active.isContentEditable);
+
+      // Prevent menus/stage from shrinking or shifting when on-screen keyboard opens
+      if (Math.abs(nextW - prev.w) <= 12 && (isTyping || prev.h - nextH > 75)) {
+        return;
+      }
+
+      baseViewportRef.current = { w: nextW, h: nextH };
+      setViewport({ w: nextW, h: nextH });
+    };
     window.addEventListener('resize', updateSize);
     return () => window.removeEventListener('resize', updateSize);
   }, []);
@@ -360,6 +458,7 @@ export default function App() {
 
   // Flying Panel State
   const [expandedPanel, setExpandedPanel] = useState<PanelId | null>(null);
+  const [libraryDefaultTab, setLibraryDefaultTab] = useState<'my-library' | 'connected'>('my-library');
   const [originRect, setOriginRect] = useState<PanelRect | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -396,10 +495,17 @@ export default function App() {
   latestSettingsRef.current = settings;
 
   const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3000);
+    window.setTimeout(() => {
+      setToastMsg(msg);
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3000);
+    }, 0);
   }, []);
+
+  const handleLockAppNow = useCallback(() => {
+    setIsAppLocked(true);
+    showToast('تم قفل التطبيق');
+  }, [showToast]);
 
   // Real WebRTC Call Controller
   const rtc = useWebRTCCall(authUser, settings, showToast);
@@ -955,7 +1061,7 @@ export default function App() {
               typeof data.editedAt === 'number' ? data.editedAt : undefined,
             sharesCount: Number(data.sharesCount ?? 0),
             mediaType:
-              data.mediaType === 'image' || data.mediaType === 'video'
+              data.mediaType === 'image' || data.mediaType === 'video' || data.mediaType === 'pdf'
                 ? data.mediaType
                 : undefined,
             mediaUrl:
@@ -1010,7 +1116,7 @@ export default function App() {
               typeof data.editedAt === 'number' ? data.editedAt : undefined,
             sharesCount: Number(data.sharesCount ?? 0),
             mediaType:
-              data.mediaType === 'image' || data.mediaType === 'video'
+              data.mediaType === 'image' || data.mediaType === 'video' || data.mediaType === 'pdf'
                 ? data.mediaType
                 : undefined,
             mediaUrl:
@@ -1300,7 +1406,7 @@ export default function App() {
               content: String(data.contentPreview || ''),
               category: String(data.category || 'عام'),
               mediaType:
-                data.mediaType === 'image' || data.mediaType === 'video'
+                data.mediaType === 'image' || data.mediaType === 'video' || data.mediaType === 'pdf'
                   ? data.mediaType
                   : undefined,
               views: 1,
@@ -1339,21 +1445,21 @@ export default function App() {
     };
   }, [activeAuthUid, accountEpoch, activeSlotId]);
 
-  const displayedPublishedNovels = useMemo(() => {
-    const cloudIds = new Set(cloudPublishedNovels.map((n) => n.id));
-    return [
-      ...cloudPublishedNovels,
-      ...PUBLISHED_FANTASY_NOVELS.filter((n) => !cloudIds.has(n.id)),
-    ];
-  }, [cloudPublishedNovels]);
+  const displayedPublishedNovels = useMemo(
+    () =>
+      mergeNovelsCatalog(
+        cloudPublishedNovels,
+        PUBLISHED_FANTASY_NOVELS,
+        CURATED_BROWSER_NOVELS
+      ),
+    [cloudPublishedNovels]
+  );
 
-  const allReadableNovels = useMemo(() => {
-    const map = new Map<string, Novel>();
-    [...displayedPublishedNovels, ...novels].forEach((n) => {
-      if (!map.has(n.id)) map.set(n.id, n);
-    });
-    return Array.from(map.values());
-  }, [displayedPublishedNovels, novels]);
+  const allReadableNovels = useMemo(
+    () =>
+      mergeNovelsCatalog(displayedPublishedNovels, novels, ALL_ORIGINAL_NOVELS),
+    [displayedPublishedNovels, novels]
+  );
 
   const savedNovelIds = useMemo(() => {
     const set = new Set<string>();
@@ -1982,6 +2088,26 @@ export default function App() {
     }
   };
 
+  const handledDeepLinkRef = useRef(false);
+  useEffect(() => {
+    if (handledDeepLinkRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const targetNovelId = params.get('novel');
+    if (!targetNovelId) {
+      handledDeepLinkRef.current = true;
+      return;
+    }
+    const found = allReadableNovels.find((n) => n.id === targetNovelId);
+    if (found) {
+      handledDeepLinkRef.current = true;
+      setActiveNovelId(found.id);
+      if (found.chapters[0]) {
+        setActiveChapterId(found.chapters[0].id);
+      }
+      setExpandedPanel('novels');
+    }
+  }, [allReadableNovels]);
+
   const handlePublishNovel = async (data: {
     title: string;
     gradeLabel: string;
@@ -2171,11 +2297,21 @@ export default function App() {
       const pdfBlob = await loadLocalPdfBlob(novel.pdfBlobKey);
       if (pdfBlob) {
         const url = URL.createObjectURL(pdfBlob);
+        const fileName = novel.pdfFileName || `${novel.title.replace(/\s+/g, '_')}.pdf`;
         const a = document.createElement('a');
         a.href = url;
-        a.download = novel.pdfFileName || `${novel.title.replace(/\s+/g, '_')}.pdf`;
+        a.download = fileName;
         a.click();
         URL.revokeObjectURL(url);
+        await recordDownloadedItem({
+          title: novel.title,
+          author: novel.author,
+          libraryName: 'مكتبتي الخاصة',
+          fileName,
+          fileType: 'pdf',
+          sizeBytes: pdfBlob.size,
+          localBlobKey: novel.pdfBlobKey,
+        });
         showToast(`تم تنزيل ملف PDF «${novel.title}»`);
         return;
       }
@@ -2195,11 +2331,20 @@ export default function App() {
     ].join('\n');
     const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
+    const txtName = `${novel.title.replace(/\s+/g, '_')}.txt`;
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${novel.title.replace(/\s+/g, '_')}.txt`;
+    a.download = txtName;
     a.click();
     URL.revokeObjectURL(url);
+    await recordDownloadedItem({
+      title: novel.title,
+      author: novel.author,
+      libraryName: 'مكتبتي الخاصة',
+      fileName: txtName,
+      fileType: 'txt',
+      sizeBytes: blob.size,
+    });
     showToast(`تم تنزيل رواية «${novel.title}»`);
   };
 
@@ -2257,8 +2402,9 @@ export default function App() {
     }
 
     try {
-      const content = await file.text();
-      const cleanTitle = file.name.replace(/\.(txt|md|json)$/i, '');
+      const { readSmartFileAsText } = await import('./utils/textEncoding');
+      const { text: content } = await readSmartFileAsText(file, file.name);
+      const cleanTitle = file.name.replace(/\.(txt|md|json|docx|odt|doc|csv|rtf)$/i, '');
       const paragraphs = content
         .split(/\n\s*\n/)
         .map((p) => p.trim())
@@ -2443,7 +2589,9 @@ export default function App() {
           privacy === 'only_me'
             ? 'تم نشر المنشور في مساحتك الخاصة (أنا فقط)'
             : preparedMedia
-            ? preparedMedia.mediaType === 'video'
+            ? preparedMedia.mediaType === 'pdf'
+              ? 'تم نشر المنشور وكتاب PDF بنجاح'
+              : preparedMedia.mediaType === 'video'
               ? 'تم نشر المنشور والفيديو بنجاح'
               : 'تم نشر المنشور والصورة بنجاح'
             : 'تم نشر منشورك في المجتمع'
@@ -2695,16 +2843,21 @@ export default function App() {
   };
 
   const handleAttachCreativeToPost = (file: File, caption: string) => {
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     setPendingPostAttachment({
       id: `cr_post_${Date.now()}`,
       file,
-      kind: file.type.startsWith('video/') ? 'video' : 'image',
+      kind: isPdf ? 'pdf' : file.type.startsWith('video/') ? 'video' : 'image',
       caption,
     });
     if (settings.interfaceLayout === 'cosmic') {
       setExpandedPanel('social');
     }
-    showToast('تم إرفاق الإبداع بمحرر المنشورات');
+    showToast(
+      isPdf
+        ? 'تم إرفاق ملف PDF بالمنشور — اكتب تعليقك تحته واضغط نشر'
+        : 'تم إرفاق الإبداع بمحرر المنشورات'
+    );
   };
 
   const handleAttachCreativeToChat = (
@@ -3183,9 +3336,19 @@ export default function App() {
       icon: <AssemEmblemA3D size="xs" />,
     },
     creative: {
-      title: 'قسم الأدوات الإبداعية — الصور والفيديو',
+      title: 'ذكاء عاصم ومركز الأدوات الشاملة و3D وSQL',
       accent: 'purple',
       icon: <Wand2 className="w-5 h-5 text-fuchsia-300" />,
+    },
+    scene3d: {
+      title: 'استوديو مشاهد 3D التفاعلي (Three.js)',
+      accent: 'cyan',
+      icon: <Box className="w-5 h-5 text-cyan-300" />,
+    },
+    oasis: {
+      title: 'واحة الاقتباسات والتركيز والأجواء',
+      accent: 'gold',
+      icon: <Headphones className="w-5 h-5 text-amber-300" />,
     },
     chat: {
       title: 'الدردشة الخاصة والمستخدمون المسجلون',
@@ -3252,8 +3415,13 @@ export default function App() {
 
   const isCosmicMode = settings.interfaceLayout === 'cosmic';
 
+  const sepiaVal = Math.max(0, Math.min(45, settings.warmSepiaPercent ?? 0));
+
   return (
-    <div className="relative h-dvh w-screen bg-[#030616] overflow-hidden">
+    <div
+      className="relative h-[100lvh] w-screen bg-[#030616] overflow-hidden"
+      style={sepiaVal > 0 ? { filter: `sepia(${sepiaVal / 100})` } : undefined}
+    >
       {/* 1. Real Three.js WebGL 3D Cosmic World (Paused & Hidden When WhatsApp/Facebook Layout Is Active) */}
       {isCosmicMode && (
         <CosmicBackground
@@ -3261,6 +3429,7 @@ export default function App() {
           glowIntensity={settings.glowIntensity}
           cosmicTheme={settings.cosmicTheme}
           towerDensity={settings.towerDensity}
+          starSpeedMultiplier={settings.starSpeedMultiplier ?? 1}
           paused={expandedPanel !== null || !isCosmicMode}
         />
       )}
@@ -3367,7 +3536,11 @@ export default function App() {
       />
 
       {/* On-Demand Keyboard Toggle Button Controller */}
-      <KeyboardToggleController />
+      <KeyboardToggleController
+        settings={settings}
+        onUpdateSettings={handleUpdateSettings}
+        onToast={showToast}
+      />
 
       {/* Account Switch Confirmation Dialog + Translucent Circular Spinner */}
       <AccountSwitchModal
@@ -3386,7 +3559,7 @@ export default function App() {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 1.03 }}
             transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-20 h-dvh w-screen overflow-y-auto cosmic-scroll"
+            className="relative z-20 h-[100lvh] w-screen overflow-y-auto cosmic-scroll"
           >
             <LoginScreen
               initialName={settings.userName}
@@ -3404,7 +3577,7 @@ export default function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
-            className="relative z-10 h-dvh w-screen overflow-hidden"
+            className="relative z-10 h-[100lvh] w-screen overflow-hidden"
           >
             <WhatsAppLayout
               authUser={authUser}
@@ -3497,6 +3670,7 @@ export default function App() {
               onLogout={handleLogout}
               onToast={showToast}
               onRegisterBackLayer={handleRegisterBackLayer}
+              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
             />
           </motion.div>
         ) : settings.interfaceLayout === 'facebook' ? (
@@ -3506,7 +3680,7 @@ export default function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.3 }}
-            className="relative z-10 h-dvh w-screen overflow-hidden"
+            className="relative z-10 h-[100lvh] w-screen overflow-hidden"
           >
             <FacebookLayout
               authUser={authUser}
@@ -3599,6 +3773,7 @@ export default function App() {
               onLogout={handleLogout}
               onToast={showToast}
               onRegisterBackLayer={handleRegisterBackLayer}
+              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
             />
           </motion.div>
         ) : (
@@ -3608,7 +3783,15 @@ export default function App() {
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
             transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 h-dvh w-screen overflow-hidden flex items-center justify-center p-2 sm:p-3"
+            className={`relative z-10 h-[100lvh] w-screen overflow-hidden flex items-center justify-center p-2 sm:p-3 ${
+              settings.menuHardwareAcceleration !== false ? 'menu-gpu-accel' : ''
+            } ${
+              settings.menuAnimationSpeed === 'fast'
+                ? 'menu-speed-fast'
+                : settings.menuAnimationSpeed === 'instant'
+                ? 'menu-speed-instant'
+                : ''
+            }`}
           >
             {/* Edge-to-Edge Proportional 3D Stage Bounded Inside Screen Frame */}
             <div
@@ -3618,7 +3801,7 @@ export default function App() {
                 transform: `scale(${stageScale})`,
                 transformOrigin: 'center center',
               }}
-              className="shrink-0 box-border overflow-hidden flex flex-col justify-between px-5 py-4 select-none"
+              className="shrink-0 box-border overflow-hidden flex flex-col justify-between px-5 py-4 select-none menu-contain-scroll"
             >
               {/* Top Header Row */}
               <header
@@ -3869,6 +4052,26 @@ export default function App() {
 
                   <button
                     type="button"
+                    onClick={handleLockAppNow}
+                    aria-label="قفل التطبيق"
+                    title="قفل التطبيق وحماية الخصوصية"
+                    className="btn-3d-cyan w-10 h-10 rounded-full bg-slate-950/90 border-2 border-cyan-400/85 hover:border-amber-300 flex items-center justify-center text-cyan-200 cursor-pointer transition-transform hover:scale-105 active:scale-95"
+                  >
+                    <Lock className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setCommandPaletteOpen(true)}
+                    aria-label="الانتقال السريع"
+                    title="الانتقال السريع والأوامر (Ctrl+K)"
+                    className="btn-3d-cyan w-10 h-10 rounded-full bg-slate-950/90 border-2 border-cyan-400/80 hover:border-amber-300 flex items-center justify-center text-amber-300 cursor-pointer transition-transform hover:scale-105"
+                  >
+                    <Compass className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={(e) => openFlyingPanel('settings', e.currentTarget)}
                     aria-label="الإعدادات"
                     title="الإعدادات الكاملة"
@@ -4101,6 +4304,7 @@ export default function App() {
                       >
                         <LibraryPanel
                           novels={novels}
+                          publishedNovels={displayedPublishedNovels}
                           favoriteNovelIds={favoriteNovelIds}
                           activeNovelId={activeNovelId}
                           onSelectNovel={handleSelectNovel}
@@ -4109,6 +4313,7 @@ export default function App() {
                             openFlyingPanel('novels', libraryRef.current);
                           }}
                           onDownloadNovel={handleDownloadNovel}
+                          onSaveToLibrary={(n) => void handleSaveNovelToLibrary(n)}
                           onImportBookFile={handleImportBookFile}
                           onOpenPdfPicker={() => setPdfPickerOpen(true)}
                           onBrowsePublished={() =>
@@ -4121,9 +4326,14 @@ export default function App() {
                             void handleToggleFavoriteNovel(n)
                           }
                           onCreateNovel={handleCreateNovel}
-                          onExpand={() =>
-                            openFlyingPanel('library', libraryRef.current)
-                          }
+                          onEnterConnectedLibraries={() => {
+                            setLibraryDefaultTab('connected');
+                            openFlyingPanel('library', libraryRef.current);
+                          }}
+                          onExpand={() => {
+                            setLibraryDefaultTab('my-library');
+                            openFlyingPanel('library', libraryRef.current);
+                          }}
                         />
                       </div>
                     </div>
@@ -4320,9 +4530,13 @@ export default function App() {
           />
         )}
 
-        {expandedPanel === 'creative' && (
+        {(expandedPanel === 'creative' || expandedPanel === 'scene3d') && (
           <CreativeStudioPanel
+            key={expandedPanel}
             variant="cosmic"
+            initialTool="hub"
+            initialHubTool={expandedPanel === 'scene3d' ? 'scene3d' : 'chatbot'}
+            settings={settings}
             registeredUsers={registeredUsers}
             currentUid={authUser?.uid ?? ''}
             selectedPeerId={selectedChatPeerId}
@@ -4333,24 +4547,50 @@ export default function App() {
           />
         )}
 
+        {expandedPanel === 'oasis' && (
+          <DelightStudioPanel
+            variant="cosmic"
+            userName={settings.userName}
+            novels={novels}
+            posts={displayedPosts}
+            files={files}
+            bookmarksCount={bookmarks.length}
+            favoritesCount={favoritePostIds.length + favoriteNovelIds.length}
+            readingGoalMinutes={settings.readerReadingGoalMinutes ?? 30}
+            onAttachToPost={handleAttachCreativeToPost}
+            onAttachToChat={handleAttachCreativeToChat}
+            onSaveToVault={handleUploadMediaFile}
+            onOpenNovels={() => setExpandedPanel('novels')}
+            onOpenAiHub={() => setExpandedPanel('creative')}
+            onToast={showToast}
+          />
+        )}
+
         {expandedPanel === 'library' && (
           <LibraryPanel
             expanded
+            initialExpandedTab={libraryDefaultTab}
             novels={novels}
+            publishedNovels={displayedPublishedNovels}
             favoriteNovelIds={favoriteNovelIds}
             activeNovelId={activeNovelId}
+            currentUserName={settings.userName}
+            currentUserEmail={auth.currentUser?.email || ''}
             onSelectNovel={handleSelectNovel}
             onOpenReader={(novelId) => {
               handleSelectNovel(novelId);
               setExpandedPanel('novels');
             }}
             onDownloadNovel={handleDownloadNovel}
+            onSaveToLibrary={(n) => void handleSaveNovelToLibrary(n)}
             onImportBookFile={handleImportBookFile}
+            onPublishPdfToFeed={handleAttachCreativeToPost}
             onOpenPdfPicker={() => setPdfPickerOpen(true)}
             onBrowsePublished={() => setExpandedPanel('novels')}
             onRemoveFromLibrary={(id) => void handleRemoveFromLibrary(id)}
             onToggleFavoriteNovel={(n) => void handleToggleFavoriteNovel(n)}
             onCreateNovel={handleCreateNovel}
+            onToast={showToast}
             onExpand={() => {}}
           />
         )}
@@ -4448,6 +4688,7 @@ export default function App() {
             onResetLocalCache={handleResetLocalCache}
             onLogout={handleLogout}
             onToast={showToast}
+            onLockAppNow={handleLockAppNow}
           />
         )}
 
@@ -4457,6 +4698,8 @@ export default function App() {
             'novels',
             'social',
             'creative',
+            'scene3d',
+            'oasis',
             'library',
             'photos',
             'videos',
@@ -4496,6 +4739,34 @@ export default function App() {
             />
           )}
       </FlyingPanelOverlay>
+
+      {/* App Lock Screen Overlay */}
+      {isAppLocked && (
+        <AppLockScreen
+          settings={settings}
+          onUnlock={handleUnlockApp}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Quick Command & Spotlight Launcher (Ctrl+K / Header Compass) */}
+      <CommandPaletteModal
+        isOpen={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        novels={allReadableNovels}
+        onNavigatePanel={(pid) => {
+          if (settings.interfaceLayout === 'cosmic') {
+            openFlyingPanel(pid);
+          } else {
+            showToast('يرجى استخدام شريط التنقل للتبديل أو التحويل للواجهة الكونية');
+          }
+        }}
+        onOpenNovel={(id) => {
+          handleSelectNovel(id);
+          openFlyingPanel('novels');
+        }}
+        onOpenSettings={() => openFlyingPanel('settings')}
+      />
     </div>
   );
 }

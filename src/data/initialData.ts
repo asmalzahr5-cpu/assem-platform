@@ -139,6 +139,65 @@ export const INITIAL_NOTIFICATIONS: AppNotification[] = [];
 
 export const INITIAL_MESSAGES: AppMessage[] = [];
 
+export const INITIAL_FRIEND_REQUESTS: import('../types').FriendRequest[] = [
+  {
+    id: 'freq-asem-zaher',
+    senderId: 'asem-creator-uid',
+    senderName: 'عاصم حسن زاهر',
+    senderPhoto: '',
+    senderBio: 'مؤلف ثلاثية وريث العنقاء ومبتكر منصة عاصم',
+    recipientId: '',
+    status: 'pending',
+    createdAtMs: Date.now() - 3600000 * 2,
+    note: 'أهلاً بك في منصتي الخاصة! يسعدني التواصل معك ومشاركة إبداعاتنا.',
+  },
+  {
+    id: 'freq-salma',
+    senderId: 'salma-qahtani-uid',
+    senderName: 'سلمى القحطاني',
+    senderPhoto: '',
+    senderBio: 'باحثة وكاتبة في التاريخ والآثار اليمنية والعربية',
+    recipientId: '',
+    status: 'pending',
+    createdAtMs: Date.now() - 3600000 * 5,
+    note: 'قرأت مراجعتك للرواية وأتطلع لمتابعة منشوراتك الأدبية.',
+  },
+  {
+    id: 'freq-tariq',
+    senderId: 'tariq-mansoori-uid',
+    senderName: 'طارق المنصوري',
+    senderPhoto: '',
+    senderBio: 'كاتب خيال علمي ومحب لأسرار الفلك والمجرات',
+    recipientId: '',
+    status: 'pending',
+    createdAtMs: Date.now() - 3600000 * 24,
+    note: 'مرحباً، أود إضافتك لمناقشة أفكار رواية بوابة أندروميدا.',
+  },
+];
+
+export const INITIAL_MESSAGE_REQUESTS: import('../types').MessageRequest[] = [
+  {
+    id: 'mreq-nour',
+    senderId: 'nour-damascus-uid',
+    senderName: 'نور الهدى الدمشقي',
+    senderPhoto: '',
+    recipientId: '',
+    previewText: 'السلام عليكم ورحمة الله، هل يمكنني استشارتك حول تصميم غلاف الرواية الجديدة؟',
+    status: 'pending',
+    createdAtMs: Date.now() - 3600000 * 3,
+  },
+  {
+    id: 'mreq-marwan',
+    senderId: 'marwan-yamani-uid',
+    senderName: 'مروان اليماني',
+    senderPhoto: '',
+    recipientId: '',
+    previewText: 'مرحباً أخي الكريم، أعجبني منشورك الأخير عن جبال حجة وأود التعاون معك.',
+    status: 'pending',
+    createdAtMs: Date.now() - 3600000 * 12,
+  },
+];
+
 export const DEFAULT_SETTINGS: AppSettings = {
   flightSpeed: 'slow',
   glowIntensity: 94,
@@ -182,4 +241,88 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoEnableCamera: true,
   preferredMicId: '',
   preferredCamId: '',
+  // Enhanced Calls Settings
+  callResolution: '1080p',
+  callFrameRate: '60fps',
+  callNoiseCancellationAi: true,
+  callVirtualBackgroundBlur: false,
+  callDataSaver: false,
+  callMicGainBoost: true,
+  // Enhanced Notifications Settings
+  pushNotificationsEnabled: true,
+  novelUpdatesNotification: true,
+  friendRequestsNotification: true,
+  messagePreviewOnLock: true,
+  vibrationPattern: 'default',
+  dndModeEnabled: false,
+  // Menu Smoothness & Performance Settings
+  menuAnimationSpeed: 'fast',
+  menuHardwareAcceleration: true,
+  menuGlowIntensity: 'vibrant',
+  menuBackdropBlur: 'light',
+  menuHapticFeedback: true,
+  menuOpenCloseSound: true,
+  // App Lock & Biometrics Security Settings
+  appLockEnabled: false,
+  appLockMethod: 'pin',
+  appLockPin: '1234',
+  appLockPattern: [0, 1, 2, 4, 6, 7, 8],
+  appLockBiometricsAllowed: true,
+  appLockAutoTimer: 'immediate',
+  // Comprehensive Keyboard & Viewport Settings
+  keyboardMode: 'floating-window',
+  preventLayoutResizeOnKeyboard: true,
+  floatingKeyboardSound: true,
+  floatingKeyboardHaptic: true,
+  // Comprehensive Assem Browser Settings
+  browserDefaultEngine: 'assem-ai',
+  browserRecordHistory: true,
+  browserFloatingWindow: false,
+  browserAutoSummarize: true,
+  browserSafeSearch: true,
+  // Comprehensive Social, Friend & Message Requests Settings
+  whoCanSendFriendRequests: 'everyone',
+  messageRequestsEnabled: true,
+  autoAcceptFriendRequests: false,
+  // Comprehensive Reader & Library Settings
+  readerAutoSave: true,
+  readerNightModeFilter: false,
+  readerFocusGuide: false,
+  readerAutoScrollSpeed: 0,
+  readerPageTransition: 'fade',
+  readerReadingGoalMinutes: 30,
+  // Comprehensive AI & Creative Settings
+  aiAutoReply: false,
+  aiResponseSpeed: 'fast',
+  aiTone: 'literary',
+  aiDefaultModel: 'gemini-4-hydrogen',
+  aiDefaultThinking: 'medium',
+  aiAutoWebSearch: true,
+  aiAutoSaveSql: false,
+  aiDefaultVoice: 'Zephyr',
+  aiDefaultTranslateLang: 'en',
+  scene3dDefaultMood: 'cosmic-dawn',
+  scene3dAutoRotate: true,
+  // Comprehensive Media & Storage Settings
+  autoPlayVideos: true,
+  mediaUploadCompression: true,
+  mediaCompressionQuality: 84,
+  autoSaveCreationsToVault: false,
+  // Detailed Appearance & Cosmic 3D Settings
+  accentPalette: 'cyan-gold',
+  starSpeedMultiplier: 1.0,
+  glassOpacity: 95,
+  panelTilt3d: true,
+  borderGlowStyle: 'neon',
+  // Quiet Hours & Time Formatting
+  quietHoursEnabled: false,
+  quietHoursStart: '23:00',
+  quietHoursEnd: '07:00',
+  timeFormat24h: false,
+  // Accessibility & Visual Comfort
+  uiScalePercent: 100,
+  highContrastMode: false,
+  calmMotionMode: false,
+  warmSepiaPercent: 0,
+  arabicNumerals: false,
 };

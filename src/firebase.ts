@@ -234,3 +234,21 @@ export async function testConnection(throwOnError = false): Promise<void> {
 
   return inFlightTest;
 }
+
+export async function authFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {}
+): Promise<Response> {
+  const user = auth.currentUser;
+  const headers = new Headers(init.headers);
+  if (user) {
+    try {
+      const token = await user.getIdToken();
+      headers.set('Authorization', `Bearer ${token}`);
+    } catch {
+      // Proceed without Bearer token if getIdToken fails
+    }
+  }
+  return fetch(input, { ...init, headers });
+}
+

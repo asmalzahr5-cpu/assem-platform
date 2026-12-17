@@ -7,6 +7,8 @@ export type PanelId =
   | 'videos'
   | 'vidmate'
   | 'creative'
+  | 'scene3d'
+  | 'oasis'
   | 'chat'
   | 'files'
   | 'settings'
@@ -108,7 +110,7 @@ export interface SocialPost {
   privacy?: PostPrivacy;
   editedAt?: number;
   sharesCount?: number;
-  mediaType?: 'image' | 'video';
+  mediaType?: 'image' | 'video' | 'pdf';
   mediaUrl?: string;
   mediaPosterUrl?: string;
   mediaName?: string;
@@ -201,7 +203,7 @@ export type ChatMessageType = 'text' | 'image' | 'audio' | 'video';
 export interface CreativeAttachmentPayload {
   id: string;
   file: File;
-  kind: 'image' | 'video';
+  kind: 'image' | 'video' | 'pdf';
   caption: string;
   previewUrl?: string;
   targetPeerId?: string;
@@ -253,6 +255,42 @@ export interface CallSession {
   createdAtMs: number;
 }
 
+export type FriendRequestStatus = 'pending' | 'accepted' | 'declined';
+
+export interface FriendRequest {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderPhoto?: string;
+  senderBio?: string;
+  recipientId: string;
+  status: FriendRequestStatus;
+  createdAtMs: number;
+  note?: string;
+}
+
+export type MessageRequestStatus = 'pending' | 'accepted' | 'declined';
+
+export interface MessageRequest {
+  id: string;
+  senderId: string;
+  senderName: string;
+  senderPhoto?: string;
+  recipientId: string;
+  previewText: string;
+  status: MessageRequestStatus;
+  createdAtMs: number;
+}
+
+export interface BrowserSearchRecord {
+  id: string;
+  query: string;
+  category: string;
+  timestampMs: number;
+  pinned?: boolean;
+  resultCount?: number;
+}
+
 export interface AppSettings {
   flightSpeed: 'slow' | 'ultra-slow' | 'normal';
   glowIntensity: number;
@@ -300,4 +338,88 @@ export interface AppSettings {
   autoEnableCamera: boolean;
   preferredMicId: string;
   preferredCamId: string;
+  // Enhanced Calls Settings
+  callResolution: '1080p' | '720p' | '480p';
+  callFrameRate: '30fps' | '60fps';
+  callNoiseCancellationAi: boolean;
+  callVirtualBackgroundBlur: boolean;
+  callDataSaver: boolean;
+  callMicGainBoost: boolean;
+  // Enhanced Notifications Settings
+  pushNotificationsEnabled: boolean;
+  novelUpdatesNotification: boolean;
+  friendRequestsNotification: boolean;
+  messagePreviewOnLock: boolean;
+  vibrationPattern: 'default' | 'subtle' | 'heartbeat' | 'off';
+  dndModeEnabled: boolean;
+  // Menu Smoothness & Performance Settings
+  menuAnimationSpeed: 'fast' | 'smooth' | 'instant';
+  menuHardwareAcceleration: boolean;
+  menuGlowIntensity: 'subtle' | 'vibrant' | 'neon';
+  menuBackdropBlur: 'none' | 'light' | 'deep';
+  menuHapticFeedback: boolean;
+  menuOpenCloseSound: boolean;
+  // App Lock & Biometrics Security Settings
+  appLockEnabled: boolean;
+  appLockMethod: 'pin' | 'pattern' | 'biometric' | 'face';
+  appLockPin: string;
+  appLockPattern: number[];
+  appLockBiometricsAllowed: boolean;
+  appLockAutoTimer: 'immediate' | '1m' | '5m' | '15m' | 'never';
+  // Comprehensive Keyboard & Viewport Settings
+  keyboardMode: 'floating-window' | 'native-overlay';
+  preventLayoutResizeOnKeyboard: boolean;
+  floatingKeyboardSound: boolean;
+  floatingKeyboardHaptic: boolean;
+  // Comprehensive Assem Browser Settings
+  browserDefaultEngine: 'assem-ai' | 'wikipedia' | 'google';
+  browserRecordHistory: boolean;
+  browserFloatingWindow: boolean;
+  browserAutoSummarize: boolean;
+  browserSafeSearch: boolean;
+  // Comprehensive Social, Friend & Message Requests Settings
+  whoCanSendFriendRequests: 'everyone' | 'friends_of_friends' | 'none';
+  messageRequestsEnabled: boolean;
+  autoAcceptFriendRequests: boolean;
+  // Comprehensive Reader & Library Settings
+  readerAutoSave: boolean;
+  readerNightModeFilter: boolean;
+  readerFocusGuide?: boolean;
+  readerAutoScrollSpeed?: number; // 0 = off, 1..5
+  readerPageTransition?: 'slide' | 'fade' | 'instant';
+  readerReadingGoalMinutes?: number;
+  // Comprehensive AI & Creative Settings
+  aiAutoReply: boolean;
+  aiResponseSpeed: 'fast' | 'balanced' | 'creative';
+  aiTone: 'literary' | 'friendly' | 'concise';
+  aiDefaultModel?: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+  aiDefaultThinking?: 'low' | 'medium' | 'high' | 'xhigh';
+  aiAutoWebSearch?: boolean;
+  aiAutoSaveSql?: boolean;
+  aiDefaultVoice?: string;
+  aiDefaultTranslateLang?: string;
+  scene3dDefaultMood?: 'cosmic-dawn' | 'royal-gold' | 'deep-indigo';
+  scene3dAutoRotate?: boolean;
+  // Comprehensive Media & Storage Settings
+  autoPlayVideos: boolean;
+  mediaUploadCompression: boolean;
+  mediaCompressionQuality?: number; // 50..95
+  autoSaveCreationsToVault?: boolean;
+  // Detailed Appearance & Cosmic 3D Settings
+  accentPalette?: 'cyan-gold' | 'emerald-jade' | 'crimson-phoenix' | 'royal-amethyst';
+  starSpeedMultiplier?: number; // 0.2..2.0
+  glassOpacity?: number; // 65..100
+  panelTilt3d?: boolean;
+  borderGlowStyle?: 'neon' | 'soft' | 'minimal';
+  // Quiet Hours & Time Formatting
+  quietHoursEnabled?: boolean;
+  quietHoursStart?: string; // HH:MM
+  quietHoursEnd?: string; // HH:MM
+  timeFormat24h?: boolean;
+  // Accessibility & Visual Comfort
+  uiScalePercent?: 90 | 100 | 110 | 120;
+  highContrastMode?: boolean;
+  calmMotionMode?: boolean;
+  warmSepiaPercent?: number; // 0..45
+  arabicNumerals?: boolean;
 }

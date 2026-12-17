@@ -7,6 +7,7 @@ interface CosmicBackgroundProps {
   glowIntensity: number;
   cosmicTheme?: 'cosmic-classic' | 'obsidian-pro' | 'royal-gold';
   towerDensity?: 'normal' | 'high';
+  starSpeedMultiplier?: number;
   paused?: boolean;
 }
 
@@ -148,12 +149,13 @@ export const CosmicBackground: React.FC<CosmicBackgroundProps> = ({
   glowIntensity,
   cosmicTheme = 'cosmic-classic',
   towerDensity = 'high',
+  starSpeedMultiplier = 1,
   paused = false,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
-  const propsRef = useRef({ starsEnabled, glowIntensity, cosmicTheme, towerDensity, paused });
-  propsRef.current = { starsEnabled, glowIntensity, cosmicTheme, towerDensity, paused };
+  const propsRef = useRef({ starsEnabled, glowIntensity, cosmicTheme, towerDensity, starSpeedMultiplier, paused });
+  propsRef.current = { starsEnabled, glowIntensity, cosmicTheme, towerDensity, starSpeedMultiplier, paused };
 
   useEffect(() => {
     const container = mountRef.current;
@@ -597,6 +599,7 @@ export const CosmicBackground: React.FC<CosmicBackgroundProps> = ({
         glowIntensity: glow,
         cosmicTheme: themeMode,
         towerDensity: density,
+        starSpeedMultiplier: spd = 1,
         paused: isPaused,
       } = propsRef.current;
 
@@ -617,16 +620,18 @@ export const CosmicBackground: React.FC<CosmicBackgroundProps> = ({
       lastDrawTime = now;
 
       const t = clock.getElapsedTime();
+      const speedMult = Math.max(0.2, Math.min(2.5, spd));
+      const ts = t * speedMult;
       const gFactor = Math.max(0.35, Math.min(1.25, glow / 100));
 
-      earthMesh.rotation.y = t * 0.095;
-      orbitalRings[0].rotation.z = t * 0.12;
-      orbitalRings[1].rotation.z = -t * 0.09;
-      orbitalRings[2].rotation.z = t * 0.07;
+      earthMesh.rotation.y = ts * 0.095;
+      orbitalRings[0].rotation.z = ts * 0.12;
+      orbitalRings[1].rotation.z = -ts * 0.09;
+      orbitalRings[2].rotation.z = ts * 0.07;
 
       const baseCityY = isPortraitNow ? 6.2 : 2.9;
-      leftCity.position.y = baseCityY + Math.sin(t * 0.72) * 0.24;
-      rightCity.position.y = baseCityY + Math.cos(t * 0.66) * 0.24;
+      leftCity.position.y = baseCityY + Math.sin(ts * 0.72) * 0.24;
+      rightCity.position.y = baseCityY + Math.cos(ts * 0.66) * 0.24;
 
       farLeft.visible = density === 'high' && !isPortraitNow;
       farRight.visible = density === 'high' && !isPortraitNow;
@@ -643,11 +648,11 @@ export const CosmicBackground: React.FC<CosmicBackgroundProps> = ({
       }
 
       stageRings.forEach((ring, i) => {
-        ring.rotation.z = t * (i % 2 === 0 ? 0.14 : -0.11);
+        ring.rotation.z = ts * (i % 2 === 0 ? 0.14 : -0.11);
       });
 
       starPoints.visible = showStars;
-      starPoints.rotation.y = t * 0.012;
+      starPoints.rotation.y = ts * 0.012;
       renderer.toneMappingExposure = 0.95 + gFactor * 0.45;
 
       camera.position.x += (mouse.x - camera.position.x) * 0.04;

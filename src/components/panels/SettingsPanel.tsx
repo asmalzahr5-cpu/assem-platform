@@ -2,27 +2,45 @@ import React, { useEffect, useRef, useState } from 'react';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import {
   Bell,
+  BookOpen,
+  Bot,
   Camera,
+  Check,
   CheckCircle2,
+  Contrast,
   Database,
   Download,
   Eye,
+  Fingerprint,
+  Globe,
+  Grid3X3,
+  HardDrive,
   KeyRound,
+  Keyboard,
   Layers,
+  Lock,
   LogOut,
   MessageCircle,
   Mic,
   Palette,
   RefreshCw,
+  RotateCcw,
+  ScanFace,
+  Search,
   Shield,
+  SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Trash2,
+  Upload,
   User,
   Users,
   Video,
   Volume2,
+  Zap,
 } from 'lucide-react';
 import { auth, testConnection } from '../../firebase';
+import { DEFAULT_SETTINGS } from '../../data/initialData';
 import type {
   AppSettings,
   CallRingtoneId,
@@ -54,14 +72,24 @@ interface SettingsPanelProps {
   onResetLocalCache: () => void;
   onLogout: () => void;
   onToast: (msg: string) => void;
+  onLockAppNow?: () => void;
 }
 
 type SettingsTab =
   | 'account'
-  | 'privacy'
+  | 'appearance'
+  | 'ai_studio'
+  | 'reader'
+  | 'media_storage'
+  | 'accessibility'
   | 'chat'
   | 'calls'
-  | 'appearance'
+  | 'privacy'
+  | 'friends_requests'
+  | 'app_lock'
+  | 'menu_performance'
+  | 'keyboard'
+  | 'browser'
   | 'security';
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
@@ -76,9 +104,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onResetLocalCache,
   onLogout,
   onToast,
+  onLockAppNow,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('account');
+  const [tabSearch, setTabSearch] = useState('');
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const importSettingsInputRef = useRef<HTMLInputElement | null>(null);
 
   // Audio / Video Hardware Enumeration & Self-Test
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
@@ -88,7 +119,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const testVideoRef = useRef<HTMLVideoElement | null>(null);
   const testStreamRef = useRef<MediaStream | null>(null);
 
-  // Security & Connection Check
+  // Storage Quota & Security Check
+  const [storageStats, setStorageStats] = useState<{
+    usedMB: string;
+    quotaMB: string;
+    localKB: number;
+  }>({ usedMB: '0', quotaMB: '—', localKB: 0 });
   const [dbHealth, setDbHealth] = useState<'idle' | 'checking' | 'ok' | 'err'>(
     'idle'
   );
@@ -108,6 +144,29 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   useEffect(() => {
     if (activeTab === 'calls') {
       void loadDevices();
+    }
+    if (activeTab === 'media_storage') {
+      let localBytes = 0;
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i) || '';
+          const v = localStorage.getItem(k) || '';
+          localBytes += (k.length + v.length) * 2;
+        }
+      } catch {}
+      const localKB = Math.round(localBytes / 1024);
+      if (navigator.storage?.estimate) {
+        void navigator.storage
+          .estimate()
+          .then((est) => {
+            const usedMB = ((est.usage || 0) / (1024 * 1024)).toFixed(2);
+            const quotaMB = est.quota ? Math.round(est.quota / (1024 * 1024)).toString() : '—';
+            setStorageStats({ usedMB, quotaMB, localKB });
+          })
+          .catch(() => setStorageStats({ usedMB: '0', quotaMB: '—', localKB }));
+      } else {
+        setStorageStats({ usedMB: (localKB / 1024).toFixed(2), quotaMB: '—', localKB });
+      }
     }
     return () => {
       testStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -256,14 +315,80 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     onToast('تم تصدير نسخة من بياناتك ومكتبتك');
   };
 
-  const tabs: { id: SettingsTab; label: string; icon: React.FC<{ className?: string }> }[] = [
-    { id: 'account', label: 'الحساب والملف الشخصي', icon: User },
-    { id: 'privacy', label: 'الخصوصية والظهور', icon: Eye },
-    { id: 'chat', label: 'الإشعارات والدردشة', icon: Bell },
-    { id: 'calls', label: 'المكالمات والصوت والفيديو', icon: Video },
-    { id: 'appearance', label: 'الواجهة والسمات والقراءة', icon: Palette },
-    { id: 'security', label: 'الأمان وإدارة البيانات', icon: Shield },
+  const handleExportSettingsOnly = () => {
+    const blob = new Blob([JSON.stringify(settings, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `assem_settings_${Date.now()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    onToast('تم تصدير ملف التفضيلات والإعدادات');
+  };
+
+  const handleImportSettingsFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as Partial<AppSettings>;
+        if (!parsed || typeof parsed !== 'object') throw new Error('invalid');
+        const safePatch: Partial<AppSettings> = { ...parsed };
+        delete safePatch.isAuthenticated;
+        delete safePatch.contactValue;
+        onUpdateSettings(safePatch);
+        onToast('تم استيراد وتطبيق ملف الإعدادات بنجاح!');
+      } catch {
+        onToast('ملف الإعدادات غير صالح');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const applySettingPreset = (
+    name: string,
+    patch: Partial<AppSettings>
+  ) => {
+    onUpdateSettings(patch);
+    onToast(`تم تطبيق وضع: ${name}`);
+  };
+
+  const tabs: {
+    id: SettingsTab;
+    label: string;
+    keywords: string;
+    icon: React.FC<{ className?: string }>;
+  }[] = [
+    { id: 'account', label: 'الحساب والملف الشخصي', keywords: 'حساب ملف صورة اسم سيرة تبديل', icon: User },
+    { id: 'appearance', label: 'الواجهة والسمات 3D والألوان', keywords: 'واجهة الوان نجوم سطوع شفافية كوني واتساب فيسبوك', icon: Palette },
+    { id: 'ai_studio', label: 'الذكاء الاصطناعي و3D والاستوديو', keywords: 'ذكاء نموذج صوت ترجمة تفكير مشهد ثلاثي sql', icon: Bot },
+    { id: 'reader', label: 'الروايات والمكتبة والقراءة', keywords: 'قارئ خط ثيم مسطرة تمرير هدف قراءة حفظ', icon: BookOpen },
+    { id: 'media_storage', label: 'الوسائط والتخزين والتحميلات', keywords: 'تخزين مساحة ضغط صور فيديو خزنة كاش', icon: HardDrive },
+    { id: 'accessibility', label: 'إمكانية الوصول والراحة البصرية', keywords: 'وصول تباين حجم خط حركة دفء ليلي ارقام', icon: Contrast },
+    { id: 'chat', label: 'الإشعارات وساعات الهدوء والدردشة', keywords: 'اشعارات نغمات هدوء صامت تنبيه وقت', icon: Bell },
+    { id: 'calls', label: 'المكالمات والصوت والفيديو', keywords: 'مكالمات ميكروفون كاميرا رنين ضوضاء دقة', icon: Video },
+    { id: 'privacy', label: 'الخصوصية والظهور', keywords: 'خصوصية متصل قراءة دليل مكالمات', icon: Eye },
+    { id: 'friends_requests', label: 'طلبات الصداقة والرسائل', keywords: 'صداقة طلبات رسائل قبول', icon: Users },
+    { id: 'app_lock', label: 'قفل التطبيق والأمان الحيوي', keywords: 'قفل رمز نقش بصمة وجه حماية', icon: Lock },
+    { id: 'menu_performance', label: 'سلاسة القوائم والأداء', keywords: 'سرعة سلاسة بطاقة معالج ضبابية', icon: SlidersHorizontal },
+    { id: 'keyboard', label: 'لوحة المفاتيح والشاشة', keywords: 'لوحة مفاتيح عائمة صوت اهتزاز', icon: Keyboard },
+    { id: 'browser', label: 'متصفح عاصم والبحث', keywords: 'متصفح بحث تلخيص محرك سجل', icon: Globe },
+    { id: 'security', label: 'الأمان والنسخ الاحتياطي', keywords: 'امان نسخ احتياطي سحابة كلمة مرور', icon: Shield },
   ];
+
+  const visibleTabs = tabSearch.trim()
+    ? tabs.filter((t) => {
+        const q = tabSearch.trim().toLowerCase();
+        return (
+          t.label.toLowerCase().includes(q) ||
+          t.keywords.toLowerCase().includes(q)
+        );
+      })
+    : tabs;
 
   const ToggleRow: React.FC<{
     title: string;
@@ -321,77 +446,204 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       )}
 
-      {/* Quick Top Interface Layout Switcher */}
-      <div className="cosmic-panel cosmic-panel-cyan rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center">
-            <Layers className="w-4 h-4 text-cyan-300" />
+      {/* Quick Top Interface Layout Switcher + Profiles + Export/Import */}
+      <input
+        ref={importSettingsInputRef}
+        type="file"
+        accept="application/json"
+        onChange={handleImportSettingsFile}
+        className="hidden"
+      />
+
+      <div className="cosmic-panel cosmic-panel-cyan rounded-2xl p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center">
+              <Layers className="w-4 h-4 text-cyan-300" />
+            </div>
+            <div>
+              <p className="font-display font-extrabold text-xs sm:text-sm text-white">
+                نمط واجهة المنصة والتبديل السريع
+              </p>
+              <p className="text-[11px] text-sky-200/80">
+                بدّل التصميم فوراً أو اختر ملف تفضيلات جاهز مع إمكانية التصدير والاستيراد
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="font-display font-extrabold text-xs sm:text-sm text-white">
-              نمط واجهة المنصة
-            </p>
-            <p className="text-[11px] text-sky-200/80">
-              بدّل فوريّاً بين التصميم الكوني الثلاثي الأبعاد أو واتساب أو فيسبوك
-            </p>
+
+          <div className="grid grid-cols-3 gap-2 w-full sm:w-auto">
+            {(
+              [
+                { id: 'cosmic', label: 'الأصلي 3D', accent: 'border-cyan-400 bg-cyan-500/25 text-white' },
+                { id: 'whatsapp', label: 'واجهة واتساب', accent: 'border-emerald-400 bg-emerald-500/25 text-white' },
+                { id: 'facebook', label: 'واجهة فيسبوك', accent: 'border-blue-400 bg-blue-500/25 text-white' },
+              ] as const
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => {
+                  onUpdateSettings({ interfaceLayout: mode.id as InterfaceLayout });
+                  onToast(`تم تفعيل ${mode.label}`);
+                }}
+                className={`px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                  settings.interfaceLayout === mode.id
+                    ? mode.accent
+                    : 'bg-slate-900/85 border-white/10 text-slate-300 hover:border-white/30'
+                }`}
+              >
+                {mode.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 w-full sm:w-auto">
-          {(
-            [
-              { id: 'cosmic', label: 'الأصلي 3D', accent: 'border-cyan-400 bg-cyan-500/25 text-white' },
-              { id: 'whatsapp', label: 'واجهة واتساب', accent: 'border-emerald-400 bg-emerald-500/25 text-white' },
-              { id: 'facebook', label: 'واجهة فيسبوك', accent: 'border-blue-400 bg-blue-500/25 text-white' },
-            ] as const
-          ).map((mode) => (
+        {/* One-Click Experience Profiles */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-amber-300 ml-1">أوضاع جاهزة:</span>
             <button
-              key={mode.id}
               type="button"
-              onClick={() => {
-                onUpdateSettings({ interfaceLayout: mode.id as InterfaceLayout });
-                onToast(`تم تفعيل ${mode.label}`);
-              }}
-              className={`px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
-                settings.interfaceLayout === mode.id
-                  ? mode.accent
-                  : 'bg-slate-900/85 border-white/10 text-slate-300 hover:border-white/30'
-              }`}
+              onClick={() =>
+                applySettingPreset('السينما الكونية الكاملة', {
+                  starsEnabled: true,
+                  glowIntensity: 105,
+                  starSpeedMultiplier: 1.2,
+                  panelTilt3d: true,
+                  calmMotionMode: false,
+                  warmSepiaPercent: 0,
+                  menuAnimationSpeed: 'smooth',
+                  towerDensity: 'high',
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-slate-900 border border-cyan-400/40 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/20 cursor-pointer"
             >
-              {mode.label}
+              سينما كونية كاملة
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() =>
+                applySettingPreset('القراءة العميقة والتركيز', {
+                  readerTheme: 'parchment',
+                  readerFontFamily: 'amiri',
+                  readerFontSize: 21,
+                  readerLineHeight: 2.1,
+                  readerFocusGuide: true,
+                  warmSepiaPercent: 18,
+                  dndModeEnabled: true,
+                  calmMotionMode: true,
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-slate-900 border border-amber-400/40 text-[11px] font-bold text-amber-100 hover:bg-amber-500/20 cursor-pointer"
+            >
+              وضع القراءة العميقة
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applySettingPreset('الأداء الفائق وتوفير الطاقة', {
+                  starsEnabled: false,
+                  glowIntensity: 55,
+                  panelTilt3d: false,
+                  calmMotionMode: true,
+                  menuAnimationSpeed: 'instant',
+                  menuBackdropBlur: 'none',
+                  autoPlayVideos: false,
+                  callDataSaver: true,
+                  towerDensity: 'normal',
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-slate-900 border border-emerald-400/40 text-[11px] font-bold text-emerald-100 hover:bg-emerald-500/20 cursor-pointer"
+            >
+              أداء أقصى وتوفير بطارية
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                applySettingPreset('الافتراضي المتوازن', {
+                  ...DEFAULT_SETTINGS,
+                  isAuthenticated: settings.isAuthenticated,
+                  userName: settings.userName,
+                  photoUrl: settings.photoUrl,
+                  contactType: settings.contactType,
+                  contactValue: settings.contactValue,
+                  interfaceLayout: settings.interfaceLayout,
+                })
+              }
+              className="px-2.5 py-1 rounded-lg bg-slate-900 border border-white/15 text-[11px] font-bold text-slate-300 hover:text-white flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>استعادة الافتراضي</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleExportSettingsOnly}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 border border-white/15 hover:border-cyan-400/50 text-[11px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer"
+            >
+              <Download className="w-3 h-3 text-cyan-300" />
+              <span>تصدير</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => importSettingsInputRef.current?.click()}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 border border-white/15 hover:border-amber-400/50 text-[11px] font-bold text-slate-200 flex items-center gap-1 cursor-pointer"
+            >
+              <Upload className="w-3 h-3 text-amber-300" />
+              <span>استيراد</span>
+            </button>
+          </div>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Settings Navigation Sidebar */}
-        <aside className="lg:col-span-4 cosmic-panel cosmic-panel-cyan rounded-2xl p-3 space-y-1.5 h-fit">
-          {tabs.map((t) => {
-            const Icon = t.icon;
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border-2 text-right transition-all cursor-pointer ${
-                  active
-                    ? 'bg-cyan-500/25 border-amber-300/80 text-white shadow-[0_0_18px_rgba(34,211,238,0.28)]'
-                    : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-cyan-400/40 hover:text-white'
-                }`}
-              >
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${
-                    active ? 'text-amber-300' : 'text-cyan-300'
+        {/* Settings Navigation Sidebar with Live Filter */}
+        <aside className="lg:col-span-4 cosmic-panel cosmic-panel-cyan rounded-2xl p-3 space-y-2 h-fit">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/85 border border-cyan-400/35 focus-within:border-amber-300/70">
+            <Search className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            <input
+              type="text"
+              value={tabSearch}
+              onChange={(e) => setTabSearch(e.target.value)}
+              placeholder="ابحث داخل أقسام الإعدادات..."
+              className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-400 outline-none min-w-0"
+            />
+          </div>
+
+          <div className="space-y-1.5 max-h-[62vh] overflow-y-auto cosmic-scroll pl-0.5">
+            {visibleTabs.map((t) => {
+              const Icon = t.icon;
+              const active = activeTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
+                  className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border-2 text-right transition-all cursor-pointer ${
+                    active
+                      ? 'bg-cyan-500/25 border-amber-300/80 text-white shadow-[0_0_18px_rgba(34,211,238,0.28)]'
+                      : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-cyan-400/40 hover:text-white'
                   }`}
-                />
-                <span className="font-display font-bold text-xs sm:text-sm">
-                  {t.label}
-                </span>
-              </button>
-            );
-          })}
+                >
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${
+                      active ? 'text-amber-300' : 'text-cyan-300'
+                    }`}
+                  />
+                  <span className="font-display font-bold text-xs sm:text-sm truncate">
+                    {t.label}
+                  </span>
+                </button>
+              );
+            })}
+            {visibleTabs.length === 0 && (
+              <p className="text-center text-xs text-slate-400 py-4">
+                لا يوجد قسم مطابق لـ «{tabSearch}»
+              </p>
+            )}
+          </div>
         </aside>
 
         {/* Active Settings Content */}
@@ -629,6 +881,1065 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
           )}
 
+          {/* APP LOCK & BIOMETRICS */}
+          {activeTab === 'app_lock' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div>
+                  <h3 className="font-display font-extrabold text-base text-white">
+                    قفل التطبيق والأمان الحيوي
+                  </h3>
+                  <p className="text-xs text-sky-200/80 mt-0.5">
+                    حماية فتح التطبيق برمز PIN أو قفل النمط أو بصمة الإصبع أو بصمة الوجه
+                  </p>
+                </div>
+                {onLockAppNow && (
+                  <button
+                    type="button"
+                    onClick={onLockAppNow}
+                    className="px-3.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm transition-all active:scale-95"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>قفل التطبيق الآن</span>
+                  </button>
+                )}
+              </div>
+
+              <ToggleRow
+                title="تفعيل قفل التطبيق وطلب رمز المرور"
+                desc="عرض شاشة الأمان فور فتح التطبيق لحماية خصوصية محادثاتك ورواياتك"
+                checked={settings.appLockEnabled === true}
+                onChange={(v) => {
+                  onUpdateSettings({ appLockEnabled: v });
+                  onToast(v ? 'تم تفعيل قفل التطبيق' : 'تم تعطيل قفل التطبيق');
+                }}
+              />
+
+              <div className="space-y-2">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                  طريقة فتح القفل الأساسية المفضلة
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {(
+                    [
+                      ['pin', 'رمز PIN الرقمي', KeyRound],
+                      ['pattern', 'قفل النمط التفاعلي', Grid3X3],
+                      ['biometric', 'بصمة الإصبع الحيوية', Fingerprint],
+                      ['face', 'بصمة الوجه الذكية', ScanFace],
+                    ] as const
+                  ).map(([method, label, Icon]) => (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ appLockMethod: method });
+                        onToast(`تم تعيين طريقة القفل: ${label}`);
+                      }}
+                      className={`p-3 rounded-xl border text-center flex flex-col items-center gap-1.5 cursor-pointer transition-all ${
+                        settings.appLockMethod === method
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white shadow-[0_0_14px_rgba(34,211,238,0.3)]'
+                          : 'bg-slate-900/80 border-white/10 text-slate-300 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      <Icon className="w-5 h-5 text-amber-300" />
+                      <span className="font-display font-bold text-xs">{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* PIN Code Setting Card */}
+              <div className="p-3.5 rounded-xl bg-slate-900/80 border border-white/10 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="font-display font-bold text-xs text-white">رمز المرور الرقمي (PIN)</p>
+                    <p className="text-[11px] text-slate-400">الرمز الحالي: {settings.appLockPin || '1234'}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newPin = window.prompt('أدخل رمز PIN الجديد (من 4 إلى 6 أرقام):', settings.appLockPin || '1234');
+                      if (newPin && /^\d{4,6}$/.test(newPin.trim())) {
+                        onUpdateSettings({ appLockPin: newPin.trim() });
+                        onToast('تم تحديث رمز المرور بنجاح');
+                      } else if (newPin !== null) {
+                        onToast('يرجى إدخال من 4 إلى 6 أرقام فقط');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-xs font-bold hover:bg-cyan-500/35 cursor-pointer"
+                  >
+                    تغيير الرمز
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <ToggleRow
+                  title="السماح بالفتح السريع عبر البصمة الحيوية وبصمة الوجه"
+                  desc="إمكانية تجاوز الرمز بلمسة إصبع أو التعرف على الوجه متى كانت الأجهزة مدعومة"
+                  checked={settings.appLockBiometricsAllowed !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ appLockBiometricsAllowed: v });
+                    onToast(v ? 'تم تفعيل الفتح السريع بالبصمة' : 'تم تعطيل الفتح بالبصمة');
+                  }}
+                />
+
+                <div className="p-3.5 rounded-xl bg-slate-900/80 border border-white/10 space-y-2">
+                  <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                    مؤقت القفل التلقائي للتطبيق
+                  </p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(
+                      [
+                        ['immediate', 'فوراً عند المغادرة'],
+                        ['1m', 'بعد دقيقة واحدة'],
+                        ['5m', 'بعد 5 دقائق'],
+                        ['never', 'عند القفل اليدوي فقط'],
+                      ] as const
+                    ).map(([timerVal, label]) => (
+                      <button
+                        key={timerVal}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ appLockAutoTimer: timerVal });
+                          onToast(`تم تعيين مؤقت القفل: ${label}`);
+                        }}
+                        className={`p-2 rounded-lg border text-xs font-bold cursor-pointer transition-all ${
+                          settings.appLockAutoTimer === timerVal
+                            ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                            : 'bg-slate-900 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* MENU SMOOTHNESS & HARDWARE PERFORMANCE */}
+          {activeTab === 'menu_performance' && (
+            <div className="space-y-4">
+              <div className="border-b border-white/10 pb-3">
+                <h3 className="font-display font-extrabold text-base text-white">
+                  سلاسة القوائم والأداء ثلاثي الأبعاد
+                </h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">
+                  إزالة أي تعليق في القوائم وتسريع استجابة الألواح والنوافذ العائمة
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                  سرعة حركة وانتقال القوائم والألواح
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      ['fast', 'فائقة السرعة (120ms)', 'استجابة لحظية خاطفة بدون انتظار'],
+                      ['smooth', 'انسيابية وناعمة (240ms)', 'حركة فيزيائية ناعمة متدرجة'],
+                      ['instant', 'فورية مباشرة (0ms)', 'فتح فوري بدون رسوم متحركة'],
+                    ] as const
+                  ).map(([spd, label, sub]) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ menuAnimationSpeed: spd });
+                        onToast(`تم تفعيل سرعة القوائم: ${label}`);
+                      }}
+                      className={`p-3 rounded-xl border text-right cursor-pointer transition-all ${
+                        settings.menuAnimationSpeed === spd
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white shadow-[0_0_14px_rgba(34,211,238,0.3)]'
+                          : 'bg-slate-900/80 border-white/10 text-slate-300 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      <p className="font-display font-bold text-xs text-white">{label}</p>
+                      <p className="text-[10.5px] text-sky-200/80 mt-0.5">{sub}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <ToggleRow
+                  title="التسريع العتادي الفائق (GPU Hardware Acceleration)"
+                  desc="معالجة حركات القوائم والنوافذ عبر معالج الرسوميات مباشرة لمنع التعليق أو هبوط الإطارات"
+                  checked={settings.menuHardwareAcceleration !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ menuHardwareAcceleration: v });
+                    onToast(v ? 'تم تفعيل التسريع العتادي' : 'تم تعطيل التسريع العتادي');
+                  }}
+                />
+
+                <div className="space-y-2">
+                  <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                    شفافية وتعتيم خلفية الألواح (Backdrop Blur)
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ['none', 'بدون تعتيم (أقصى سلاسة)'],
+                        ['light', 'تعتيم خفيف ناعم'],
+                        ['deep', 'تعتيم زجاجي سينمائي'],
+                      ] as const
+                    ).map(([blurVal, label]) => (
+                      <button
+                        key={blurVal}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ menuBackdropBlur: blurVal });
+                          onToast(`تم تعيين التعتيم: ${label}`);
+                        }}
+                        className={`p-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                          settings.menuBackdropBlur === blurVal
+                            ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                            : 'bg-slate-900/80 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                    شدة توهج حدود القوائم والنيون الكوني
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ['subtle', 'هادئ وخافت'],
+                        ['vibrant', 'متوازن وواضح'],
+                        ['neon', 'نيون فائق التوهج'],
+                      ] as const
+                    ).map(([glowVal, label]) => (
+                      <button
+                        key={glowVal}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ menuGlowIntensity: glowVal });
+                          onToast(`تم ضبط التوهج: ${label}`);
+                        }}
+                        className={`p-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                          settings.menuGlowIntensity === glowVal
+                            ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                            : 'bg-slate-900/80 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <ToggleRow
+                  title="الاهتزاز اللمسي الذكي عند التفاعل مع القوائم (Haptic Feedback)"
+                  desc="نبضة لمسية مريحة وفورية عند النقر على الأزرار والقوائم في الهاتف"
+                  checked={settings.menuHapticFeedback !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ menuHapticFeedback: v });
+                    onToast(v ? 'تم تفعيل اهتزاز القوائم' : 'تم تعطيل الاهتزاز');
+                  }}
+                />
+
+                <ToggleRow
+                  title="أصوات فتح وإغلاق القوائم التكتيكية"
+                  desc="نغمة إلكترونية خفيفة وسريعة عند فتح النوافذ أو إغلاقها"
+                  checked={settings.menuOpenCloseSound !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ menuOpenCloseSound: v });
+                    onToast(v ? 'تم تفعيل أصوات القوائم' : 'تم كتم أصوات القوائم');
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* KEYBOARD & SCREEN STABILITY */}
+          {activeTab === 'keyboard' && (
+            <div className="space-y-4">
+              <div className="border-b border-white/10 pb-3">
+                <h3 className="font-display font-extrabold text-base text-white">
+                  لوحة المفاتيح والشاشة
+                </h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">
+                  التحكم في طريقة إدخال النصوص وحماية الشاشة من الانكماش أو الاهتزاز عند الكتابة
+                </p>
+              </div>
+
+              {/* Mode Selection */}
+              <div className="space-y-2">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                  نمط لوحة المفاتيح الافتراضي
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div
+                    onClick={() => {
+                      onUpdateSettings({ keyboardMode: 'floating-window' });
+                      onToast('تم تفعيل نمط نافذة لوحة المفاتيح العائمة');
+                    }}
+                    className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                      settings.keyboardMode === 'floating-window'
+                        ? 'bg-cyan-500/25 border-cyan-400 shadow-[0_0_18px_rgba(34,211,238,0.35)]'
+                        : 'bg-slate-900/75 border-white/10 hover:border-cyan-400/40'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <Keyboard className="w-4 h-4 text-amber-300" />
+                      <span className="font-display font-black text-sm text-white">
+                        نافذة عائمة فائقة السرعة
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      نافذة مستقلة تطفو فوق التطبيق يمكنك تحريكها والكتابة فيها دون التأثير مطلقاً على القوائم أو تصغير الشاشة.
+                    </p>
+                  </div>
+
+                  <div
+                    onClick={() => {
+                      onUpdateSettings({ keyboardMode: 'native-overlay' });
+                      onToast('تم تفعيل لوحة مفاتيح النظام المدمجة');
+                    }}
+                    className={`p-3.5 rounded-xl border-2 cursor-pointer transition-all ${
+                      settings.keyboardMode === 'native-overlay'
+                        ? 'bg-cyan-500/25 border-cyan-400 shadow-[0_0_18px_rgba(34,211,238,0.35)]'
+                        : 'bg-slate-900/75 border-white/10 hover:border-cyan-400/40'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <Smartphone className="w-4 h-4 text-cyan-300" />
+                      <span className="font-display font-black text-sm text-white">
+                        لوحة مفاتيح النظام المدمجة
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      استخدام لوحة مفاتيح هاتفك أو حاسوبك الافتراضية مع تفعيل الحماية والتثبيت التلقائي للواجهة.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <ToggleRow
+                  title="تجميد أبعاد الشاشة والقوائم أثناء الكتابة"
+                  desc="منع انكماش القوائم أو تحرك الواجهة ثلاثية الأبعاد عند فتح لوحة المفاتيح في الهاتف أو المتصفح"
+                  checked={settings.preventLayoutResizeOnKeyboard !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ preventLayoutResizeOnKeyboard: v });
+                    onToast(v ? 'تم تفعيل حماية وتجميد أبعاد الشاشة' : 'تم تعطيل التجميد');
+                  }}
+                />
+
+                <ToggleRow
+                  title="أصوات نقرات المفاتيح الافتراضية"
+                  desc="تشغيل نغمة صوتية تكتيكية خفيفة وممتعة عند النقر على مفاتيح لوحة عاصم"
+                  checked={settings.floatingKeyboardSound !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ floatingKeyboardSound: v });
+                    onToast(v ? 'تم تفعيل صوت النقرات' : 'تم كتم صوت النقرات');
+                  }}
+                />
+
+                <ToggleRow
+                  title="الاهتزاز اللمسي الذكي (Haptic Feedback)"
+                  desc="اهتزاز هادئ مع كل حرف لزيادة الدقة والشعور باللمس"
+                  checked={settings.floatingKeyboardHaptic !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ floatingKeyboardHaptic: v });
+                    onToast(v ? 'تم تفعيل الاهتزاز اللمسي' : 'تم تعطيل الاهتزاز');
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* ASSEM BROWSER & RECORDING */}
+          {activeTab === 'browser' && (
+            <div className="space-y-4">
+              <div className="border-b border-white/10 pb-3">
+                <h3 className="font-display font-extrabold text-base text-white">
+                  متصفح عاصم والبحث الشامل
+                </h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">
+                  إعدادات محرك البحث، نافذة التصفح المتنقلة، وتسجيل سجل العمليات
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                  محرك البحث الافتراضي
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      ['assem-ai', 'ذكاء عاصم الفوري', 'خلاصات ذكية دقيقة'],
+                      ['wikipedia', 'ويكيبيديا العربية', 'الموسوعة الحرة المفتوحة'],
+                      ['google', 'محرك Google', 'بحث الويب العالمي الشامل'],
+                    ] as const
+                  ).map(([eng, label, sub]) => (
+                    <button
+                      key={eng}
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ browserDefaultEngine: eng });
+                        onToast(`تم تعيين ${label} كمحرك افتراضي`);
+                      }}
+                      className={`p-3 rounded-xl border text-right cursor-pointer transition-all ${
+                        settings.browserDefaultEngine === eng
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white shadow-[0_0_14px_rgba(34,211,238,0.3)]'
+                          : 'bg-slate-900/80 border-white/10 text-slate-300 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      <p className="font-display font-bold text-xs text-white">{label}</p>
+                      <p className="text-[10.5px] text-sky-200/80 mt-0.5">{sub}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <ToggleRow
+                  title="تسجيل وحفظ سجل عمليات البحث (Search Recording)"
+                  desc="تسجيل الكلمات والروابط التي تبحث عنها لتسهيل العودة إليها وتثبيتها بنقرة واحدة"
+                  checked={settings.browserRecordHistory !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ browserRecordHistory: v });
+                    onToast(v ? 'تم تفعيل تسجيل عمليات البحث' : 'تم تعطيل تسجيل البحث');
+                  }}
+                />
+
+                <ToggleRow
+                  title="تشغيل متصفح عاصم كنافذة متنقلة عائمة (Picture-in-Picture)"
+                  desc="فتح المتصفح في نافذة تطفو بحرية فوق أي محادثة أو رواية أو منشور في أي واجهة"
+                  checked={settings.browserFloatingWindow === true}
+                  onChange={(v) => {
+                    onUpdateSettings({ browserFloatingWindow: v });
+                    onToast(v ? 'تم تفعيل النافذة المتنقلة للمتصفح' : 'تم تعطيل النافذة المتنقلة');
+                  }}
+                />
+
+                <ToggleRow
+                  title="التلخيص المعرفي الذكي الفوري للموضوعات"
+                  desc="عرض خلاصة معرفية شاملة ومباشرة من ذكاء عاصم في أعلى نتائج البحث"
+                  checked={settings.browserAutoSummarize !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ browserAutoSummarize: v });
+                    onToast(v ? 'تم تفعيل التلخيص الذكي' : 'تم تعطيل التلخيص');
+                  }}
+                />
+
+                <ToggleRow
+                  title="البحث الآمن والموثوق"
+                  desc="تصفية النتائج غير المناسبة والتركيز على المحتوى الأدبي والمعرفي النقي"
+                  checked={settings.browserSafeSearch !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ browserSafeSearch: v });
+                    onToast(v ? 'تم تفعيل البحث الآمن' : 'تم تعطيل البحث الآمن');
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* FRIEND REQUESTS & MESSAGE REQUESTS */}
+          {activeTab === 'friends_requests' && (
+            <div className="space-y-4">
+              <div className="border-b border-white/10 pb-3">
+                <h3 className="font-display font-extrabold text-base text-white">
+                  طلبات الصداقة وطلبات الرسائل
+                </h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">
+                  إدارة طلبات الإضافة ورسائل الأعضاء الجدد وتنظيم الخصوصية في كل الواجهات
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                  من يمكنه إرسال طلبات الصداقة إليك؟
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      ['everyone', 'الجميع', 'أي عضو مسجل بالمنصة'],
+                      ['friends_of_friends', 'أصدقاء الأصدقاء', 'المعارف المشتركون'],
+                      ['none', 'لا أحد', 'إيقاف استقبال الطلبات'],
+                    ] as const
+                  ).map(([who, label, sub]) => (
+                    <button
+                      key={who}
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ whoCanSendFriendRequests: who });
+                        onToast(`تم التعيين: ${label}`);
+                      }}
+                      className={`p-3 rounded-xl border text-right cursor-pointer transition-all ${
+                        settings.whoCanSendFriendRequests === who
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white shadow-[0_0_14px_rgba(34,211,238,0.3)]'
+                          : 'bg-slate-900/80 border-white/10 text-slate-300 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      <p className="font-display font-bold text-xs text-white">{label}</p>
+                      <p className="text-[10.5px] text-sky-200/80 mt-0.5">{sub}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <ToggleRow
+                  title="تفعيل صندوق طلبات الرسائل (Message Requests)"
+                  desc="عزل الرسائل الواردة من غير الأصدقاء في قسم منفصل لحمايتك من الإزعاج وتجنب إشعارات الغرباء"
+                  checked={settings.messageRequestsEnabled !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ messageRequestsEnabled: v });
+                    onToast(v ? 'تم تفعيل صندوق طلبات الرسائل' : 'تم تعطيل صندوق طلبات الرسائل');
+                  }}
+                />
+
+                <ToggleRow
+                  title="القبول التلقائي لطلبات الصداقة من الأعضاء المسجلين"
+                  desc="الموافقة الفورية على طلبات الصداقة المتبادلة دون الحاجة لتأكيد يدوي"
+                  checked={settings.autoAcceptFriendRequests === true}
+                  onChange={(v) => {
+                    onUpdateSettings({ autoAcceptFriendRequests: v });
+                    onToast(v ? 'تم تفعيل القبول التلقائي' : 'تم تعطيل القبول التلقائي');
+                  }}
+                />
+              </div>
+
+              <div className="rounded-xl bg-slate-900/80 border border-cyan-400/30 p-3.5 flex items-center gap-3">
+                <Users className="w-5 h-5 text-cyan-300 shrink-0" />
+                <p className="text-xs text-slate-200 leading-relaxed">
+                  تظهر طلبات الصداقة والرسائل موحدة في جميع واجهات التطبيق: نافذة الدردشة الأصلية، واجهة واتساب، وواجهة فيسبوك، ويمكنك قبولها أو رفضها بضغطة زر واحدة.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* NOVELS & DIGITAL LIBRARY READER */}
+          {activeTab === 'reader' && (
+            <div className="space-y-4">
+              <div className="border-b border-white/10 pb-3">
+                <h3 className="font-display font-extrabold text-base text-white">
+                  الروايات والمكتبة الرقمية والقراءة
+                </h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">
+                  تخصيص تجربة القراءة والخطوط والمزامنة والحفظ التلقائي في مكتبتك
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                  نوع خط قراءة الروايات
+                </p>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {(
+                    [
+                      ['cairo', 'Cairo (عصري وواضح)'],
+                      ['amiri', 'أميري (أدبي وكلاسيكي)'],
+                      ['tajawal', 'Tajawal (ناعم وهادئ)'],
+                    ] as [ReaderFontFamilyId, string][]
+                  ).map(([ff, label]) => (
+                    <button
+                      key={ff}
+                      type="button"
+                      onClick={() => onUpdateSettings({ readerFontFamily: ff })}
+                      className={`p-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                        settings.readerFontFamily === ff
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                          : 'bg-slate-900/80 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                  سمة شاشة القراءة
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      ['cosmic', 'كوني (أزرق)', 'bg-slate-900 border-cyan-400 text-cyan-100'],
+                      ['obsidian', 'ليلي (داكن)', 'bg-black border-slate-700 text-slate-100'],
+                      ['parchment', 'ورقي (دافئ)', 'bg-[#f8f1e3] border-amber-600 text-slate-900'],
+                      ['emerald', 'زمردي (مريح)', 'bg-[#071f1a] border-emerald-500 text-emerald-100'],
+                    ] as [ReaderThemeId, string, string][]
+                  ).map(([themeKey, label, styling]) => (
+                    <button
+                      key={themeKey}
+                      type="button"
+                      onClick={() => onUpdateSettings({ readerTheme: themeKey })}
+                      className={`p-2.5 rounded-xl border-2 text-xs font-bold cursor-pointer transition-all ${styling} ${
+                        settings.readerTheme === themeKey ? 'ring-2 ring-amber-300 shadow-md' : 'opacity-80'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <ToggleRow
+                  title="الحفظ التلقائي في مكتبتي الخاصة عند القراءة"
+                  desc="إضافة أي رواية منشورة تقرؤها فوراً إلى رفوف مكتبتك الشخصية دون الحاجة للنقر يدوياً"
+                  checked={settings.readerAutoSave !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ readerAutoSave: v });
+                    onToast(v ? 'تم تفعيل الحفظ التلقائي' : 'تم تعطيل الحفظ التلقائي');
+                  }}
+                />
+
+                <ToggleRow
+                  title="مرشح القراءة الليلية (Night Reading Filter)"
+                  desc="تقليل الضوء الأزرق لتقليل إجهاد العين أثناء جلسات القراءة الطويلة"
+                  checked={settings.readerNightModeFilter === true}
+                  onChange={(v) => {
+                    onUpdateSettings({ readerNightModeFilter: v });
+                    onToast(v ? 'تم تفعيل مرشح القراءة الليلية' : 'تم تعطيل المرشح');
+                  }}
+                />
+
+                <ToggleRow
+                  title="شريط التركيز المضيء للسطر الحالي (Reading Ruler Guide)"
+                  desc="إبراز وتظليل خلفية كل فقرة عند التمرير لتتبع القراءة بتركيز عالٍ"
+                  checked={settings.readerFocusGuide === true}
+                  onChange={(v) => {
+                    onUpdateSettings({ readerFocusGuide: v });
+                    onToast(v ? 'تم تفعيل مسطرة القراءة' : 'تم تعطيل مسطرة القراءة');
+                  }}
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-2 p-3.5 rounded-xl bg-slate-900/75 border border-white/10">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-sky-200 font-bold">هدف القراءة والتركيز اليومي</span>
+                      <span className="text-amber-300 font-bold tabular-nums">
+                        {settings.readerReadingGoalMinutes ?? 30} دقيقة
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={120}
+                      step={5}
+                      value={settings.readerReadingGoalMinutes ?? 30}
+                      onChange={(e) =>
+                        onUpdateSettings({ readerReadingGoalMinutes: Number(e.target.value) })
+                      }
+                      className="w-full accent-amber-400"
+                    />
+                  </div>
+
+                  <div className="space-y-2 p-3.5 rounded-xl bg-slate-900/75 border border-white/10">
+                    <div className="flex justify-between text-xs">
+                      <span className="text-sky-200 font-bold">التمرير التلقائي أثناء القراءة</span>
+                      <span className="text-cyan-300 font-bold tabular-nums">
+                        {(settings.readerAutoScrollSpeed ?? 0) === 0
+                          ? 'متوقف'
+                          : `سرعة ${settings.readerAutoScrollSpeed}`}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={5}
+                      step={1}
+                      value={settings.readerAutoScrollSpeed ?? 0}
+                      onChange={(e) =>
+                        onUpdateSettings({ readerAutoScrollSpeed: Number(e.target.value) })
+                      }
+                      className="w-full accent-cyan-400"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <p className="font-display font-bold text-xs text-cyan-200">
+                    نمط الانتقال بين فصول الرواية
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ['fade', 'تلاشي ناعم'],
+                        ['slide', 'انزلاق كتابي'],
+                        ['instant', 'انتقال فوري'],
+                      ] as const
+                    ).map(([tr, label]) => (
+                      <button
+                        key={tr}
+                        type="button"
+                        onClick={() => onUpdateSettings({ readerPageTransition: tr })}
+                        className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                          (settings.readerPageTransition ?? 'fade') === tr
+                            ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                            : 'bg-slate-900 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* NEW TAB: AI, 3D STUDIO & CREATIVE DEFAULTS */}
+          {activeTab === 'ai_studio' && (
+            <div className="space-y-4">
+              <div className="border-b border-white/10 pb-3">
+                <h3 className="font-display font-extrabold text-base text-white">
+                  إعدادات الذكاء الاصطناعي و3D والاستوديو الإبداعي
+                </h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">
+                  اضبط النموذج الافتراضي، عمق التفكير، نبرة الرد، صوت البث المباشر، وإضاءة مشاهد 3D
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs text-sky-200 font-bold block">
+                    محرك ذكاء عاصم الافتراضي
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        ['gemini-4-hydrogen', 'الأقوى والأدق (4.0)'],
+                        ['gemini-3.5-flash-lite', 'الأسرع (Flash Lite)'],
+                      ] as const
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => onUpdateSettings({ aiDefaultModel: m })}
+                        className={`py-2 px-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                          (settings.aiDefaultModel ?? 'gemini-4-hydrogen') === m
+                            ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                            : 'bg-slate-900 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs text-sky-200 font-bold block">
+                    مستوى التفكير والتحليل المنطقي
+                  </span>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        ['low', 'سريع'],
+                        ['medium', 'متوازن'],
+                        ['high', 'عميق'],
+                        ['xhigh', 'أقصى'],
+                      ] as const
+                    ).map(([lvl, label]) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        onClick={() => onUpdateSettings({ aiDefaultThinking: lvl })}
+                        className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                          (settings.aiDefaultThinking ?? 'medium') === lvl
+                            ? 'bg-purple-500/25 border-purple-400 text-white'
+                            : 'bg-slate-900 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <span className="text-xs text-sky-200 font-bold block">
+                    أسلوب ونبرة ردود الذكاء الاصطناعي
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ['literary', 'أدبي فصيح'],
+                        ['friendly', 'ودود وتفاعلي'],
+                        ['concise', 'مباشر ومختصر'],
+                      ] as const
+                    ).map(([tone, label]) => (
+                      <button
+                        key={tone}
+                        type="button"
+                        onClick={() => onUpdateSettings({ aiTone: tone })}
+                        className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                          settings.aiTone === tone
+                            ? 'bg-amber-500/25 border-amber-400 text-white'
+                            : 'bg-slate-900 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="space-y-1.5 block">
+                  <span className="text-xs text-sky-200 font-bold block">
+                    الصوت الافتراضي في المحادثة الصوتية الحية
+                  </span>
+                  <select
+                    value={settings.aiDefaultVoice ?? 'Zephyr'}
+                    onChange={(e) => onUpdateSettings({ aiDefaultVoice: e.target.value })}
+                    className="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                  >
+                    <option value="Zephyr">Zephyr — نبرة دافئة وواضحة</option>
+                    <option value="Puck">Puck — نبرة حيوية وسريعة</option>
+                    <option value="Charon">Charon — نبرة عميقة ووقورة</option>
+                    <option value="Kore">Kore — نبرة ناعمة ومشرقة</option>
+                    <option value="Fenrir">Fenrir — نبرة حازمة وقوية</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="space-y-1.5 block">
+                  <span className="text-xs text-sky-200 font-bold block">
+                    لغة الترجمة الفورية الافتراضية
+                  </span>
+                  <select
+                    value={settings.aiDefaultTranslateLang ?? 'en'}
+                    onChange={(e) => onUpdateSettings({ aiDefaultTranslateLang: e.target.value })}
+                    className="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                  >
+                    <option value="en">الإنجليزية (English)</option>
+                    <option value="ar">العربية (Arabic)</option>
+                    <option value="fr">الفرنسية (Français)</option>
+                    <option value="es">الإسبانية (Español)</option>
+                    <option value="de">الألمانية (Deutsch)</option>
+                    <option value="tr">التركية (Türkçe)</option>
+                    <option value="ja">اليابانية (日本語)</option>
+                  </select>
+                </label>
+
+                <div className="space-y-1.5">
+                  <span className="text-xs text-sky-200 font-bold block">
+                    إضاءة استوديو مشاهد 3D الافتراضية
+                  </span>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['cosmic-dawn', 'فجر كوني'],
+                        ['royal-gold', 'شفق ذهبي'],
+                        ['deep-indigo', 'ليلة سحيقة'],
+                      ] as const
+                    ).map(([mood, label]) => (
+                      <button
+                        key={mood}
+                        type="button"
+                        onClick={() => onUpdateSettings({ scene3dDefaultMood: mood })}
+                        className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                          (settings.scene3dDefaultMood ?? 'cosmic-dawn') === mood
+                            ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                            : 'bg-slate-900 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <ToggleRow
+                title="تفعيل البحث الشبكي التلقائي مع ذكاء عاصم (Web Grounding)"
+                desc="دعم الإجابات بمصادر وروابط حديثة ومباشرة من الويب تلقائياً"
+                checked={settings.aiAutoWebSearch !== false}
+                onChange={(v) => onUpdateSettings({ aiAutoWebSearch: v })}
+              />
+
+              <ToggleRow
+                title="تدوير مجسمات استوديو 3D تلقائياً عند الفتح"
+                desc="بدء دوران المجسم الفضائي والمعماري تلقائياً مع إمكانية الإيقاف بأي وقت"
+                checked={settings.scene3dAutoRotate !== false}
+                onChange={(v) => onUpdateSettings({ scene3dAutoRotate: v })}
+              />
+
+              <ToggleRow
+                title="اقتراحات الرد السريع الذكية في المحادثات"
+                desc="توليد ردود ذكية مقترحة بنقرة واحدة داخل الدردشة الخاصة"
+                checked={settings.aiAutoReply === true}
+                onChange={(v) => onUpdateSettings({ aiAutoReply: v })}
+              />
+
+              <ToggleRow
+                title="الحفظ التلقائي لمخرجات الذكاء في أرشيف Cloud SQL"
+                desc="توثيق نتائج الأبحاث والتحليلات تلقائياً في قاعدة بياناتك السحابية عند توفر الدخول"
+                checked={settings.aiAutoSaveSql === true}
+                onChange={(v) => onUpdateSettings({ aiAutoSaveSql: v })}
+              />
+            </div>
+          )}
+
+          {/* NEW TAB: MEDIA, STORAGE & CACHE */}
+          {activeTab === 'media_storage' && (
+            <div className="space-y-4">
+              <div className="border-b border-white/10 pb-3">
+                <h3 className="font-display font-extrabold text-base text-white">
+                  إدارة الوسائط والتخزين والتحميلات
+                </h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">
+                  راقب مساحة التخزين المستخدمة واضبط جودة ضغط الصور وتشغيل الفيديو
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-slate-900/85 border border-cyan-400/35 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-cyan-300" />
+                    <span className="font-display font-bold text-sm text-white">
+                      حالة مساحة التخزين على هذا الجهاز
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-amber-300 tabular-nums">
+                    المتصفح: {storageStats.usedMB} MB • الإعدادات المحلية: {storageStats.localKB} KB
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  السعة الكلية المتاحة للتخزين المؤقت: {storageStats.quotaMB} MB
+                </p>
+              </div>
+
+              <ToggleRow
+                title="التشغيل التلقائي لمقاطع الفيديو في المنشورات والمعرض"
+                desc="تشغيل الفيديوهات بصمت تلقائياً عند التمرير، أو إيقافه لتوفير البيانات"
+                checked={settings.autoPlayVideos !== false}
+                onChange={(v) => onUpdateSettings({ autoPlayVideos: v })}
+              />
+
+              <ToggleRow
+                title="ضغط الصور الذكي قبل الرفع والمشاركة"
+                desc="تقليل حجم الصور المرفوعة مع الحفاظ على نقاء الألوان لتسريع الإرسال والمزامنة"
+                checked={settings.mediaUploadCompression !== false}
+                onChange={(v) => onUpdateSettings({ mediaUploadCompression: v })}
+              />
+
+              <div className="space-y-2 p-3.5 rounded-xl bg-slate-900/75 border border-white/10">
+                <div className="flex justify-between text-xs">
+                  <span className="text-sky-200 font-bold">جودة ضغط الصور المرفوعة</span>
+                  <span className="text-amber-300 font-bold tabular-nums">
+                    {settings.mediaCompressionQuality ?? 84}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={50}
+                  max={95}
+                  step={2}
+                  value={settings.mediaCompressionQuality ?? 84}
+                  onChange={(e) =>
+                    onUpdateSettings({ mediaCompressionQuality: Number(e.target.value) })
+                  }
+                  className="w-full accent-cyan-400"
+                />
+              </div>
+
+              <ToggleRow
+                title="حفظ الإبداعات والبطاقات المولدة تلقائياً في خزنة الملفات"
+                desc="إضافة نسخة احتياطية فورية إلى قسم «ملفات ووسائط» لكل صورة أو بطاقة اقتباس تصممها"
+                checked={settings.autoSaveCreationsToVault === true}
+                onChange={(v) => onUpdateSettings({ autoSaveCreationsToVault: v })}
+              />
+            </div>
+          )}
+
+          {/* NEW TAB: ACCESSIBILITY & VISUAL COMFORT */}
+          {activeTab === 'accessibility' && (
+            <div className="space-y-4">
+              <div className="border-b border-white/10 pb-3">
+                <h3 className="font-display font-extrabold text-base text-white">
+                  إمكانية الوصول والراحة البصرية
+                </h3>
+                <p className="text-xs text-sky-200/80 mt-0.5">
+                  خيارات دقيقة لمقاس العرض، التباين العالي، تقليل الحركة، ومرشح دفء الشاشة
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <span className="text-xs text-sky-200 font-bold block">
+                  مقياس حجم الواجهة والنصوص العام (UI Zoom)
+                </span>
+                <div className="grid grid-cols-4 gap-2">
+                  {([90, 100, 110, 120] as const).map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => onUpdateSettings({ uiScalePercent: pct })}
+                      className={`py-2 rounded-xl border text-xs font-bold cursor-pointer tabular-nums ${
+                        (settings.uiScalePercent ?? 100) === pct
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                          : 'bg-slate-900 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2 p-3.5 rounded-xl bg-slate-900/75 border border-white/10">
+                <div className="flex justify-between text-xs">
+                  <span className="text-sky-200 font-bold">
+                    فلتر دفء الشاشة لحماية العين (Eye Care Sepia)
+                  </span>
+                  <span className="text-amber-300 font-bold tabular-nums">
+                    {settings.warmSepiaPercent ?? 0}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={45}
+                  step={5}
+                  value={settings.warmSepiaPercent ?? 0}
+                  onChange={(e) =>
+                    onUpdateSettings({ warmSepiaPercent: Number(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </div>
+
+              <ToggleRow
+                title="وضع التباين العالي ووضوح الحدود (High Contrast)"
+                desc="زيادة تباين الألوان وسطوع النصوص والحدود لسهولة القراءة والتمييز"
+                checked={settings.highContrastMode === true}
+                onChange={(v) => onUpdateSettings({ highContrastMode: v })}
+              />
+
+              <ToggleRow
+                title="تقليل الحركات والانيميشن السريع (Calm Motion)"
+                desc="إيقاف الاهتزازات والانتقالات الحركية الزائدة لتجربة أكثر هدوءاً وثباتاً"
+                checked={settings.calmMotionMode === true}
+                onChange={(v) => onUpdateSettings({ calmMotionMode: v })}
+              />
+
+              <ToggleRow
+                title="استخدام الأرقام العربية الشرقية (١ ٢ ٣) في الأوقات والإحصائيات"
+                desc="تحويل عرض التوقيت والأعداد من الأرقام اللاتينية إلى العربية الشرقية"
+                checked={settings.arabicNumerals === true}
+                onChange={(v) => onUpdateSettings({ arabicNumerals: v })}
+              />
+            </div>
+          )}
+
           {/* 2. PRIVACY & PRESENCE */}
           {activeTab === 'privacy' && (
             <div className="space-y-4">
@@ -816,6 +2127,88 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
 
               <ToggleRow
+                title="إشعارات المتصفح والنظام الفورية (Push Web Notifications)"
+                desc="استقبال تنبيهات الدردشة والمكالمات حتى عند تصغير المتصفح أو قفل شاشة الهاتف"
+                checked={settings.pushNotificationsEnabled !== false}
+                onChange={(v) => {
+                  onUpdateSettings({ pushNotificationsEnabled: v });
+                  onToast(v ? 'تم تفعيل إشعارات المتصفح' : 'تم تعطيل إشعارات المتصفح');
+                }}
+              />
+
+              <ToggleRow
+                title="تنبيهات فصول الروايات الجديدة والحصرية"
+                desc="إشعار فوري لحظة نشر عاصم زاهر فصلاً جديداً من وريث العنقاء أو الروايات الأخرى"
+                checked={settings.novelUpdatesNotification !== false}
+                onChange={(v) => {
+                  onUpdateSettings({ novelUpdatesNotification: v });
+                  onToast(v ? 'تم تفعيل تنبيهات الروايات' : 'تم تعطيل التنبيهات');
+                }}
+              />
+
+              <ToggleRow
+                title="تنبيهات طلبات الصداقة والرسائل المباشرة"
+                desc="إشعار عند تلقي طلب صداقة جديد أو رسالة من أعضاء المنصة"
+                checked={settings.friendRequestsNotification !== false}
+                onChange={(v) => {
+                  onUpdateSettings({ friendRequestsNotification: v });
+                  onToast(v ? 'تم تفعيل تنبيهات الصداقة' : 'تم تعطيل التنبيهات');
+                }}
+              />
+
+              <ToggleRow
+                title="إظهار معاينة محتوى الرسالة في الإشعارات"
+                desc="عرض نص الرسالة واسم المرسل في الإشعار أو إخفائها للخصوصية"
+                checked={settings.messagePreviewOnLock !== false}
+                onChange={(v) => onUpdateSettings({ messagePreviewOnLock: v })}
+              />
+
+              <div className="space-y-2 p-3.5 rounded-xl bg-slate-900/75 border border-white/10">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
+                  نمط الاهتزاز عند استلام التنبيهات (Vibration Pattern)
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      ['default', 'افتراضي متزن'],
+                      ['subtle', 'نبضات ناعمة'],
+                      ['heartbeat', 'نبض قلب مركب'],
+                      ['off', 'صامت بدون اهتزاز'],
+                    ] as const
+                  ).map(([pat, label]) => (
+                    <button
+                      key={pat}
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ vibrationPattern: pat });
+                        if (pat !== 'off' && 'vibrate' in navigator) {
+                          navigator.vibrate?.([60, 40, 60]);
+                        }
+                        onToast(`تم تعيين نمط الاهتزاز: ${label}`);
+                      }}
+                      className={`p-2 rounded-lg border text-xs font-bold cursor-pointer transition-all ${
+                        settings.vibrationPattern === pat
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                          : 'bg-slate-900 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <ToggleRow
+                title="نمط عدم الإزعاج الصامت (Do Not Disturb)"
+                desc="كتم جميع الأصوات والاهتزازات مؤقتاً للتركيز في القراءة والكتابة"
+                checked={settings.dndModeEnabled === true}
+                onChange={(v) => {
+                  onUpdateSettings({ dndModeEnabled: v });
+                  onToast(v ? 'تم تفعيل نمط عدم الإزعاج' : 'تم تعطيل نمط عدم الإزعاج');
+                }}
+              />
+
+              <ToggleRow
                 title="أصوات التفاعل والنقر الذكي"
                 desc="تشغيل نقرة صوتية ناعمة عند فتح القوائم والتبديل بينها"
                 checked={settings.uiSoundsEnabled}
@@ -856,6 +2249,50 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     onUpdateSettings({ chatFontSize: Number(e.target.value) })
                   }
                   className="w-full accent-cyan-400"
+                />
+              </div>
+
+              {/* Quiet Hours & Time Format */}
+              <div className="rounded-2xl bg-slate-950/75 border border-purple-400/30 p-4 space-y-3">
+                <ToggleRow
+                  title="تفعيل ساعات الهدوء المجدولة تلقائياً (Quiet Hours)"
+                  desc="كتم إشعارات الأصوات تلقائياً خلال الساعات المحددة ليلاً للراحة والنوم"
+                  checked={settings.quietHoursEnabled === true}
+                  onChange={(v) => onUpdateSettings({ quietHoursEnabled: v })}
+                />
+
+                {settings.quietHoursEnabled && (
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <label className="space-y-1 block">
+                      <span className="text-xs text-sky-200">بداية الهدوء</span>
+                      <input
+                        type="time"
+                        value={settings.quietHoursStart ?? '23:00'}
+                        onChange={(e) =>
+                          onUpdateSettings({ quietHoursStart: e.target.value })
+                        }
+                        className="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                      />
+                    </label>
+                    <label className="space-y-1 block">
+                      <span className="text-xs text-sky-200">نهاية الهدوء</span>
+                      <input
+                        type="time"
+                        value={settings.quietHoursEnd ?? '07:00'}
+                        onChange={(e) =>
+                          onUpdateSettings({ quietHoursEnd: e.target.value })
+                        }
+                        className="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                <ToggleRow
+                  title="تنسيق الوقت بنظام 24 ساعة في المحادثات"
+                  desc="عرض الساعة بنظام 24 ساعة بدلاً من صباحاً / مساءً"
+                  checked={settings.timeFormat24h === true}
+                  onChange={(v) => onUpdateSettings({ timeFormat24h: v })}
                 />
               </div>
             </div>
@@ -923,24 +2360,24 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
 
               <div className="space-y-2">
-                <span className="text-xs text-sky-200 block">
-                  جودة بث الفيديو المفضلة
+                <span className="text-xs text-sky-200 block font-bold">
+                  دقة بث الفيديو وجودة الصورة
                 </span>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      ['low', '360p سريعة'],
-                      ['medium', '720p متوازنة'],
-                      ['high', '1080p فائقة'],
+                      ['480p', '480p (توفير البيانات)'],
+                      ['720p', '720p HD (متوازن)'],
+                      ['1080p', '1080p Full HD (أعلى دقة)'],
                     ] as const
-                  ).map(([q, label]) => (
+                  ).map(([res, label]) => (
                     <button
-                      key={q}
+                      key={res}
                       type="button"
-                      onClick={() => onUpdateSettings({ videoQuality: q })}
-                      className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer ${
-                        settings.videoQuality === q
-                          ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                      onClick={() => onUpdateSettings({ callResolution: res })}
+                      className={`py-2 px-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                        settings.callResolution === res
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white shadow-sm'
                           : 'bg-slate-900 border-white/10 text-slate-300'
                       }`}
                     >
@@ -949,6 +2386,70 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   ))}
                 </div>
               </div>
+
+              <div className="space-y-2">
+                <span className="text-xs text-sky-200 block font-bold">
+                  معدل الإطارات وسلاسة حركة الفيديو
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['60fps', '60 FPS (فائق السلاسة والواقعية)'],
+                      ['30fps', '30 FPS (قياسي وموفر للطاقة)'],
+                    ] as const
+                  ).map(([fps, label]) => (
+                    <button
+                      key={fps}
+                      type="button"
+                      onClick={() => onUpdateSettings({ callFrameRate: fps })}
+                      className={`py-2 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                        settings.callFrameRate === fps
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white shadow-sm'
+                          : 'bg-slate-900 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <ToggleRow
+                title="عزل الضوضاء المتقدم بالذكاء الاصطناعي (AI Deep Noise Cancellation)"
+                desc="إزالة أصوات الرياح والضوضاء المحيطة وضجيج الغرفة تلقائياً"
+                checked={settings.callNoiseCancellationAi !== false}
+                onChange={(v) => {
+                  onUpdateSettings({ callNoiseCancellationAi: v });
+                  onToast(v ? 'تم تفعيل عزل الضوضاء بالذكاء' : 'تم تعطيل عزل الضوضاء');
+                }}
+              />
+
+              <ToggleRow
+                title="تعتيم الخلفية الافتراضية في مكالمات الفيديو (Virtual Background Blur)"
+                desc="تمويه الغرفة المحيطة بك لزيادة الخصوصية والتركيز على وجه المتحدث"
+                checked={settings.callVirtualBackgroundBlur === true}
+                onChange={(v) => {
+                  onUpdateSettings({ callVirtualBackgroundBlur: v });
+                  onToast(v ? 'تم تفعيل تعتيم الخلفية' : 'تم تعطيل تعتيم الخلفية');
+                }}
+              />
+
+              <ToggleRow
+                title="تعزيز حساسية الميكروفون ونقاء الصوت (Mic Gain Boost)"
+                desc="رفع وضوح الصوت الخافت تلقائياً لضمان سماعك بوضوح تام"
+                checked={settings.callMicGainBoost !== false}
+                onChange={(v) => onUpdateSettings({ callMicGainBoost: v })}
+              />
+
+              <ToggleRow
+                title="نمط توفير استهلاك باقة الإنترنت أثناء المكالمات"
+                desc="ضغط حزم البيانات الصوتية والمرئية لتقليل استهلاك الإنترنت بنسبة تصل إلى 40%"
+                checked={settings.callDataSaver === true}
+                onChange={(v) => {
+                  onUpdateSettings({ callDataSaver: v });
+                  onToast(v ? 'تم تفعيل نمط توفير البيانات' : 'تم تعطيل توفير البيانات');
+                }}
+              />
 
               <ToggleRow
                 title="إلغاء الصدى الذكي (Echo Cancellation)"
@@ -1247,6 +2748,85 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   className="w-full accent-cyan-400"
                 />
               </div>
+
+              <div className="space-y-2">
+                <span className="text-xs text-sky-200 block font-bold">
+                  لوحة ألوان التمييز واللمسات المضيئة (Accent Palette)
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      ['cyan-gold', 'سماوي وذهبي', 'from-cyan-400 to-amber-400'],
+                      ['emerald-jade', 'زمردي وفيروزي', 'from-emerald-400 to-teal-300'],
+                      ['crimson-phoenix', 'ياقوتي وعنقاء', 'from-rose-500 to-orange-400'],
+                      ['royal-amethyst', 'بنفسجي ملكي', 'from-fuchsia-500 to-indigo-400'],
+                    ] as const
+                  ).map(([pal, label, grad]) => (
+                    <button
+                      key={pal}
+                      type="button"
+                      onClick={() => onUpdateSettings({ accentPalette: pal })}
+                      className={`p-2 rounded-xl border text-right flex items-center gap-2 cursor-pointer ${
+                        (settings.accentPalette ?? 'cyan-gold') === pal
+                          ? 'bg-cyan-500/20 border-amber-300 text-white'
+                          : 'bg-slate-900 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      <span className={`w-4 h-4 rounded-full bg-gradient-to-br ${grad} shrink-0`} />
+                      <span className="text-[11px] font-bold truncate">{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="space-y-2 p-3 rounded-xl bg-slate-900/75 border border-white/10">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-sky-200 font-bold">سرعة دوران النجوم والأفلاك 3D</span>
+                    <span className="text-amber-300 tabular-nums font-bold">
+                      {(settings.starSpeedMultiplier ?? 1).toFixed(1)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={2.0}
+                    step={0.1}
+                    value={settings.starSpeedMultiplier ?? 1}
+                    onChange={(e) =>
+                      onUpdateSettings({ starSpeedMultiplier: Number(e.target.value) })
+                    }
+                    className="w-full accent-cyan-400"
+                  />
+                </div>
+
+                <div className="space-y-2 p-3 rounded-xl bg-slate-900/75 border border-white/10">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-sky-200 font-bold">شفافية الألواح الزجاجية (Glass Opacity)</span>
+                    <span className="text-amber-300 tabular-nums font-bold">
+                      {settings.glassOpacity ?? 95}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={65}
+                    max={100}
+                    step={1}
+                    value={settings.glassOpacity ?? 95}
+                    onChange={(e) =>
+                      onUpdateSettings({ glassOpacity: Number(e.target.value) })
+                    }
+                    className="w-full accent-purple-400"
+                  />
+                </div>
+              </div>
+
+              <ToggleRow
+                title="تفعيل الميلان الثلاثي الأبعاد للقوائم والألواح (3D Tilt)"
+                desc="إعطاء عمق مجسم للقائمة الجانبية والبطاقات في التصميم الكوني"
+                checked={settings.panelTilt3d !== false}
+                onChange={(v) => onUpdateSettings({ panelTilt3d: v })}
+              />
 
               <ToggleRow
                 title="تفعيل النجوم المتحركة والغبار الكوني"

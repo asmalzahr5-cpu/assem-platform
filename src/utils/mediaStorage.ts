@@ -1,5 +1,5 @@
 export interface PreparedPostMedia {
-  mediaType: 'image' | 'video';
+  mediaType: 'image' | 'video' | 'pdf';
   mediaUrl?: string;
   mediaPosterUrl?: string;
   mediaName: string;
@@ -363,6 +363,35 @@ export async function prepareMediaForPost(
   postId: string
 ): Promise<PreparedPostMedia> {
   const cleanName = file.name.slice(0, 160);
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    const objectUrl = URL.createObjectURL(file);
+    await saveLocalMediaBlob(postId, file);
+    await saveLocalPdfBlob(postId, file);
+    if (file.size <= 440 * 1024) {
+      try {
+        const dataUrl = await readBlobAsDataUrl(file);
+        if (dataUrl.length <= 630000) {
+          URL.revokeObjectURL(objectUrl);
+          return {
+            mediaType: 'pdf',
+            mediaUrl: dataUrl,
+            mediaName: cleanName,
+            hasLocalBlob: true,
+            localPreviewUrl: dataUrl,
+          };
+        }
+      } catch {
+        // Fallback to IndexedDB blob below
+      }
+    }
+    return {
+      mediaType: 'pdf',
+      mediaName: cleanName,
+      hasLocalBlob: true,
+      localPreviewUrl: objectUrl,
+    };
+  }
+
   if (file.type.startsWith('image/')) {
     const compressed = await compressImageFile(file, 960, 260000);
     return {

@@ -19,6 +19,8 @@ import {
   Sparkles,
   Search,
   UserCheck,
+  BookOpen,
+  FileText,
   Wand2,
   X,
 } from 'lucide-react';
@@ -136,15 +138,21 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     return post.author === userName;
   };
 
-  // Consume attachment dispatched from Creative Studio
+  // Consume attachment dispatched from Creative Studio or Libraries
   useEffect(() => {
     if (!pendingAttachment) return;
     setActiveSubTab('feed');
     setSelectedFile(pendingAttachment.file);
-    if (pendingAttachment.caption && !draft.trim()) {
-      setDraft(pendingAttachment.caption);
+    if (pendingAttachment.caption) {
+      setDraft((prev) => (prev.trim() ? prev : pendingAttachment.caption));
+    }
+    if (pendingAttachment.kind === 'pdf') {
+      setCategory('مراجعات القراء');
     }
     onConsumePendingAttachment?.();
+    requestAnimationFrame(() => {
+      expandedTextareaRef.current?.focus();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingAttachment?.id]);
 
@@ -170,8 +178,13 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     if (!clean && !selectedFile) return;
     setPublishing(true);
     try {
+      const isPdfFile =
+        selectedFile &&
+        (selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name));
       const fallbackCaption = selectedFile
-        ? selectedFile.type.startsWith('video/')
+        ? isPdfFile
+          ? `📖 مشاركة كتاب PDF: ${selectedFile.name.replace(/\.pdf$/i, '')}`
+          : selectedFile.type.startsWith('video/')
           ? `مشاركة فيديو: ${selectedFile.name}`
           : `مشاركة صورة: ${selectedFile.name}`
         : '';
@@ -321,7 +334,11 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           {selectedFile && (
             <div className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-lg bg-slate-900/90 border border-cyan-400/40 text-[11px] text-cyan-200">
               <span className="truncate">
-                {selectedFile.type.startsWith('video/') ? '🎬' : '🖼️'}{' '}
+                {selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name)
+                  ? '📄'
+                  : selectedFile.type.startsWith('video/')
+                  ? '🎬'
+                  : '🖼️'}{' '}
                 {selectedFile.name}
               </span>
               <button
@@ -640,34 +657,45 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                   className={`w-full border focus:border-cyan-400 rounded-xl p-3 text-sm text-white placeholder:text-slate-400 outline-none resize-none ${inputSurface}`}
                 />
 
-                {/* Selected Photo/Video Preview */}
-                {selectedFile && previewUrl && (
-                  <div className={`relative rounded-xl overflow-hidden border border-cyan-400/45 p-2 ${inputSurface}`}>
+                {/* Selected Photo/Video/PDF Preview */}
+                {selectedFile && (previewUrl || selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name)) && (
+                  <div className={`relative rounded-xl overflow-hidden border border-cyan-400/45 p-3 ${inputSurface}`}>
                     <button
                       type="button"
                       onClick={() => setSelectedFile(null)}
                       aria-label="إزالة الملف المرفق"
-                      className="absolute top-3 left-3 z-10 w-8 h-8 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
+                      className="absolute top-2.5 left-2.5 z-10 w-8 h-8 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
-                    {selectedFile.type.startsWith('video/') ? (
+                    {selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name) ? (
+                      <div className="flex items-center gap-3 pl-10">
+                        <div className="w-12 h-12 rounded-xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center shrink-0">
+                          <FileText className="w-6 h-6 text-rose-300" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-display font-extrabold text-sm text-white truncate">
+                            {selectedFile.name}
+                          </p>
+                          <p className="text-xs text-cyan-300">
+                            ملف PDF جاهز للنشر · {(selectedFile.size / 1024).toFixed(0)} KB — اكتب منشورك في الأعلى ثم اضغط «نشر المنشور»
+                          </p>
+                        </div>
+                      </div>
+                    ) : selectedFile.type.startsWith('video/') && previewUrl ? (
                       <video
                         src={previewUrl}
                         controls
                         playsInline
                         className="w-full max-h-64 rounded-lg bg-black object-contain"
                       />
-                    ) : (
+                    ) : previewUrl ? (
                       <img
                         src={previewUrl}
                         alt={selectedFile.name}
                         className="w-full max-h-64 rounded-lg object-contain"
                       />
-                    )}
-                    <p className="text-[11px] text-cyan-200 mt-1.5 px-1 truncate">
-                      {selectedFile.name} · {(selectedFile.size / 1024).toFixed(0)} KB
-                    </p>
+                    ) : null}
                   </div>
                 )}
 

@@ -29,6 +29,8 @@ import type {
 } from '../../types';
 import { BookCoverArt, UserAvatar } from '../Artwork';
 import { loadLocalPdfUrl } from '../../utils/mediaStorage';
+import { PdfDocumentCanvas } from './PdfDocumentCanvas';
+import { ALL_ORIGINAL_NOVELS, mergeNovelsCatalog } from '../../data/originalNovels';
 
 interface NovelsShowcasePanelProps {
   novels: Novel[];
@@ -102,13 +104,10 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
     { title: 'الفصل الأول: البداية', content: '' },
   ]);
 
-  const allDisplayNovels = React.useMemo(() => {
-    const map = new Map<string, Novel>();
-    [...publishedNovels, ...novels].forEach((n) => {
-      if (!map.has(n.id)) map.set(n.id, n);
-    });
-    return Array.from(map.values());
-  }, [publishedNovels, novels]);
+  const allDisplayNovels = React.useMemo(
+    () => mergeNovelsCatalog(publishedNovels, novels, ALL_ORIGINAL_NOVELS),
+    [publishedNovels, novels]
+  );
 
   const catalogList =
     catalogMode === 'published' && publishedNovels.length > 0
@@ -131,8 +130,11 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
     compactNovels[0];
 
   useEffect(() => {
-    if (novel?.isPublished) {
+    if (!novel) return;
+    if (novel.isPublished) {
       setCatalogMode('published');
+    } else {
+      setCatalogMode('library');
     }
   }, [novel?.id, novel?.isPublished]);
 
@@ -156,6 +158,18 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
       if (createdUrl) URL.revokeObjectURL(createdUrl);
     };
   }, [expanded, novel?.id, novel?.isPdf, novel?.pdfBlobKey]);
+
+  const readerPaperRef = React.useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const speed = settings.readerAutoScrollSpeed ?? 0;
+    if (!expanded || speed <= 0) return;
+    const scroller = readerPaperRef.current?.closest('.overflow-y-auto');
+    if (!scroller) return;
+    const id = window.setInterval(() => {
+      scroller.scrollBy({ top: speed * 1.2, behavior: 'auto' });
+    }, 60);
+    return () => window.clearInterval(id);
+  }, [expanded, settings.readerAutoScrollSpeed, activeChapterId]);
 
   const isSavedInLibrary = Boolean(
     novel && (savedNovelIds.has(novel.id) || novels.some((ln) => ln.id === novel.id || ln.sourceNovelId === novel.id))
@@ -345,7 +359,10 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        navigator.clipboard?.writeText(window.location.href);
+                        const shareUrl = `${window.location.origin}/?novel=${encodeURIComponent(
+                          compactNovel.id
+                        )}`;
+                        navigator.clipboard?.writeText(shareUrl);
                         setCopiedNotice(true);
                         setMenuOpen(false);
                         setTimeout(() => setCopiedNotice(false), 1800);
@@ -970,29 +987,14 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
 
               {/* PDF Interactive Reader OR Chapter Reading Paper */}
               {novel.isPdf ? (
-                <div className="flex-1 rounded-2xl border border-cyan-400/35 bg-slate-950/85 p-3 sm:p-4 flex flex-col gap-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
-                    <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-200">
-                      <FileText className="w-4 h-4 text-rose-300" />
-                      <span>عارض ملف PDF: {novel.pdfFileName || novel.title}</span>
-                    </div>
-                    {pdfUrl && (
-                      <a
-                        href={pdfUrl}
-                        download={novel.pdfFileName || `${novel.title}.pdf`}
-                        className="btn-3d-gold px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 font-bold text-xs flex items-center gap-1.5"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>تنزيل / حفظ PDF</span>
-                      </a>
-                    )}
-                  </div>
-
+                <div className="flex-1 rounded-2xl border border-cyan-400/35 bg-slate-950/90 overflow-hidden flex flex-col min-h-[540px] h-[72lvh]">
                   {pdfUrl ? (
-                    <iframe
-                      src={pdfUrl}
+                    <PdfDocumentCanvas
                       title={novel.title}
-                      className="w-full h-[64vh] min-h-[420px] rounded-xl bg-white border border-white/15"
+                      author={novel.author}
+                      libraryName="مكتبتي الخاصة"
+                      blobUrl={pdfUrl}
+                      compactToolbar
                     />
                   ) : (
                     <div className="flex-1 min-h-[300px] flex flex-col items-center justify-center text-center p-6 space-y-3">
@@ -1009,7 +1011,10 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
               ) : (
                 activeChapter && (
                   <div
-                    className={`rounded-2xl border p-6 sm:p-8 shadow-inner transition-colors ${readerSurface}`}
+                    ref={readerPaperRef}
+                    className={`rounded-2xl border p-6 sm:p-8 shadow-inner transition-colors ${readerSurface} ${
+                      settings.readerNightModeFilter ? 'sepia-[0.28] contrast-[0.96]' : ''
+                    }`}
                   >
                     <div className="max-w-3xl mx-auto space-y-6">
                       <div className="border-b border-current/15 pb-4">
@@ -1028,7 +1033,16 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                         }}
                       >
                         {activeChapter.content.map((para, idx) => (
-                          <p key={idx}>{para}</p>
+                          <p
+                            key={idx}
+                            className={
+                              settings.readerFocusGuide
+                                ? 'px-3 py-1.5 rounded-xl transition-colors hover:bg-amber-400/15 hover:ring-1 hover:ring-amber-300/35'
+                                : ''
+                            }
+                          >
+                            {para}
+                          </p>
                         ))}
                       </div>
 

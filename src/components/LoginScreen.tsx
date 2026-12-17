@@ -689,7 +689,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   return (
     <div
       dir="rtl"
-      className="relative z-20 min-h-dvh w-full flex flex-col items-center justify-center px-3 sm:px-6 py-4 overflow-y-auto cosmic-scroll"
+      className="relative z-20 min-h-[100lvh] w-full flex flex-col items-center justify-center px-3 sm:px-6 py-4 overflow-y-auto cosmic-scroll"
       style={{ perspective: '1300px' }}
     >
       <div id="firebase-recaptcha-container" />

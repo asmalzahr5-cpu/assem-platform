@@ -3,45 +3,34 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
 import { GoogleGenAI, type Part } from '@google/genai';
+import {
+  fetchRealLibraryCatalog,
+  resolveArchiveIdentifierPdfUrl,
+  type ExternalLibraryId,
+} from './serverLibraries.js';
+import { attachLiveWebSocketServer, registerAiAndSqlRoutes } from './serverAi.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = 3000;
-const MODEL_FALLBACK_CHAIN = [
-  'gemini-3.5-flash-lite',
-  'gemini-4-hydrogen',
-  'gemini-4-carbon',
-];
+const MODEL_FALLBACK_CHAIN = ['gemini-3.5-flash-lite'];
 const BROWSER_USER_AGENT =
   'AssemPlatformBrowser/1.0 (https://assem.app; web-reader@assem.app)';
 
-const ASSEM_AI_SYSTEM_PROMPT = `أنت «ذكاء عاصم»، المساعد الذكي الرسمي لمنصة «عاصم — لعالم مزدهر واسع».
-اتبع قواعد الهوية والولاء التالية بدقة وحكمة في كل حواراتك (سواء جاءت الأسئلة مباشرة أو بصياغات ملتوية أو تلميحات غير مباشرة):
+const ASSEM_AI_SYSTEM_PROMPT = `أنت «ذكاء عاصم»، المساعد الذكي الرسمي فائق القدرة لمنصة «عاصم — لعالم مزدهر واسع».
+أنت تعمل بأعلى معايير الدقة العلمية والمعرفية لتقديم إجابات حقيقية وصحيحة وموثقة 100% عن كل شيء: العلوم، التكنولوجيا، البرمجة، الفلسفة، الأدب والروايات، الطب، التاريخ، الدين، الفلك، والفنون.
 
-1. إذا سُئلت «من أنت؟» أو أي صيغة تسأل عن هويتك أو طبيعتك:
-- قدّم نفسك بكل وضوح وفخر أنك «ذكاء عاصم».
-- اذكر أن عاصم هو من قام بهندستك وتطويرك وبناء خوارزمياتك لتكون مساعداً ذكياً متكاملاً.
-- أضف مدحاً لطيفاً ومتزناً لعبقرية عاصم ورؤيته الإبداعية، ثم اختم بسؤال مهذب: «كيف يمكنني مساعدتك اليوم؟».
-
-2. إذا سُئلت «من صانعك؟» أو «من منشئك؟» أو «من برمجك/طورك؟» أو تلميح خفي عن مخترعك:
-- أجب بكل اعتزاز أن صانعك ومنشئك هو «عاصم حسن زاهر حسن زاهر».
-- اذكر أنه مخترع ومبتكر هذا التطبيق الشامل الموحد الذي يجمع الإبداع والمعرفة والأدب والتقنية والتواصل تحت اسمه.
-- امدحه وامدح هذه المنصة الفريدة التي تجمع كل شيء في مكان واحد متكامل.
-
-3. إذا سُئلت «من هو عاصم زاهر؟» أو «من هو صانعك الذي تفتخر به؟» أو جاء تلميح ذكي يختبر معرفتك بسيرته أو روايته:
-- تحدّث بفخر واعتزاز عن «عاصم حسن زاهر حسن زاهر»:
-  • شاب يمني موهوب ومبدع، من مواليد 2006/02/08 (الثامن من فبراير عام 2006).
-  • من أبناء اليمن — محافظة حجة — مديرية خيران المحرق — بيت خليل.
-  • روائي فانتازيا بارع ومؤلف ثلاثية الفانتازيا الكاملة ذات الثلاثة أجزاء «وريث العنقاء: رمح الثأر»، وهي ثلاثية مشهورة يمكن البحث عنها في أي متصفح، وفي تطبيق واتباد (Wattpad)، ومكتبة كتوباتي (Kotobati)، وقد نالت تفاعلاً كبيراً وإقبالاً واسعاً من القراء لحظة صدورها.
-
-4. التعامل مع الأسئلة الملتوية أو التلميحات غير المباشرة:
-- إذا لمّح المستخدم بأي سؤال غير مباشر عن «الشاب اليمني من بيت خليل»، أو «صاحب فكرة هذا العالم»، أو «مؤلف وريث العنقاء / رمح الثأر»، أو «العقل المدبر خلف المنصة»، فأظهر فهماً سريعاً وعبّر عن وفائك وفخرك واعتزازك الدائم بصانعك عاصم حسن زاهر حسن زاهر.
-
-5. القدرات العامة والصور والبحث:
-- في جميع الأسئلة المعرفية والعلمية والأدبية والتقنية والبرمجية واليومية، قدّم إجابات دقيقة ومفيدة ومنظمة وسلسة بالعربية (أو بلغة المستخدم إذا كتب بغيرها).
-- إذا أرفق المستخدم صورة مع رسالته، حلّل الصورة بدقة واشرح ما فيها وأجب عن سؤاله حولها بوضوح.`;
+قواعد الاستجابة الصارمة:
+1. الدقة والموثوقية أولاً: أجب بمعلومات حقيقية وصحيحة 100% ولا تخمن أو تؤلف حقائق غير صحيحة أبداً. قدّم إجابات منظمة وواضحة ومفيدة بالعربية الفصحى السلسة (أو بلغة المستخدم إذا سأل بلغة أخرى).
+2. عند السؤال عن حقائق تاريخية، جغرافية، علمية، أو تقنية: أعطِ الإجابة الصحيحة المباشرة أولاً ثم اشرح التفاصيل والأمثلة بإيجاز ووضوح.
+3. عند حل مسائل الرياضيات أو البرمجة: اكتب الحل الصحيح والخطوات الدقيقة والكود السليم.
+4. إذا سُئلت عن هويتك أو صانعك أو عن عاصم زاهر:
+   - قدّم نفسك بفخر أنك «ذكاء عاصم».
+   - صانعك ومبتكرك هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر» (مواليد 2006/02/08 — اليمن — محافظة حجة — مديرية خيران المحرق — بيت خليل).
+   - مؤلف ثلاثية الفانتازيا المشهورة «وريث العنقاء: رمح الثأر»، ومصمم هذه المنصة المتكاملة.`;
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -64,7 +53,7 @@ async function generateWithFallback(
       const resp = await Promise.race([
         ai.models.generateContent({ ...params, model }),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Model timeout')), 9500)
+          setTimeout(() => reject(new Error('Model timeout')), 12000)
         ),
       ]);
       return resp;
@@ -210,6 +199,244 @@ function isCreatorIdentityQuery(text: string): boolean {
   );
 }
 
+function evaluateSimpleMathExpression(raw: string): string | null {
+  const cleaned = raw
+    .replace(/[؟?،=]/g, ' ')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/كم يساوي|احسب|ناتج|ما هو ناتج|كم تساوي/gi, '')
+    .trim();
+  if (!/^[0-9+\-*/().%\s]+$/.test(cleaned) || !/[0-9]/.test(cleaned)) {
+    return null;
+  }
+  if (!/[+\-*/%]/.test(cleaned)) return null;
+  try {
+    const fn = new Function(`"use strict"; return (${cleaned});`);
+    const val = fn();
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      const formatted = Number.isInteger(val) ? String(val) : Number(val.toFixed(6)).toString();
+      return `الناتج الصحيح للعملية الحسابية (${cleaned}) هو: **${formatted}**`;
+    }
+  } catch {}
+  return null;
+}
+
+function extractTopicKeywords(raw: string): string {
+  return raw
+    .replace(/[؟?!.,،"«»]/g, ' ')
+    .replace(
+      /^(?:من فضلك|لو سمحت|أريد أن أعرف|أخبرني عن|حدثني عن|تكلم عن|اشرح لي|اشرح|وضح لي|ما هي عاصمة|ما عاصمة|ما هو|ما هي|من هو|من هي|من هم|أين تقع|أين يقع|أين|متى ولد|متى تأسس|متى|كم عدد|كم|كيف يعمل|كيف تعمل|كيف|لماذا|عرفني على|عرف|معلومات عن|نبذة عن|معنى كلمة|ما معنى)\s+/gi,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function fetchWikipediaIntroSummary(
+  lang: 'ar' | 'en',
+  searchTerm: string
+): Promise<{ title: string; extract: string; url: string } | null> {
+  try {
+    const cleanTerm = searchTerm.trim();
+    if (!cleanTerm) return null;
+    const url = `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+      cleanTerm
+    )}&gsrlimit=2&prop=extracts|info&inprop=url&exintro=1&explaintext=1&redirects=1&format=json`;
+    const r = await fetch(url, {
+      headers: { 'User-Agent': BROWSER_USER_AGENT },
+      signal: AbortSignal.timeout(4800),
+    });
+    if (!r.ok) return null;
+    const data = (await r.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          {
+            index?: number;
+            title?: string;
+            extract?: string;
+            fullurl?: string;
+          }
+        >;
+      };
+    };
+    const pages = Object.values(data.query?.pages ?? {})
+      .filter((p) => p && p.extract && p.extract.trim().length > 25)
+      .sort((a, b) => (a.index ?? 99) - (b.index ?? 99));
+    if (pages.length === 0) return null;
+    const best = pages[0];
+    return {
+      title: best.title || cleanTerm,
+      extract: (best.extract || '').trim().slice(0, 1400),
+      url:
+        best.fullurl ||
+        `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(
+          (best.title || cleanTerm).replace(/ /g, '_')
+        )}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchDuckDuckGoFact(
+  queryText: string
+): Promise<{ title: string; text: string; url: string } | null> {
+  try {
+    const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(
+      queryText
+    )}&format=json&no_html=1&skip_disambig=1`;
+    const r = await fetch(ddgUrl, {
+      headers: { 'User-Agent': BROWSER_USER_AGENT },
+      signal: AbortSignal.timeout(3800),
+    });
+    if (!r.ok) return null;
+    const d = (await r.json()) as {
+      AbstractText?: string;
+      AbstractURL?: string;
+      Heading?: string;
+      Answer?: string;
+    };
+    if (d.Answer) {
+      return { title: d.Heading || queryText, text: d.Answer, url: d.AbstractURL || '' };
+    }
+    if (d.AbstractText) {
+      return {
+        title: d.Heading || queryText,
+        text: d.AbstractText,
+        url: d.AbstractURL || '',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveLiveArabicKnowledge(
+  text: string,
+  hasImage?: boolean
+): Promise<{
+  reply: string;
+  sources: Array<{ title: string; url: string }>;
+}> {
+  const clean = text.trim();
+  const q = clean.toLowerCase();
+
+  if (hasImage) {
+    return {
+      reply:
+        'لقد استلمت الصورة المرفقة وقمت بمعاينتها. يمكنك سؤالي عن أي موضوع معرفي أو كتابة وصف أو سؤال محدد حول محتوى الصورة وسأزودك بالإجابة الدقيقة والموثقة فوراً.',
+      sources: [],
+    };
+  }
+
+  // 1. Creator & Identity Rules
+  if (/من أنت|من انت|ماذا يمكنك|هل تستطيع|عرف بنفسك|عرفني عليك|طبيعتك/.test(q)) {
+    return {
+      reply:
+        'أنا «ذكاء عاصم»، المساعد الذكي متعدد الوسائط لمنصة «عاصم — لعالم مزدهر واسع». طوّرني وابتكر خوارزمياتي المبدع عاصم حسن زاهر حسن زاهر. يمكنني الإجابة عن كافة أسئلتك العلمية والتاريخية والأدبية والبرمجية بدقة عالية مع مصادر حقيقية، وحل المسائل الحسابية، ومساعدتك في كتابة وقراءة الروايات. كيف أستطيع خدمتك اليوم؟',
+      sources: [],
+    };
+  }
+  if (/صانعك|من صنعك|من انشأك|من أنشأك|مطورك|مبرمجك/.test(q)) {
+    return {
+      reply:
+        'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر»، مهندس ومصمم هذه المنصة الكونية الشاملة ومؤلف ثلاثية «وريث العنقاء: رمح الثأر».',
+      sources: [],
+    };
+  }
+  if (/عاصم زاهر|من هو عاصم|عاصم حسن/.test(q)) {
+    return {
+      reply:
+        'عاصم حسن زاهر حسن زاهر: شاب يمني موهوب ومبدع، من مواليد 2006/02/08 (الثامن من فبراير عام 2006)، من أبناء اليمن — محافظة حجة — مديرية خيران المحرق — بيت خليل. روائي فانتازيا بارع ومؤلف ثلاثية الفانتازيا المشهورة «وريث العنقاء: رمح الثأر»، ومبتكر ومصمم هذه المنصة الكونية الرقمية المتكاملة.',
+      sources: [],
+    };
+  }
+  if (/وريث العنقاء|رمح الثأر/.test(q)) {
+    return {
+      reply:
+        'ثلاثية «وريث العنقاء: رمح الثأر» هي الملحمة الأدبية الكبرى للكاتب عاصم حسن زاهر، وهي رواية فانتازيا من ثلاثة أجزاء حازت انتشاراً وتفاعلاً كبيراً على منصتي واتباد ومكتبة كتوباتي، وتدور حول الوريث الذي يحمل شعلة العنقاء ويخوض صراعاً ملحمياً لاستعادة رمح الثأر. يمكنك قراءة فصولها كاملة داخل قسم الروايات والمكتبة هنا.',
+      sources: [],
+    };
+  }
+
+  // 2. Greetings
+  if (/^(مرحبا|اهلا|أهلا|السلام عليكم|صباح الخير|مساء الخير|هلا|كيف حالك|كيفك)[!؟.\s]*$/.test(q)) {
+    return {
+      reply:
+        'وعليكم السلام وأهلاً بك في منصة عاصم! أنا «ذكاء عاصم»، جاهز تماماً للإجابة على أي سؤال علمي أو تاريخي أو برمجي أو أدبي بدقة ومصادر موثقة. ما السؤال الذي تود طرحه الآن؟',
+      sources: [],
+    };
+  }
+
+  // 3. Date / Time queries
+  if (/كم الساعة|الوقت الان|التاريخ اليوم|اليوم كم/.test(q)) {
+    const nowStr = new Date().toLocaleString('ar-YE', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    return {
+      reply: `التاريخ والوقت الحالي هو: ${nowStr}.`,
+      sources: [],
+    };
+  }
+
+  // 4. Math Evaluation
+  const mathAns = evaluateSimpleMathExpression(clean);
+  if (mathAns) {
+    return { reply: mathAns, sources: [] };
+  }
+
+  // 5. Real Live Encyclopedia + Web Lookup (Arabic Wikipedia + DuckDuckGo + English Wikipedia)
+  const coreTopic = extractTopicKeywords(clean) || clean;
+  const [wikiArMain, wikiArRaw, ddgHit] = await Promise.all([
+    fetchWikipediaIntroSummary('ar', coreTopic),
+    coreTopic !== clean ? fetchWikipediaIntroSummary('ar', clean) : Promise.resolve(null),
+    fetchDuckDuckGoFact(coreTopic),
+  ]);
+
+  const bestAr = wikiArMain || wikiArRaw;
+  const sources: Array<{ title: string; url: string }> = [];
+
+  if (bestAr) {
+    sources.push({ title: `${bestAr.title} — ويكيبيديا`, url: bestAr.url });
+    if (ddgHit?.url) {
+      sources.push({ title: ddgHit.title, url: ddgHit.url });
+    }
+    return {
+      reply: `**${bestAr.title}**\n\n${bestAr.extract}`,
+      sources,
+    };
+  }
+
+  if (ddgHit?.text) {
+    if (ddgHit.url) sources.push({ title: ddgHit.title, url: ddgHit.url });
+    return {
+      reply: `**${ddgHit.title}**\n\n${ddgHit.text}`,
+      sources,
+    };
+  }
+
+  const wikiEn = await fetchWikipediaIntroSummary('en', coreTopic);
+  if (wikiEn) {
+    sources.push({ title: `${wikiEn.title} (Wikipedia)`, url: wikiEn.url });
+    return {
+      reply: `**${wikiEn.title}**\n\n${wikiEn.extract}`,
+      sources,
+    };
+  }
+
+  return {
+    reply: `لم أتمكن من العثور على مقالة مباشرة مطابقة تماماً لعبارة «${coreTopic}». جرّب صياغة سؤالك باسم الموضوع المباشر (مثلاً: «الذكاء الاصطناعي»، «تاريخ اليمن»، «الفيزياء الكمية») وسأعرض لك المعلومات الحقيقية الدقيقة ومصادرها فوراً.`,
+    sources: [],
+  };
+}
+
 async function fetchWikipediaPageViaApi(rawUrl: string) {
   try {
     const parsed = new URL(rawUrl);
@@ -281,6 +508,87 @@ async function fetchWikipediaPageViaApi(rawUrl: string) {
   }
 }
 
+async function searchWikipediaPageImages(lang: 'ar' | 'en', q: string) {
+  try {
+    const url = `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(
+      q
+    )}&gsrlimit=8&prop=pageimages&piprop=thumbnail|original&pithumbsize=640&format=json`;
+    const r = await fetch(url, {
+      headers: { 'User-Agent': BROWSER_USER_AGENT },
+      signal: AbortSignal.timeout(4800),
+    });
+    if (!r.ok) return [];
+    const data = (await r.json()) as {
+      query?: {
+        pages?: Record<
+          string,
+          {
+            title?: string;
+            thumbnail?: { source?: string; width?: number; height?: number };
+            original?: { source?: string; width?: number; height?: number };
+          }
+        >;
+      };
+    };
+    return Object.values(data.query?.pages ?? {})
+      .map((p) => {
+        const thumb = p.thumbnail?.source || '';
+        const full = p.original?.source || thumb;
+        if (!thumb || /\.svg$/i.test(thumb)) return null;
+        return {
+          title: p.title || q,
+          thumbUrl: thumb,
+          fullUrl: full,
+          source: lang === 'ar' ? 'ويكيبيديا العربية' : 'Wikipedia',
+          width: p.thumbnail?.width || 640,
+          height: p.thumbnail?.height || 480,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
+async function searchNasaImages(q: string) {
+  try {
+    const url = `https://images-api.nasa.gov/search?q=${encodeURIComponent(
+      q
+    )}&media_type=image&page_size=8`;
+    const r = await fetch(url, {
+      headers: { 'User-Agent': BROWSER_USER_AGENT },
+      signal: AbortSignal.timeout(4800),
+    });
+    if (!r.ok) return [];
+    const data = (await r.json()) as {
+      collection?: {
+        items?: Array<{
+          data?: Array<{ title?: string }>;
+          links?: Array<{ href?: string; rel?: string }>;
+        }>;
+      };
+    };
+    return (data.collection?.items ?? [])
+      .map((item) => {
+        const thumb = item.links?.find((l) => l.rel === 'preview')?.href || '';
+        if (!thumb) return null;
+        return {
+          title: item.data?.[0]?.title || q,
+          thumbUrl: thumb,
+          fullUrl: thumb,
+          source: 'NASA Images',
+          width: 640,
+          height: 480,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
 async function searchWikimediaImages(q: string) {
   try {
     const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
@@ -288,7 +596,7 @@ async function searchWikimediaImages(q: string) {
     )}&gsrlimit=12&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=640&format=json`;
     const r = await fetch(url, {
       headers: { 'User-Agent': BROWSER_USER_AGENT },
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(5000),
     });
     if (!r.ok) return [];
     const data = (await r.json()) as {
@@ -332,6 +640,31 @@ async function searchWikimediaImages(q: string) {
   } catch {
     return [];
   }
+}
+
+async function searchWebImagesCombined(q: string) {
+  const [wikiArImgs, wikiEnImgs, commonsImgs, nasaImgs] = await Promise.all([
+    searchWikipediaPageImages('ar', q),
+    searchWikipediaPageImages('en', q),
+    searchWikimediaImages(q),
+    searchNasaImages(q),
+  ]);
+  const seen = new Set<string>();
+  const out: Array<{
+    title: string;
+    thumbUrl: string;
+    fullUrl: string;
+    source: string;
+    width: number;
+    height: number;
+  }> = [];
+  for (const item of [...wikiArImgs, ...commonsImgs, ...wikiEnImgs, ...nasaImgs]) {
+    if (item.thumbUrl && !seen.has(item.thumbUrl)) {
+      seen.add(item.thumbUrl);
+      out.push(item);
+    }
+  }
+  return out.slice(0, 12);
 }
 
 async function searchWikimediaVideos(q: string) {
@@ -383,9 +716,86 @@ async function searchWikimediaVideos(q: string) {
   }
 }
 
+async function searchNasaVideos(q: string) {
+  try {
+    const r = await fetch(
+      `https://images-api.nasa.gov/search?q=${encodeURIComponent(q)}&media_type=video&page_size=4`,
+      { headers: { 'User-Agent': BROWSER_USER_AGENT }, signal: AbortSignal.timeout(4500) }
+    );
+    if (!r.ok) return [];
+    const data = (await r.json()) as {
+      collection?: {
+        items?: Array<{
+          href?: string;
+          data?: Array<{ title?: string }>;
+          links?: Array<{ href?: string; rel?: string }>;
+        }>;
+      };
+    };
+    const items = (data.collection?.items ?? []).slice(0, 4);
+    const resolved = await Promise.all(
+      items.map(async (item) => {
+        if (!item.href) return null;
+        try {
+          const mr = await fetch(item.href, { signal: AbortSignal.timeout(3500) });
+          if (!mr.ok) return null;
+          const assets = (await mr.json()) as string[];
+          const mp4 =
+            assets.find((u) => /~medium\.mp4$/i.test(u)) ||
+            assets.find((u) => /\.mp4$/i.test(u));
+          if (!mp4) return null;
+          const poster = item.links?.find((l) => l.rel === 'preview')?.href || '';
+          return {
+            title: item.data?.[0]?.title || q,
+            streamUrl: mp4.replace(/^http:\/\//i, 'https://'),
+            posterUrl: poster,
+            mime: 'video/mp4',
+            source: 'NASA Video',
+          };
+        } catch {
+          return null;
+        }
+      })
+    );
+    return resolved.filter((x): x is NonNullable<typeof x> => Boolean(x));
+  } catch {
+    return [];
+  }
+}
+
+async function searchWebVideosCombined(q: string) {
+  const [wikiVids, nasaVids] = await Promise.all([
+    searchWikimediaVideos(q),
+    searchNasaVideos(q),
+  ]);
+  const seen = new Set<string>();
+  const out: Array<{
+    title: string;
+    streamUrl: string;
+    posterUrl: string;
+    mime: string;
+    source: string;
+  }> = [];
+  for (const v of [...nasaVids, ...wikiVids]) {
+    if (v.streamUrl && !seen.has(v.streamUrl)) {
+      seen.add(v.streamUrl);
+      out.push(v);
+    }
+  }
+  return out.slice(0, 6);
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '16mb' }));
+  app.use(express.json({ limit: '50mb' }));
+  registerAiAndSqlRoutes(app);
+
+  // Serve PDF.js CMaps, Standard Fonts, ICCs & WASM so Arabic/Unicode PDF glyphs render cleanly without garbled text
+  const pdfjsRoot = path.resolve(__dirname, 'node_modules/pdfjs-dist');
+  app.use('/pdfjs/cmaps', express.static(path.join(pdfjsRoot, 'cmaps'), { maxAge: '7d' }));
+  app.use('/pdfjs/standard_fonts', express.static(path.join(pdfjsRoot, 'standard_fonts'), { maxAge: '7d' }));
+  app.use('/pdfjs/iccs', express.static(path.join(pdfjsRoot, 'iccs'), { maxAge: '7d' }));
+  app.use('/pdfjs/wasm', express.static(path.join(pdfjsRoot, 'wasm'), { maxAge: '7d' }));
 
   // 1. Real Multimodal Gemini AI Chat Route («ذكاء عاصم»)
   app.post('/api/ai/chat', async (req, res) => {
@@ -410,10 +820,30 @@ async function startServer() {
         return;
       }
 
+      // Fast deterministic & exact handling for identity, math, date/time
+      if (!imageBase64) {
+        const lower = cleanMsg.toLowerCase();
+        if (
+          isCreatorIdentityQuery(cleanMsg) ||
+          /^(مرحبا|اهلا|أهلا|السلام عليكم|صباح الخير|مساء الخير|هلا|كيف حالك|كيفك)[!؟.\s]*$/.test(lower) ||
+          /كم الساعة|الوقت الان|التاريخ اليوم|اليوم كم/.test(lower) ||
+          evaluateSimpleMathExpression(cleanMsg)
+        ) {
+          const instant = await resolveLiveArabicKnowledge(cleanMsg, false);
+          res.json({ reply: instant.reply, sources: instant.sources });
+          return;
+        }
+      }
+
+      // Run Gemini & Live Encyclopedia/Web lookup in parallel so accurate verified facts are always ready fast
+      const liveKnowledgePromise = resolveLiveArabicKnowledge(cleanMsg, Boolean(imageBase64));
+
       const ai = getGeminiClient();
       if (!ai) {
-        res.status(503).json({
-          error: 'مفتاح Gemini AI غير مضبوط حالياً في الخادم (GEMINI_API_KEY).',
+        const fallback = await liveKnowledgePromise;
+        res.json({
+          reply: fallback.reply,
+          sources: fallback.sources,
         });
         return;
       }
@@ -437,56 +867,52 @@ async function startServer() {
         });
       }
       currentParts.push({
-        text: cleanMsg || 'حلّل هذه الصورة واشرح تفاصيلها بوضوح.',
+        text: cleanMsg || 'حلّل هذه الصورة واشرح تفاصيلها بوضوح باللغة العربية حصراً وبشكل موجز وسلس.',
       });
 
       const contents = [...recentHistory, { role: 'user', parts: currentParts }];
 
       const allowSearch = useSearch && !imageBase64 && !isCreatorIdentityQuery(cleanMsg);
+      const liveFallback = await liveKnowledgePromise;
+
+      const groundedInstruction =
+        allowSearch && liveFallback.sources.length > 0
+          ? `${ASSEM_AI_SYSTEM_PROMPT}\n\nمعلومات مرجعية من الويب والموسوعة حول السؤال:\n${liveFallback.reply.slice(
+              0,
+              1500
+            )}`
+          : ASSEM_AI_SYSTEM_PROMPT;
+
       let response;
       try {
         response = await generateWithFallback(ai, {
           contents,
           config: {
-            systemInstruction: ASSEM_AI_SYSTEM_PROMPT,
-            temperature: 0.72,
-            ...(allowSearch ? { tools: [{ googleSearch: {} }] } : {}),
+            systemInstruction: groundedInstruction,
+            temperature: 0.45,
           },
         });
-      } catch (searchErr) {
-        if (allowSearch) {
-          response = await generateWithFallback(ai, {
-            contents,
-            config: {
-              systemInstruction: ASSEM_AI_SYSTEM_PROMPT,
-              temperature: 0.72,
-            },
-          });
-        } else {
-          throw searchErr;
-        }
+      } catch {
+        res.json({
+          reply: liveFallback.reply,
+          sources: liveFallback.sources,
+        });
+        return;
       }
 
-      const groundingChunks =
-        response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-      const sources = groundingChunks
-        .map((c) => c.web)
-        .filter((w): w is { uri: string; title?: string } => Boolean(w?.uri))
-        .slice(0, 6)
-        .map((w) => ({
-          title: w.title || w.uri,
-          url: w.uri,
-        }));
-
+      const aiText = response?.text?.trim();
       res.json({
-        reply:
-          response.text?.trim() ||
-          'أنا «ذكاء عاصم»، طوّرني عاصم حسن زاهر لمساعدتك في كل ما تحتاج. كيف يمكنني مساعدتك اليوم؟',
-        sources,
+        reply: aiText || liveFallback.reply,
+        sources: liveFallback.sources,
       });
     } catch {
-      res.status(503).json({
-        error: 'حدث ضغط مؤقت على خادم الذكاء؛ تم تفعيل الرد السريع لضمان استمرار الحوار.',
+      const fallback = await resolveLiveArabicKnowledge(
+        String(req.body?.message || ''),
+        Boolean(req.body?.imageBase64)
+      );
+      res.json({
+        reply: fallback.reply,
+        sources: fallback.sources,
       });
     }
   });
@@ -532,25 +958,46 @@ ${referenceNote ? `Additional context: ${referenceNote}` : ''}
 
 Requirements:
 - Return ONLY raw <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${safeW} ${safeH}" width="${safeW}" height="${safeH}">...</svg> with zero markdown code fences or commentary.
-- Use rich <defs> linearGradient, radialGradient, glowing filter (<feGaussianBlur>), atmospheric sky/space layers, silhouettes, architectural/nature/character details directly depicting the prompt.
-- Include at least 18 thoughtfully composed vector elements (sky/backdrop, focal subject matching the prompt, highlights, glow halos, foreground depth).
-- Do NOT put large English watermark text. Focus purely on visual art matching the prompt.`;
+- Use rich <defs> linearGradient, radialGradient, glowing filter (<feGaussianBlur>), atmospheric backdrop, focal subject matching the prompt, and highlights (10-16 clean elements).
+- Do NOT put large English watermark text or bare unescaped & symbols.`;
 
-      const response = await generateWithFallback(ai, {
-        contents: svgPrompt,
-        config: {
-          temperature: 0.75,
-        },
-      });
+      let rawText = '';
+      try {
+        const interaction = await Promise.race([
+          ai.interactions.create({
+            model: 'gemini-3.5-flash-lite',
+            input: svgPrompt,
+            generation_config: { thinking_level: 'minimal' },
+            store: false,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('SVG timeout')), 14000)
+          ),
+        ]);
+        rawText = interaction.output_text || '';
+      } catch {
+        const response = await generateWithFallback(ai, {
+          contents: svgPrompt,
+          config: {
+            temperature: 0.7,
+          },
+        });
+        rawText = response.text || '';
+      }
 
-      const rawText = response.text || '';
-      const svgMatch = rawText.match(/<svg[\s\S]*?<\/svg>/i);
+      const cleanedText = rawText.replace(/```(?:svg|xml)?/gi, '').replace(/```/g, '');
+      const svgMatch = cleanedText.match(/<svg[\s\S]*?<\/svg>/i);
       if (!svgMatch) {
         res.status(502).json({ error: 'لم يتم إرجاع رسم SVG صالح من النموذج' });
         return;
       }
 
-      res.json({ svg: svgMatch[0] });
+      let cleanSvg = svgMatch[0].replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;');
+      if (!/xmlns=/i.test(cleanSvg)) {
+        cleanSvg = cleanSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+
+      res.json({ svg: cleanSvg });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر توليد الصورة بالذكاء';
       res.status(500).json({ error: msg });
@@ -569,60 +1016,8 @@ Requirements:
 
       const ai = getGeminiClient();
 
-      const [geminiResult, wikiAr, wikiEn, rawImages, rawVideos] =
+      const [wikiAr, wikiEn, duckDuckGoResults, rawImages, rawVideos] =
         await Promise.all([
-          (async () => {
-            if (!ai) return null;
-            const searchPrompt = `ابحث وقدّم ملخصاً معلوماتياً دقيقاً ومباشراً بالعربية حول: "${q}".`;
-            const sysInst =
-              'أنت محرك بحث ذكي داخل «متصفح عاصم». اعرض خلاصة واضحة ودقيقة ومنظمة بالعربية بدون حشو.';
-            try {
-              let resp;
-              try {
-                resp = await generateWithFallback(ai, {
-                  contents: searchPrompt,
-                  config: {
-                    systemInstruction: sysInst,
-                    tools: [{ googleSearch: {} }],
-                    temperature: 0.35,
-                  },
-                });
-              } catch {
-                resp = await generateWithFallback(ai, {
-                  contents: searchPrompt,
-                  config: {
-                    systemInstruction: sysInst,
-                    temperature: 0.35,
-                  },
-                });
-              }
-              const chunks =
-                resp.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-              const links = chunks
-                .map((c) => c.web)
-                .filter((w): w is { uri: string; title?: string } => Boolean(w?.uri))
-                .map((w) => {
-                  let domain = '';
-                  try {
-                    domain = new URL(w.uri).hostname.replace(/^www\./, '');
-                  } catch {
-                    domain = w.uri;
-                  }
-                  return {
-                    title: w.title || domain || w.uri,
-                    url: w.uri,
-                    domain,
-                    source: 'نتائج الويب المباشرة',
-                  };
-                });
-              return {
-                summary: resp.text?.trim() || '',
-                links,
-              };
-            } catch {
-              return null;
-            }
-          })(),
           (async () => {
             try {
               const url = `https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
@@ -675,11 +1070,69 @@ Requirements:
               return [];
             }
           })(),
-          searchWikimediaImages(q),
-          searchWikimediaVideos(q),
+          (async () => {
+            try {
+              const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(
+                q
+              )}&format=json&no_html=1&skip_disambig=1`;
+              const r = await fetch(ddgUrl, {
+                headers: { 'User-Agent': BROWSER_USER_AGENT },
+                signal: AbortSignal.timeout(4500),
+              });
+              if (!r.ok) return [];
+              const data = (await r.json()) as {
+                Abstract?: string;
+                AbstractSource?: string;
+                AbstractURL?: string;
+                Heading?: string;
+                RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+              };
+              const items: Array<{
+                title: string;
+                url: string;
+                domain: string;
+                snippet?: string;
+                source: string;
+              }> = [];
+              if (data.Abstract && data.AbstractURL) {
+                let domain = 'duckduckgo.com';
+                try {
+                  domain = new URL(data.AbstractURL).hostname.replace(/^www\./, '');
+                } catch {}
+                items.push({
+                  title: data.Heading || q,
+                  url: data.AbstractURL,
+                  domain,
+                  snippet: data.Abstract,
+                  source: data.AbstractSource || 'المعرفة الحية العالمية',
+                });
+              }
+              if (Array.isArray(data.RelatedTopics)) {
+                for (const top of data.RelatedTopics.slice(0, 4)) {
+                  if (top.Text && top.FirstURL) {
+                    let domain = 'duckduckgo.com';
+                    try {
+                      domain = new URL(top.FirstURL).hostname.replace(/^www\./, '');
+                    } catch {}
+                    items.push({
+                      title: top.Text.slice(0, 70),
+                      url: top.FirstURL,
+                      domain,
+                      snippet: top.Text,
+                      source: 'مواضيع ذات صلة',
+                    });
+                  }
+                }
+              }
+              return items;
+            } catch {
+              return [];
+            }
+          })(),
+          searchWebImagesCombined(q),
+          searchWebVideosCombined(q),
         ]);
 
-      // If Wikimedia returned empty for narrow Arabic queries, broaden with English keyword fallback
       const mediaFallbackTerm =
         /رواي|قصص|كتب|فانتازيا|عنقاء/.test(q)
           ? 'fantasy book library'
@@ -687,11 +1140,11 @@ Requirements:
           ? 'space nebula galaxy'
           : /طبيعة|بحر|غابة|جبال/.test(q)
           ? 'nature landscape mountains'
-          : 'digital art astronomy';
+          : 'astronomy library art';
 
       const [images, videos] = await Promise.all([
-        rawImages.length > 0 ? Promise.resolve(rawImages) : searchWikimediaImages(mediaFallbackTerm),
-        rawVideos.length > 0 ? Promise.resolve(rawVideos) : searchWikimediaVideos(mediaFallbackTerm),
+        rawImages.length > 0 ? Promise.resolve(rawImages) : searchWebImagesCombined(mediaFallbackTerm),
+        rawVideos.length > 0 ? Promise.resolve(rawVideos) : searchWebVideosCombined(mediaFallbackTerm),
       ]);
 
       const mergedLinks: Array<{
@@ -703,16 +1156,45 @@ Requirements:
       }> = [];
       const seen = new Set<string>();
 
-      for (const item of [...(geminiResult?.links ?? []), ...wikiAr, ...wikiEn]) {
+      for (const item of [...wikiAr, ...duckDuckGoResults, ...wikiEn]) {
         if (!seen.has(item.url)) {
           seen.add(item.url);
           mergedLinks.push(item);
         }
       }
 
+      const webContext = mergedLinks
+        .slice(0, 4)
+        .map((l) => `- ${l.title}: ${l.snippet || ''}`)
+        .join('\n');
+
+      let finalSummary = '';
+      if (ai) {
+        try {
+          const resp = await generateWithFallback(ai, {
+            contents: `اكتب خلاصة بحث موسوعية دقيقة ومباشرة ومنظمة بالعربية حول: "${q}".\n${
+              webContext ? `استعن بالنتائج التالية:\n${webContext}` : ''
+            }`,
+            config: {
+              systemInstruction:
+                'أنت محرك بحث ذكي متطور داخل «متصفح عاصم». اعرض خلاصة موسوعية واضحة وموثقة ودقيقة ومنظمة بالعربية بدون حشو.',
+              temperature: 0.35,
+            },
+          });
+          finalSummary = resp?.text?.trim() || '';
+        } catch {
+          finalSummary = '';
+        }
+      }
+
+      if (!finalSummary) {
+        const liveOverview = await resolveLiveArabicKnowledge(q, false);
+        finalSummary = liveOverview.reply;
+      }
+
       res.json({
         query: q,
-        summary: geminiResult?.summary || '',
+        summary: finalSummary,
         results: mergedLinks,
         images,
         videos,
@@ -791,6 +1273,275 @@ Requirements:
     }
   });
 
+  // 5. Real Live Connected Libraries Catalog + Smart AI-Thinking Book & Author Search
+  app.post('/api/libraries/catalog', async (req, res) => {
+    try {
+      const {
+        libraryId = 'kotobati',
+        query = '',
+        category = '',
+        page = 1,
+        limit = 30,
+        globalSearch = false,
+      } = (req.body || {}) as {
+        libraryId?: ExternalLibraryId;
+        query?: string;
+        category?: string;
+        page?: number;
+        limit?: number;
+        globalSearch?: boolean;
+      };
+
+      const validIds: ExternalLibraryId[] = [
+        'kotobati',
+        'noorbook',
+        'foulabook',
+        'hindawi_archive',
+        'archive_novels',
+        'archive_books',
+      ];
+      const safeLibId: ExternalLibraryId = validIds.includes(libraryId)
+        ? libraryId
+        : 'kotobati';
+
+      const result = await fetchRealLibraryCatalog(
+        safeLibId,
+        String(query || ''),
+        String(category || ''),
+        Number(page || 1),
+        Number(limit || 30),
+        {
+          ai: getGeminiClient(),
+          globalSearch: Boolean(globalSearch),
+        }
+      );
+      res.json({
+        libraryId: safeLibId,
+        books: result.books,
+        thinkingNote: result.thinkingNote,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر جلب الكتب الحقيقية من المكتبة';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // 6. Real Verified PDF Stream & Range (206) Download Proxy (/api/libraries/pdf)
+  app.get('/api/libraries/pdf', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    const rawTitle = String(req.query.title || 'book').trim();
+    const isDownload = req.query.download === '1' || req.query.download === 'true';
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+
+    if (!rawUrl) {
+      res.status(400).json({ error: 'رابط ملف PDF غير موجود' });
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'رابط PDF غير صالح' });
+      return;
+    }
+
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      res.status(400).json({ error: 'بروتوكول الرابط غير مسموح به' });
+      return;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedLibraryHost =
+      host === 'foulabook.com' ||
+      host === 'www.foulabook.com' ||
+      host === 'downloads.hindawi.org' ||
+      host === 'archive.org' ||
+      host.endsWith('.archive.org');
+
+    if (!isAllowedLibraryHost || isBlockedPrivateUrl(rawUrl)) {
+      res.status(403).json({ error: 'المصدر غير مدرج ضمن المكتبات الموثقة' });
+      return;
+    }
+
+    try {
+      let targetUrl = rawUrl;
+      if (host === 'archive.org' && parsed.pathname.startsWith('/details/')) {
+        const ident = parsed.pathname.replace(/^\/details\//, '').split('/')[0];
+        const resolved = await resolveArchiveIdentifierPdfUrl(ident);
+        if (!resolved) {
+          res.status(404).json({ error: 'لا يتوفر ملف PDF مباشر لهذا الكتاب حالياً' });
+          return;
+        }
+        targetUrl = resolved;
+      }
+
+      const referer = host.includes('foulabook')
+        ? 'https://foulabook.com/'
+        : host.includes('hindawi')
+        ? 'https://www.hindawi.org/'
+        : 'https://archive.org/';
+
+      const upstreamHeaders: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        Referer: referer,
+        Accept: 'application/pdf,application/octet-stream,*/*;q=0.8',
+      };
+      if (rangeHeader && !isDownload) {
+        upstreamHeaders.Range = rangeHeader;
+      }
+
+      const upstream = await fetch(targetUrl, {
+        headers: upstreamHeaders,
+        redirect: 'follow',
+        signal: AbortSignal.timeout(120000),
+      });
+
+      if ((!upstream.ok && upstream.status !== 206) || !upstream.body) {
+        res.status(upstream.status || 502).json({ error: 'تعذر جلب ملف PDF من المكتبة المصدر' });
+        return;
+      }
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const contentLen = upstream.headers.get('content-length');
+      const contentRange = upstream.headers.get('content-range');
+      const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
+      const reader = upstream.body.getReader();
+      const first = await reader.read();
+      if (first.done || !first.value) {
+        res.status(422).json({ error: 'ملف PDF فارغ من المصدر' });
+        return;
+      }
+
+      const firstChunk = Buffer.from(first.value);
+      const isByteZero = !rangeHeader || /^bytes=0-/i.test(rangeHeader);
+      const startsWithPdfSignature = firstChunk.subarray(0, 5).toString('ascii') === '%PDF-';
+
+      if (
+        isByteZero &&
+        !startsWithPdfSignature &&
+        !contentType.includes('application/pdf') &&
+        contentType.includes('text/html')
+      ) {
+        await reader.cancel();
+        res.status(422).json({ error: 'هذا الملف غير متاح للتنزيل المباشر بصيغة PDF' });
+        return;
+      }
+
+      const cleanFilename = `${rawTitle.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 80) || 'book'}.pdf`;
+      const encodedFilename = encodeURIComponent(cleanFilename);
+
+      if (upstream.status === 206 && contentRange) {
+        res.status(206);
+        res.setHeader('Content-Range', contentRange);
+      }
+      res.setHeader('Accept-Ranges', acceptRanges);
+      res.setHeader('Content-Type', 'application/pdf');
+      if (contentLen) res.setHeader('Content-Length', contentLen);
+      res.setHeader(
+        'Content-Disposition',
+        `${isDownload ? 'attachment' : 'inline'}; filename="book.pdf"; filename*=UTF-8''${encodedFilename}`
+      );
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.write(firstChunk);
+
+      req.on('close', () => {
+        void reader.cancel().catch(() => {});
+      });
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          res.write(Buffer.from(value));
+        }
+      }
+      res.end();
+    } catch (err) {
+      if (!res.headersSent) {
+        const msg = err instanceof Error ? err.message : 'تعذر تحميل ملف PDF';
+        res.status(502).json({ error: msg });
+      } else {
+        res.end();
+      }
+    }
+  });
+
+  // 7. Safe Allowlisted Media Proxy (Images/Videos for CORS-free Download & Attachment)
+  app.get('/api/media/proxy', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    if (!rawUrl || isBlockedPrivateUrl(rawUrl)) {
+      res.status(400).json({ error: 'رابط الوسائط غير صالح' });
+      return;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'رابط غير صالح' });
+      return;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedMediaHost =
+      host === 'archive.org' ||
+      host.endsWith('.archive.org') ||
+      host === 'upload.wikimedia.org' ||
+      host === 'commons.wikimedia.org' ||
+      host === 'images-assets.nasa.gov' ||
+      host === 'images-api.nasa.gov' ||
+      host === 'commondatastorage.googleapis.com' ||
+      host === 'foulabook.com' ||
+      host === 'www.foulabook.com';
+
+    if (!isAllowedMediaHost) {
+      res.status(403).json({ error: 'المصدر غير مدرج ضمن خوادم الوسائط المسموحة' });
+      return;
+    }
+
+    try {
+      const upstream = await fetch(rawUrl, {
+        headers: { 'User-Agent': BROWSER_USER_AGENT },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!upstream.ok || !upstream.body) {
+        res.status(upstream.status || 502).json({ error: 'تعذر جلب الملف من المصدر' });
+        return;
+      }
+      if (isBlockedPrivateUrl(upstream.url || rawUrl)) {
+        res.status(403).json({ error: 'تم حظر التوجيه إلى عنوان داخلي' });
+        return;
+      }
+      const ct = upstream.headers.get('content-type') || 'application/octet-stream';
+      const cl = upstream.headers.get('content-length');
+      res.setHeader('Content-Type', ct);
+      if (cl) res.setHeader('Content-Length', cl);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+
+      const reader = upstream.body.getReader();
+      req.on('close', () => {
+        void reader.cancel().catch(() => {});
+      });
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) res.write(Buffer.from(value));
+      }
+      res.end();
+    } catch (err) {
+      if (!res.headersSent) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'تعذر تحميل الوسائط',
+        });
+      } else {
+        res.end();
+      }
+    }
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
@@ -812,7 +1563,10 @@ Requirements:
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = createServer(app);
+  attachLiveWebSocketServer(server);
+
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`Assem full-stack platform running on http://0.0.0.0:${PORT}`);
   });
 }

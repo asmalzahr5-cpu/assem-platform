@@ -5,9 +5,12 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Compass,
+  FileText,
   Film,
   FolderDown,
   Globe,
+  Headphones,
   Heart,
   Home,
   Image as ImageIcon,
@@ -59,6 +62,7 @@ import { MediaGalleryWorkspace } from '../panels/MediaShowcasePanels';
 import { PostMediaBlock } from '../panels/PostMediaBlock';
 import { WritingSuggestionsModal } from '../panels/WritingSuggestionsModal';
 import { CreativeStudioPanel } from '../panels/CreativeStudioPanel';
+import { DelightStudioPanel } from '../panels/DelightStudioPanel';
 import { FavoritesWorkspace } from '../panels/FavoritesWorkspace';
 import { AssemBrowserPanel } from '../panels/AssemBrowserPanel';
 
@@ -164,11 +168,13 @@ interface FacebookLayoutProps {
   onLogout: () => void;
   onToast: (msg: string) => void;
   onRegisterBackLayer?: (handler: (() => boolean) | null) => void;
+  onOpenCommandPalette?: () => void;
 }
 
 type FacebookTab =
   | 'feed'
   | 'creative'
+  | 'oasis'
   | 'saved'
   | 'videos'
   | 'vidmate'
@@ -262,14 +268,23 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
     if (!clean && !selectedFile) return;
     setPublishing(true);
     try {
+      const isPdfFile =
+        selectedFile &&
+        (selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name));
       const fallback = selectedFile
-        ? selectedFile.type.startsWith('video/')
+        ? isPdfFile
+          ? `📖 كتاب PDF: ${selectedFile.name.replace(/\.pdf$/i, '')}`
+          : selectedFile.type.startsWith('video/')
           ? `فيديو: ${selectedFile.name}`
           : `صورة: ${selectedFile.name}`
         : '';
       await props.onAddPost(
         clean || fallback,
-        selectedFile && postCategory === 'عام' ? 'صور وفيديو' : postCategory,
+        selectedFile && postCategory === 'عام'
+          ? isPdfFile
+            ? 'مراجعات القراء'
+            : 'صور وفيديو'
+          : postCategory,
         selectedFile,
         postPrivacy
       );
@@ -370,7 +385,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
   return (
     <div
       dir="rtl"
-      className="h-dvh w-screen fb-cosmic-shell text-[#e4e6eb] flex flex-col overflow-hidden"
+      className="h-[100lvh] w-screen fb-cosmic-shell text-[#e4e6eb] flex flex-col overflow-hidden"
     >
       <input
         ref={imageRef}
@@ -436,7 +451,8 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
           {(
             [
               ['feed', 'الرئيسية', Home],
-              ['creative', 'الإبداع', Wand2],
+              ['creative', 'الذكاء و3D', Wand2],
+              ['oasis', 'الواحة', Headphones],
               ['saved', 'المحفوظات', Bookmark],
               ['vidmate', 'متصفح 𝓐', AssemNavEmblem],
               ['videos', 'الفيديو', Film],
@@ -510,6 +526,17 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
               </button>
             ))}
           </div>
+
+          {props.onOpenCommandPalette && (
+            <button
+              type="button"
+              onClick={props.onOpenCommandPalette}
+              title="الانتقال السريع والأوامر (Ctrl+K)"
+              className="w-9 h-9 rounded-full bg-slate-950/80 hover:bg-slate-900 border border-amber-400/50 text-amber-300 flex items-center justify-center cursor-pointer transition-all"
+            >
+              <Compass className="w-4 h-4" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -689,7 +716,8 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
               {(
                 [
                   ['messenger', 'الماسنجر والرسائل', MessageCircle, 'text-[#0084ff]'],
-                  ['creative', 'الأدوات الإبداعية (صور وفيديو)', Wand2, 'text-fuchsia-400'],
+                  ['creative', 'مركز الذكاء و3D والملفات والصوت', Wand2, 'text-fuchsia-400'],
+                  ['oasis', 'واحة الاقتباسات والتركيز والأجواء', Headphones, 'text-emerald-300'],
                   ['saved', `المحفوظات والمفضلة (${favTotal})`, Bookmark, 'text-amber-300'],
                   ['novels', 'الروايات المنشورة وفصولها', BookOpen, 'text-amber-400'],
                   ['library', 'مكتبة عاصم زاهر', Library, 'text-cyan-400'],
@@ -769,30 +797,44 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                   />
                 </div>
 
-                {selectedFile && previewUrl && (
-                  <div className="relative rounded-xl overflow-hidden border border-[#3e4042] bg-[#18191a] p-2">
+                {selectedFile && (previewUrl || selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name)) && (
+                  <div className="relative rounded-xl overflow-hidden border border-[#3e4042] bg-[#18191a] p-3">
                     <button
                       type="button"
                       onClick={() => setSelectedFile(null)}
                       aria-label="إزالة المرفق"
-                      className="absolute top-3 left-3 z-10 w-8 h-8 rounded-full bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                      className="absolute top-2.5 left-2.5 z-10 w-8 h-8 rounded-full bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
                     >
                       <X className="w-4 h-4" />
                     </button>
-                    {selectedFile.type.startsWith('video/') ? (
+                    {selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name) ? (
+                      <div className="flex items-center gap-3 pl-10">
+                        <div className="w-11 h-11 rounded-xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center shrink-0">
+                          <FileText className="w-5 h-5 text-rose-300" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-display font-bold text-sm text-white truncate">
+                            {selectedFile.name}
+                          </p>
+                          <p className="text-xs text-[#b0b3b8]">
+                            ملف PDF مرفق وجاهز للنشر ({(selectedFile.size / 1024).toFixed(0)} KB)
+                          </p>
+                        </div>
+                      </div>
+                    ) : selectedFile.type.startsWith('video/') && previewUrl ? (
                       <video
                         src={previewUrl}
                         controls
                         playsInline
                         className="w-full max-h-72 rounded-lg bg-black object-contain"
                       />
-                    ) : (
+                    ) : previewUrl ? (
                       <img
                         src={previewUrl}
                         alt={selectedFile.name}
                         className="w-full max-h-72 rounded-lg object-contain"
                       />
-                    )}
+                    ) : null}
                   </div>
                 )}
 
@@ -1328,6 +1370,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
         {activeTab === 'creative' && (
           <CreativeStudioPanel
             variant="facebook"
+            settings={props.settings}
             registeredUsers={props.registeredUsers}
             currentUid={props.authUser?.uid ?? ''}
             selectedPeerId={props.selectedChatPeerId}
@@ -1340,6 +1383,31 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
               setActiveTab('messenger');
             }}
             onSaveToVault={props.onUploadFile}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'oasis' && (
+          <DelightStudioPanel
+            variant="facebook"
+            userName={props.settings.userName}
+            novels={props.novels}
+            posts={props.posts}
+            files={props.files}
+            bookmarksCount={props.bookmarks.length}
+            favoritesCount={favTotal}
+            readingGoalMinutes={props.settings.readerReadingGoalMinutes ?? 30}
+            onAttachToPost={(file, caption) => {
+              props.onAttachCreativeToPost?.(file, caption);
+              setActiveTab('feed');
+            }}
+            onAttachToChat={(file, caption) => {
+              props.onAttachCreativeToChat?.(file, caption);
+              setActiveTab('messenger');
+            }}
+            onSaveToVault={props.onUploadFile}
+            onOpenNovels={() => setActiveTab('novels')}
+            onOpenAiHub={() => setActiveTab('creative')}
             onToast={props.onToast}
           />
         )}
@@ -1450,20 +1518,25 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
           <LibraryPanel
             expanded
             novels={props.novels}
+            publishedNovels={props.publishedNovels}
             favoriteNovelIds={props.favoriteNovelIds}
             activeNovelId={props.activeNovelId}
+            currentUserName={props.settings.userName}
             onSelectNovel={props.onSelectNovel}
             onOpenReader={(novelId) => {
               props.onSelectNovel(novelId);
               setActiveTab('novels');
             }}
             onDownloadNovel={props.onDownloadNovel}
+            onSaveToLibrary={props.onSaveToLibrary}
             onImportBookFile={props.onImportBookFile}
+            onPublishPdfToFeed={props.onAttachCreativeToPost}
             onOpenPdfPicker={props.onOpenPdfPicker}
             onBrowsePublished={() => setActiveTab('novels')}
             onRemoveFromLibrary={props.onRemoveFromLibrary}
             onToggleFavoriteNovel={props.onToggleFavoriteNovel}
             onCreateNovel={props.onCreateNovel}
+            onToast={props.onToast}
             onExpand={() => {}}
           />
         )}
@@ -1573,7 +1646,8 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
           [
             ['messenger', 'الدردشات', MessageCircle],
             ['feed', 'المنشورات', Home],
-            ['creative', 'الإبداع', Wand2],
+            ['creative', 'الذكاء و3D', Wand2],
+            ['oasis', 'الواحة', Headphones],
             ['saved', 'المحفوظات', Bookmark],
             ['novels', 'الروايات', BookOpen],
             ['library', 'المكتبة', Library],

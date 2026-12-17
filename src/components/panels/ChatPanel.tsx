@@ -391,7 +391,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     setPendingMedia({
       file: pendingAttachment.file,
       previewUrl: url,
-      kind: pendingAttachment.kind,
+      kind: pendingAttachment.kind === 'video' ? 'video' : 'image',
     });
     if (pendingAttachment.caption) {
       setDraft((prev) => prev.trim() || pendingAttachment.caption);

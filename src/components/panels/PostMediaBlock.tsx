@@ -1,7 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { Film, Image as ImageIcon, Maximize2, X } from 'lucide-react';
+import {
+  BookOpen,
+  Download,
+  FileText,
+  Film,
+  Image as ImageIcon,
+  Maximize2,
+  X,
+} from 'lucide-react';
 import type { SocialPost } from '../../types';
-import { loadLocalMediaUrl } from '../../utils/mediaStorage';
+import { loadLocalMediaUrl, loadLocalPdfBlob } from '../../utils/mediaStorage';
+import { recordDownloadedItem } from '../../utils/downloadsTracker';
+import { PdfCanvasReaderModal } from './PdfCanvasReaderModal';
 
 interface PostMediaBlockProps {
   post: SocialPost;
@@ -14,16 +24,36 @@ export const PostMediaBlock: React.FC<PostMediaBlockProps> = ({
   compact = false,
   darkSurface = 'cosmic',
 }) => {
-  const [resolvedUrl, setResolvedUrl] = useState<string | undefined>(
-    post.mediaUrl
-  );
+  const [resolvedUrl, setResolvedUrl] = useState<string | undefined>(post.mediaUrl);
+  const [resolvedPdfBlob, setResolvedPdfBlob] = useState<Blob | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [pdfReaderOpen, setPdfReaderOpen] = useState(false);
 
   useEffect(() => {
     let revokedUrl: string | null = null;
     let active = true;
 
-    if (post.mediaUrl) {
+    if (post.mediaType === 'pdf') {
+      if (post.hasLocalBlob) {
+        void loadLocalPdfBlob(post.id).then((blob) => {
+          if (!active) return;
+          if (blob) {
+            setResolvedPdfBlob(blob);
+            const url = URL.createObjectURL(
+              blob.type === 'application/pdf'
+                ? blob
+                : new Blob([blob], { type: 'application/pdf' })
+            );
+            revokedUrl = url;
+            setResolvedUrl(url);
+          } else if (post.mediaUrl) {
+            setResolvedUrl(post.mediaUrl);
+          }
+        });
+      } else if (post.mediaUrl) {
+        setResolvedUrl(post.mediaUrl);
+      }
+    } else if (post.mediaUrl) {
       setResolvedUrl(post.mediaUrl);
     } else if (post.hasLocalBlob && post.mediaType === 'video') {
       void loadLocalMediaUrl(post.id).then((url) => {
@@ -54,6 +84,96 @@ export const PostMediaBlock: React.FC<PostMediaBlockProps> = ({
       : darkSurface === 'whatsapp'
       ? 'border-[#2a3942] bg-[#0b141a]'
       : 'border-cyan-400/35 bg-slate-950/90';
+
+  if (post.mediaType === 'pdf') {
+    const fileName = post.mediaName || 'كتاب_مرفق.pdf';
+    const displayTitle = fileName.replace(/\.pdf$/i, '');
+
+    const handleDownloadPostPdf = async (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (resolvedPdfBlob) {
+        const url = URL.createObjectURL(resolvedPdfBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        await recordDownloadedItem({
+          title: displayTitle,
+          author: post.author,
+          libraryName: 'منشورات المجتمع',
+          fileName,
+          fileType: 'pdf',
+          sizeBytes: resolvedPdfBlob.size,
+          blob: resolvedPdfBlob,
+        });
+      } else if (resolvedUrl) {
+        const a = document.createElement('a');
+        a.href = resolvedUrl;
+        a.download = fileName;
+        a.click();
+      }
+    };
+
+    return (
+      <>
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`rounded-xl border ${borderClass} p-3 flex flex-wrap items-center justify-between gap-2.5`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="w-10 h-10 rounded-xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5 text-rose-300" />
+            </div>
+            <div className="min-w-0">
+              <p className="font-display font-bold text-xs sm:text-sm text-white truncate">
+                {displayTitle}
+              </p>
+              <p className="text-[11px] text-cyan-300 truncate">
+                ملف PDF مرفق · جاهز للقراءة والتنزيل
+              </p>
+            </div>
+          </div>
+
+          {!compact && (resolvedPdfBlob || resolvedUrl) && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPdfReaderOpen(true);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/50 text-cyan-100 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>قراءة PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => void handleDownloadPostPdf(e)}
+                className="px-3 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-100 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>تنزيل</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {pdfReaderOpen && (resolvedPdfBlob || resolvedUrl) && (
+          <PdfCanvasReaderModal
+            isOpen
+            title={displayTitle}
+            author={post.author}
+            libraryName="منشورات المجتمع"
+            pdfBlob={resolvedPdfBlob}
+            blobUrl={!resolvedPdfBlob ? resolvedUrl : undefined}
+            onClose={() => setPdfReaderOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
 
   if (post.mediaType === 'image' && resolvedUrl) {
     return (

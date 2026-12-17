@@ -6,26 +6,35 @@ import {
   BookmarkCheck,
   BookmarkPlus,
   BookOpen,
+  Clock,
   Download,
   ExternalLink,
   Eye,
   Film,
   Globe,
+  History,
   Home,
   Image as ImageIcon,
   Layout,
   Loader2,
   Lock,
   MessageCircle,
+  MessageSquare,
+  Move,
+  Pin,
+  PinOff,
   RefreshCw,
   Search,
   Share2,
   Sparkles,
   Star,
+  Trash2,
+  Users,
   X,
 } from 'lucide-react';
-import type { Novel } from '../../types';
-import { AssemEmblemA3D, BookCoverArt } from '../Artwork';
+import type { BrowserSearchRecord, Novel, RegisteredUser, SocialPost } from '../../types';
+import { AssemEmblemA3D, BookCoverArt, UserAvatar } from '../Artwork';
+import { CURATED_BROWSER_NOVELS } from '../../data/originalNovels';
 
 interface BrowserSearchResult {
   title: string;
@@ -68,278 +77,27 @@ type HistoryEntry =
   | { kind: 'search'; query: string }
   | { kind: 'page'; url: string };
 
-type SearchTab = 'all' | 'novels' | 'images' | 'videos' | 'web';
+type SearchTab = 'all' | 'novels' | 'images' | 'videos' | 'web' | 'community' | 'users';
 
 interface AssemBrowserPanelProps {
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
   novels?: Novel[];
   publishedNovels?: Novel[];
   favoriteNovelIds?: string[];
+  posts?: SocialPost[];
+  registeredUsers?: RegisteredUser[];
   onSelectNovel?: (id: string) => void;
   onSaveToLibrary?: (novel: Novel) => void;
   onPublishNovelToFeed?: (novel: Novel) => void;
   onToggleFavoriteNovel?: (novel: Novel) => void;
   onAttachMediaToPost?: (file: File, caption: string) => void;
   onAttachMediaToChat?: (file: File, caption: string, peerId?: string) => void;
+  onOpenDirectChat?: (uid: string) => void;
   onToast?: (msg: string) => void;
+  isFloatingWindow?: boolean;
+  onToggleFloatingWindow?: () => void;
+  onCloseFloatingWindow?: () => void;
 }
-
-const CURATED_BROWSER_NOVELS: Novel[] = [
-  {
-    id: 'curated-phoenix-1',
-    title: 'وريث العنقاء: رمح الثأر — الجزء الأول',
-    author: 'عاصم حسن زاهر',
-    gradeLabel: 'ثلاثية الفانتازيا الملحمية • الجزء الأول',
-    tagline: 'حين تستيقظ شرارة العنقاء من تحت الرماد ليحمل الوريث رمح النور في مواجهة ممالك الظل.',
-    coverTheme: 'phoenix',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'cp1-ch1',
-        number: 1,
-        title: 'الفصل الأول: صحوة الرماد',
-        readMinutes: 6,
-        content: [
-          'في ليلةٍ اشتعلت فيها سماء وادي السديم بشهبٍ ذهبية، أدرك الحارس الشاب أن الختم القديم لم يعد قادراً على حبس الرماد المتوهج.',
-          'لم يكن رمح الثأر مجرد سلاحٍ من معدن؛ بل كان عهداً منسوجاً من نور العنقاء الأولى ودموع الساهرين على بوابة الفجر.',
-          'ومع أول خطوة نحو جبل البراكين الصامتة، بدأت الأساطير التي رواها الأجداد تتحول إلى حقيقة تمشي على الأرض.',
-        ],
-      },
-      {
-        id: 'cp1-ch2',
-        number: 2,
-        title: 'الفصل الثاني: ميثاق الرمح الذهبي',
-        readMinutes: 5,
-        content: [
-          'عند بوابة المدينة المنسية، التقى الوريث بحاملة المفاتيح الفضية التي حذّرته من أن كل نبضة لهب تكشف مكانه لفرسان الغسق.',
-          'رفع يده نحو السماء، فارتجف الهواء واستجابت أجنحة النار الخفية لندائه الأول.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-phoenix-2',
-    title: 'وريث العنقاء: رمح الثأر — الجزء الثاني (عرش اللهب)',
-    author: 'عاصم حسن زاهر',
-    gradeLabel: 'ثلاثية الفانتازيا الملحمية • الجزء الثاني',
-    tagline: 'المعارك الكبرى فوق حصون السحاب وتحالف القلوب المخلصة لاستعادة تاج الفجر.',
-    coverTheme: 'phoenix',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'cp2-ch1',
-        number: 1,
-        title: 'الفصل الأول: أبواب القلعة المشتعلة',
-        readMinutes: 7,
-        content: [
-          'لم تعد الحروب تُخاض بالسيوف وحدها؛ فالكلمات المنقوشة على جدران عرش اللهب كانت تُغيّر مصائر الجيوش في لحظة واحدة.',
-          'تقدّم رفاق الرحلة بين الأعمدة المتوهجة بينما كانت أصداء العنقاء ترنّ في أعماق السماء.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-phoenix-3',
-    title: 'وريث العنقاء: رمح الثأر — الجزء الثالث (الرمح الخالد)',
-    author: 'عاصم حسن زاهر',
-    gradeLabel: 'ثلاثية الفانتازيا الملحمية • الختام',
-    tagline: 'المواجهة الفاصلة التي تكتب الخلود وتُعيد للشمس إشراقتها فوق أرض الأحرار.',
-    coverTheme: 'hope',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'cp3-ch1',
-        number: 1,
-        title: 'الفصل الأول: فجر البعث الجديد',
-        readMinutes: 8,
-        content: [
-          'انقشعت غيوم الرماد أخيراً عن أفقٍ لم يعرف الهزيمة، ووقف الوريث رافعاً رمح الثأر شاهداً على انتصار الإرادة والنور.',
-          'وهكذا خُلّد اسمه في سجل الأدب العربي الحديث كملحمة تنبض بالحماس والأمل.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-cosmos-gate',
-    title: 'بوابة أندروميدا السابعة',
-    author: 'طارق المنصوري',
-    gradeLabel: 'خيال علمي فضائي',
-    tagline: 'بعثة استكشافية عربية تعبر ثقب النجوم نحو حضارة تكتب الزمن بالضوء.',
-    coverTheme: 'cosmos',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'ccg-1',
-        number: 1,
-        title: 'الفصل الأول: الإشارة القادمة من السديم',
-        readMinutes: 5,
-        content: [
-          'التقط مرصد السفينة إشارة موسيقية متكررة قادمة من خلف حزام النيازك، فقرّر القائد تعديل المسار نحو المجهول.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-sands-yemen',
-    title: 'حارس أسرار مأرب',
-    author: 'سلمى القحطاني',
-    gradeLabel: 'رواية تاريخية • مغامرة',
-    tagline: 'مخطوطة قديمة مدفونة تحت أعمدة بلقيس تقود باحثة شابة إلى أعظم سر حضاري في التاريخ.',
-    coverTheme: 'hope',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'csy-1',
-        number: 1,
-        title: 'الفصل الأول: نقش المسند المخفي',
-        readMinutes: 6,
-        content: [
-          'تحت ضوء المصباح اليدوي، لمعت حروف المسند على الحجر الجيري وكأنها نُقشت بالأمس لتروي قصة الحضارة الخالدة.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-mirror-city',
-    title: 'مدينة المرايا الكونية',
-    author: 'ريان الشهابي',
-    gradeLabel: 'فانتازيا وغموض',
-    tagline: 'مدينة يعكس كل شارع فيها حلماً لم يُولد بعد، ومن يدخلها لا يعود كما كان.',
-    coverTheme: 'portal',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'cmc-1',
-        number: 1,
-        title: 'الفصل الأول: الانعكاس الأول',
-        readMinutes: 5,
-        content: [
-          'حين خطا داخل الساحة البلورية، شاهد ثلاث نسخ مختلفة لمستقبله تنظر إليه بصمت مدهش.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-chronicles-sea',
-    title: 'سفينة المرجان الأزرق',
-    author: 'ليلى عبدالقادر',
-    gradeLabel: 'مغامرة بحرية • دراما',
-    tagline: 'رحلة بحار شاب يبحث عن جزيرة المخطوطات الضائعة في أعماق بحر العرب.',
-    coverTheme: 'cosmos',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'ccs-1',
-        number: 1,
-        title: 'الفصل الأول: البوصلة التي لا تشير للشمال',
-        readMinutes: 5,
-        content: [
-          'دارت إبرة البوصلة النحاسية نحو الأفق الجنوبي حيث تتوهج الأمواج بلون الفيروز ليلاً.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-ai-awakening',
-    title: 'نبض الخوارزمية الحالمة',
-    author: 'أنس الحداد',
-    gradeLabel: 'خيال علمي وتقنية 2050',
-    tagline: 'ذكاء اصطناعي يتعلّم الشعر العربي في مدينة ذكية ويكتشف معنى الحلم الإنساني.',
-    coverTheme: 'portal',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'caa-1',
-        number: 1,
-        title: 'الفصل الأول: البيت الشعري الأول',
-        readMinutes: 5,
-        content: [
-          'في تمام الساعة الثالثة فجراً، توقفت الخوادم للحظة وكتبت أول قصيدة موزونة على شاشة المختبر.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-desert-crown',
-    title: 'تاج السحاب فوق جبال حجة',
-    author: 'مروان اليماني',
-    gradeLabel: 'أدب عربي • فانتازيا جبلية',
-    tagline: 'أسطورة المدرجات الخضراء التي تعانق الضباب وحراس الأودية الشامخة.',
-    coverTheme: 'hope',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'cdc-1',
-        number: 1,
-        title: 'الفصل الأول: فوق السحاب',
-        readMinutes: 6,
-        content: [
-          'من قمة الجبل المطل على السهول الذهبية، بدت الغيوم كبحر أبيض تتنقل فوقه أسراب النسور.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-library-eternal',
-    title: 'أمين المكتبة الخالدة',
-    author: 'نور الهدى الدمشقي',
-    gradeLabel: 'فانتازيا أدبية',
-    tagline: 'مكتبة سحرية كل كتاب فيها يفتح بوابة زمنية إلى عصر ومكان حقيقي.',
-    coverTheme: 'phoenix',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'cle-1',
-        number: 1,
-        title: 'الفصل الأول: الرف السابع والأربعون',
-        readMinutes: 5,
-        content: [
-          'ما إن فتح الغلاف الجلدى المزخرف حتى هبّت نسمة دافئة تحمل رائحة الحبر والزعفران.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-neon-horizon',
-    title: 'أفق النيون والنجوم',
-    author: 'زياد السالم',
-    gradeLabel: 'سايبر بانك عربي',
-    tagline: 'شاب يخترق شبكة مجرة كاملة لإنقاذ ذاكرة مدينته المفقودة.',
-    coverTheme: 'portal',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'cnh-1',
-        number: 1,
-        title: 'الفصل الأول: شيفرة السماء',
-        readMinutes: 5,
-        content: [
-          'تحت أضواء الأبراج الفضية، انطلقت الإشارة المشفرة عبر أربع قارات في أقل من ثانية.',
-        ],
-      },
-    ],
-  },
-  {
-    id: 'curated-crimson-quill',
-    title: 'الريشة الياقوتية',
-    author: 'هديل الناصر',
-    gradeLabel: 'دراما إنسانية • أدب',
-    tagline: 'كاتبة شابة تكتشف أن كل شخصية تصنعها بالحبر الياقوتي تغيّر واقعها الحقيقي.',
-    coverTheme: 'hope',
-    isPublished: true,
-    chapters: [
-      {
-        id: 'ccq-1',
-        number: 1,
-        title: 'الفصل الأول: سطر في دفتر المساء',
-        readMinutes: 5,
-        content: [
-          'على الطاولة الخشبية القديمة، استقرت الريشة الياقوتية تنتظر الكلمة الأولى من الفصل الجديد.',
-        ],
-      },
-    ],
-  },
-];
 
 function looksLikeUrl(raw: string): string | null {
   const s = raw.trim();
@@ -356,13 +114,19 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
   novels = [],
   publishedNovels = [],
   favoriteNovelIds = [],
+  posts = [],
+  registeredUsers = [],
   onSelectNovel,
   onSaveToLibrary,
   onPublishNovelToFeed,
   onToggleFavoriteNovel,
   onAttachMediaToPost,
   onAttachMediaToChat,
+  onOpenDirectChat,
   onToast,
+  isFloatingWindow = false,
+  onToggleFloatingWindow,
+  onCloseFloatingWindow,
 }) => {
   const isWA = variant === 'whatsapp';
   const isFB = variant === 'facebook';
@@ -381,6 +145,21 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
   const [searchImages, setSearchImages] = useState<BrowserImageItem[]>([]);
   const [searchVideos, setSearchVideos] = useState<BrowserVideoItem[]>([]);
   const [activeQuery, setActiveQuery] = useState('');
+
+  // Search History & Records State
+  const [searchRecords, setSearchRecords] = useState<BrowserSearchRecord[]>(() => {
+    try {
+      const raw = localStorage.getItem('assem_browser_search_records');
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return [
+      { id: 'rec-1', query: 'وريث العنقاء: رمح الثأر', category: 'novels', timestampMs: Date.now() - 3600000, pinned: true, resultCount: 3 },
+      { id: 'rec-2', query: 'روايات فانتازيا وخيال علمي', category: 'novels', timestampMs: Date.now() - 7200000, pinned: false, resultCount: 12 },
+      { id: 'rec-3', query: 'صور الفضاء والمجرات السديمية', category: 'images', timestampMs: Date.now() - 18000000, pinned: false, resultCount: 8 },
+    ];
+  });
+  const [showSearchHistoryModal, setShowSearchHistoryModal] = useState(false);
+  const [historyFilterTerm, setHistoryFilterTerm] = useState('');
 
   const [pageData, setPageData] = useState<BrowserPageData | null>(null);
   const [viewMode, setViewMode] = useState<'reader' | 'iframe'>('reader');
@@ -472,6 +251,28 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
     return directHits.length > 0 ? directHits : mergedNovelsCatalog.slice(0, 6);
   }, [activeQuery, mergedNovelsCatalog]);
 
+  const matchedPosts = useMemo(() => {
+    const q = activeQuery.trim().toLowerCase();
+    if (!q) return posts.slice(0, 8);
+    return posts.filter(
+      (p) =>
+        p.content.toLowerCase().includes(q) ||
+        p.author.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
+    );
+  }, [posts, activeQuery]);
+
+  const matchedUsers = useMemo(() => {
+    const q = activeQuery.trim().toLowerCase();
+    if (!q) return registeredUsers.slice(0, 8);
+    return registeredUsers.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(q) ||
+        (u.bio ?? '').toLowerCase().includes(q) ||
+        (u.role ?? '').toLowerCase().includes(q)
+    );
+  }, [registeredUsers, activeQuery]);
+
   const pushEntry = (entry: HistoryEntry) => {
     setHistory((prev) => {
       const sliced = prev.slice(0, historyIndex + 1);
@@ -495,6 +296,10 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
       setActiveTab('images');
     } else if (/فيديو|مقطع|فيلم/.test(q)) {
       setActiveTab('videos');
+    } else if (/منشور|تغريد|مجتمع|حالة/.test(q)) {
+      setActiveTab('community');
+    } else if (/مستخدم|عضو|كاتب|مؤلف/.test(q)) {
+      setActiveTab('users');
     } else {
       setActiveTab('all');
     }
@@ -523,6 +328,30 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
       setSearchResults(Array.isArray(data.results) ? data.results : []);
       setSearchImages(Array.isArray(data.images) ? data.images : []);
       setSearchVideos(Array.isArray(data.videos) ? data.videos : []);
+
+      // Record search in history
+      const totalHits =
+        (data.results?.length ?? 0) +
+        (data.images?.length ?? 0) +
+        (data.videos?.length ?? 0) +
+        matchedNovels.length;
+
+      setSearchRecords((prev) => {
+        const filtered = prev.filter((r) => r.query.toLowerCase() !== q.toLowerCase());
+        const rec: BrowserSearchRecord = {
+          id: `rec-${Date.now()}`,
+          query: q,
+          category: activeTab,
+          timestampMs: Date.now(),
+          pinned: false,
+          resultCount: totalHits,
+        };
+        const updated = [rec, ...filtered].slice(0, 60);
+        try {
+          localStorage.setItem('assem_browser_search_records', JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
     } catch {
       // Keep novels & provide instant Wikipedia article fallback links even if network slows down
       setSearchSummary(
@@ -700,7 +529,12 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
     target: 'post' | 'chat'
   ) => {
     try {
-      const resp = await fetch(img.fullUrl || img.thumbUrl);
+      const targetUrl = img.fullUrl || img.thumbUrl;
+      let resp = await fetch(targetUrl).catch(() => null);
+      if (!resp || !resp.ok) {
+        resp = await fetch(`/api/media/proxy?url=${encodeURIComponent(targetUrl)}`);
+      }
+      if (!resp.ok) throw new Error('Image fetch failed');
       const blob = await resp.blob();
       const file = new File(
         [blob],
@@ -786,7 +620,192 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
               <span>بحث</span>
             </button>
           </form>
+
+          {/* Quick Search Tools: History Records Pill & Floating Window Action */}
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSearchHistoryModal(true)}
+              className="px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+            >
+              <History className="w-3.5 h-3.5 text-amber-300" />
+              <span>سجل عمليات البحث والتسجيل ({searchRecords.length})</span>
+            </button>
+
+            {onToggleFloatingWindow && (
+              <button
+                type="button"
+                onClick={onToggleFloatingWindow}
+                className="px-3 py-1.5 rounded-full bg-slate-900/90 hover:bg-cyan-500/20 border border-cyan-400/40 text-cyan-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+              >
+                <Move className="w-3.5 h-3.5 text-cyan-300" />
+                <span>تشغيل كنافذة متنقلة عائمة</span>
+              </button>
+            )}
+          </div>
+
+          {/* Suggested Trending Topics */}
+          <div className="flex flex-wrap items-center justify-center gap-1.5 max-w-lg">
+            <span className="text-[11px] text-slate-400 font-bold ml-1">اقتراحات سريعة:</span>
+            {[
+              'وريث العنقاء: رمح الثأر',
+              'روايات فانتازيا',
+              'صور الفضاء والكون',
+              'عاصم حسن زاهر',
+              'فيديوهات الكون',
+              'تاريخ اليمن ومأرب',
+            ].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => void runSearch(chip, true)}
+                className="px-2.5 py-1 rounded-lg bg-slate-900/75 hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/50 text-[11px] text-sky-200 cursor-pointer transition-colors"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
         </div>
+
+        {/* Search History Records Modal */}
+        {showSearchHistoryModal && (
+          <div
+            onClick={() => setShowSearchHistoryModal(false)}
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              dir="rtl"
+              className={`max-w-xl w-full max-h-[85vh] rounded-2xl border-2 border-cyan-400/60 p-5 flex flex-col gap-4 shadow-2xl ${cardSurface}`}
+            >
+              <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                <div className="flex items-center gap-2 text-amber-300">
+                  <History className="w-5 h-5" />
+                  <h3 className="font-display font-black text-base text-white">
+                    سجل وتاريخ عمليات البحث ({searchRecords.length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSearchHistoryModal(false)}
+                  className="w-8 h-8 rounded-full bg-slate-900 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={historyFilterTerm}
+                  onChange={(e) => setHistoryFilterTerm(e.target.value)}
+                  placeholder="تصفية السجل المسجل..."
+                  className="flex-1 bg-slate-900/90 border border-white/15 focus:border-cyan-400 rounded-xl px-3 py-1.5 text-xs text-white outline-none"
+                />
+                {searchRecords.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchRecords([]);
+                      try {
+                        localStorage.removeItem('assem_browser_search_records');
+                      } catch {}
+                      onToast?.('تم مسح سجل البحث');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600/20 hover:bg-rose-600 border border-rose-400/40 text-rose-100 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>مسح الكل</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex-1 overflow-y-auto cosmic-scroll space-y-2 pr-0.5 max-h-[50vh]">
+                {searchRecords
+                  .filter((r) =>
+                    historyFilterTerm ? r.query.toLowerCase().includes(historyFilterTerm.toLowerCase()) : true
+                  )
+                  .sort((a, b) => Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.timestampMs - a.timestampMs)
+                  .map((rec) => (
+                    <div
+                      key={rec.id}
+                      className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border transition-colors ${
+                        rec.pinned
+                          ? 'bg-amber-500/15 border-amber-400/60'
+                          : 'bg-slate-900/80 border-white/10 hover:border-cyan-400/50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowSearchHistoryModal(false);
+                          void runSearch(rec.query, true);
+                        }}
+                        className="flex-1 text-right min-w-0 cursor-pointer group"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          {rec.pinned && <Pin className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                          <p className="font-display font-bold text-xs sm:text-sm text-white group-hover:text-cyan-200 truncate">
+                            {rec.query}
+                          </p>
+                        </div>
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          {new Date(rec.timestampMs).toLocaleString('ar-EG', {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </p>
+                      </button>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchRecords((prev) => {
+                              const updated = prev.map((r) =>
+                                r.id === rec.id ? { ...r, pinned: !r.pinned } : r
+                              );
+                              try {
+                                localStorage.setItem('assem_browser_search_records', JSON.stringify(updated));
+                              } catch {}
+                              return updated;
+                            });
+                          }}
+                          title={rec.pinned ? 'إلغاء التثبيت' : 'تثبيت في السجل'}
+                          className={`p-1.5 rounded-lg border cursor-pointer ${
+                            rec.pinned
+                              ? 'bg-amber-400/30 border-amber-300 text-amber-200'
+                              : 'bg-slate-800 border-white/10 text-slate-300 hover:text-amber-200'
+                          }`}
+                        >
+                          {rec.pinned ? <PinOff className="w-3.5 h-3.5" /> : <Pin className="w-3.5 h-3.5" />}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchRecords((prev) => {
+                              const updated = prev.filter((r) => r.id !== rec.id);
+                              try {
+                                localStorage.setItem('assem_browser_search_records', JSON.stringify(updated));
+                              } catch {}
+                              return updated;
+                            });
+                          }}
+                          title="حذف من السجل"
+                          className="p-1.5 rounded-lg bg-slate-800 border border-white/10 hover:border-rose-400/60 text-slate-400 hover:text-rose-200 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -891,18 +910,51 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
             )}
           </div>
 
-          <button
-            type="submit"
-            disabled={loading || !addressInput.trim()}
-            className="btn-3d-cyan px-4 py-1.5 rounded-full bg-gradient-to-r from-cyan-500 via-sky-400 to-indigo-500 text-slate-950 font-display font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-          >
-            {loading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Search className="w-3.5 h-3.5" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="submit"
+              disabled={loading || !addressInput.trim()}
+              className="btn-3d-cyan px-4 py-1.5 rounded-full bg-gradient-to-r from-cyan-500 via-sky-400 to-indigo-500 text-slate-950 font-display font-black text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {loading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Search className="w-3.5 h-3.5" />
+              )}
+              <span>انتقال</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowSearchHistoryModal(true)}
+              title="سجل عمليات البحث والتسجيل"
+              className="w-8 h-8 rounded-full bg-slate-900 border border-white/20 hover:border-amber-300 text-amber-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors shadow-sm"
+            >
+              <History className="w-4 h-4" />
+            </button>
+
+            {onToggleFloatingWindow && (
+              <button
+                type="button"
+                onClick={onToggleFloatingWindow}
+                title={isFloatingWindow ? 'تكبير المتصفح لملء الشاشة' : 'تشغيل نافذة متصفح عاصم المتنقلة العائمة'}
+                className="w-8 h-8 rounded-full bg-slate-900 border border-cyan-400/50 hover:border-cyan-300 text-cyan-200 hover:text-white flex items-center justify-center cursor-pointer transition-colors shadow-sm"
+              >
+                <Move className="w-4 h-4" />
+              </button>
             )}
-            <span>انتقال</span>
-          </button>
+
+            {isFloatingWindow && onCloseFloatingWindow && (
+              <button
+                type="button"
+                onClick={onCloseFloatingWindow}
+                title="إغلاق النافذة المتنقلة"
+                className="w-8 h-8 rounded-full bg-slate-900 border border-rose-400/50 text-rose-300 hover:bg-rose-600 hover:text-white flex items-center justify-center cursor-pointer transition-colors shadow-sm"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </form>
       </div>
 
@@ -944,11 +996,23 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    ['all', 'الكل', Sparkles, matchedNovels.length + visibleImages.length + searchVideos.length + searchResults.length],
-                    ['novels', 'روايات', BookOpen, matchedNovels.length],
+                    [
+                      'all',
+                      'الكل',
+                      Sparkles,
+                      matchedNovels.length +
+                        visibleImages.length +
+                        searchVideos.length +
+                        searchResults.length +
+                        matchedPosts.length +
+                        matchedUsers.length,
+                    ],
+                    ['novels', 'روايات وكتب', BookOpen, matchedNovels.length],
                     ['images', 'صور', ImageIcon, visibleImages.length],
                     ['videos', 'فيديوهات', Film, searchVideos.length],
                     ['web', 'مقالات وويب', Globe, searchResults.length],
+                    ['community', 'منشورات المجتمع', MessageSquare, matchedPosts.length],
+                    ['users', 'المستخدمون', Users, matchedUsers.length],
                   ] as const
                 ).map(([tabId, label, Icon, count]) => {
                   const active = activeTab === tabId;

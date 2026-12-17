@@ -15,6 +15,8 @@ import type {
   ReaderThemeId,
 } from '../../types';
 import { loadLocalPdfBlob, loadLocalVaultFile } from '../../utils/mediaStorage';
+import { readSmartFileAsText } from '../../utils/textEncoding';
+import { PdfDocumentCanvas } from './PdfDocumentCanvas';
 
 interface FileReaderModalProps {
   file: MediaFileItem | null;
@@ -54,13 +56,15 @@ export const FileReaderModal: React.FC<FileReaderModalProps> = ({
           if (rec?.blob) {
             if (file.type === 'book' || file.type === 'doc') {
               const mime = (rec.mimeType || '').toLowerCase();
-              const isPlainText =
+              const isReadableDoc =
                 mime.startsWith('text/') ||
-                /\.(txt|md|json|csv|log)$/i.test(file.name);
-              if (isPlainText) {
-                const txt = await rec.blob.text();
+                mime.includes('wordprocessingml') ||
+                mime.includes('opendocument') ||
+                /\.(txt|md|json|csv|log|docx|odt|rtf)$/i.test(file.name);
+              if (isReadableDoc) {
+                const { text } = await readSmartFileAsText(rec.blob, file.name);
                 if (!cancelled) {
-                  setTextContent(txt);
+                  setTextContent(text);
                   createdUrl = URL.createObjectURL(rec.blob);
                   setObjectUrl(createdUrl);
                   setLoading(false);
@@ -284,12 +288,15 @@ export const FileReaderModal: React.FC<FileReaderModalProps> = ({
               </p>
               <audio src={objectUrl} controls className="w-full max-w-md mx-auto" />
             </div>
-          ) : file.type === 'pdf' && objectUrl ? (
-            <iframe
-              src={objectUrl}
-              title={file.name}
-              className="w-full h-[70vh] min-h-[420px] rounded-2xl bg-white border border-white/15"
-            />
+          ) : (file.type === 'pdf' || /\.pdf$/i.test(file.name)) && objectUrl ? (
+            <div className="h-[72lvh] min-h-[420px] rounded-2xl overflow-hidden border border-cyan-400/35 flex flex-col">
+              <PdfDocumentCanvas
+                title={file.name.replace(/\.pdf$/i, '')}
+                libraryName="خزنة الملفات"
+                blobUrl={objectUrl}
+                compactToolbar
+              />
+            </div>
           ) : textContent !== null ? (
             <div
               className={`rounded-2xl border p-6 sm:p-8 shadow-inner transition-colors ${readerSurface}`}

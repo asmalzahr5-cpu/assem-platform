@@ -619,3 +619,181 @@ export async function exportSceneCanvasToVideo(options: {
     sizeKB: Math.max(1, Math.round(file.size / 1024)),
   };
 }
+
+export async function exportImageToAnimatedVideo(options: {
+  imageDataUrl: string;
+  caption?: string;
+  motion: VideoMotionPreset;
+  durationSec: number;
+  ratio?: CreativeAspectRatio;
+  showCaptionOverlay?: boolean;
+  onProgress?: (pct: number) => void;
+}): Promise<{ file: File; previewUrl: string; sizeKB: number }> {
+  if (typeof MediaRecorder === 'undefined') {
+    throw new Error('متصفحك لا يدعم تصدير الفيديو المباشر (MediaRecorder)');
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('تعذر قراءة الصورة لتحريكها'));
+    el.src = options.imageDataUrl;
+  });
+
+  const ratio = options.ratio ?? '16:9';
+  const { width, height } = getDimensionsForRatio(ratio, 560);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D unavailable');
+
+  const mimeCandidates = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ];
+  const mimeType =
+    mimeCandidates.find((m) => {
+      try {
+        return MediaRecorder.isTypeSupported(m);
+      } catch {
+        return false;
+      }
+    }) || '';
+
+  const stream = canvas.captureStream(24);
+  const chunks: BlobPart[] = [];
+  const recorder = mimeType
+    ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 520_000 })
+    : new MediaRecorder(stream, { videoBitsPerSecond: 520_000 });
+
+  recorder.ondataavailable = (ev) => {
+    if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+  };
+
+  const stopPromise = new Promise<Blob>((resolve, reject) => {
+    recorder.onstop = () => {
+      stream.getTracks().forEach((tr) => tr.stop());
+      resolve(new Blob(chunks, { type: mimeType || 'video/webm' }));
+    };
+    recorder.onerror = () => {
+      stream.getTracks().forEach((tr) => tr.stop());
+      reject(new Error('تعذر تسجيل فيديو الصورة المتحركة'));
+    };
+  });
+
+  const drawAnimatedImageFrame = (t: number) => {
+    const twoPi = Math.PI * 2;
+    let zoom = 1.06;
+    let panX = 0;
+    let panY = 0;
+    if (options.motion === 'cinematic-zoom') {
+      zoom = 1.0 + 0.14 * t;
+      panX = Math.sin(t * Math.PI) * width * 0.02;
+    } else if (options.motion === 'panorama-sweep') {
+      zoom = 1.14;
+      panX = (0.5 - t) * width * 0.09;
+    } else if (options.motion === 'cosmic-drift') {
+      zoom = 1.1 + Math.sin(t * twoPi) * 0.04;
+      panX = Math.sin(t * twoPi) * width * 0.03;
+      panY = Math.cos(t * twoPi) * height * 0.025;
+    } else if (options.motion === 'magic-pulse') {
+      zoom = 1.06 + Math.sin(t * twoPi * 2) * 0.045;
+    } else {
+      zoom = 1.1;
+      panY = Math.sin(t * twoPi) * height * 0.03;
+    }
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = '#040817';
+    ctx.fillRect(0, 0, width, height);
+
+    const imgAspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const canvasAspect = width / height;
+    let drawW = width;
+    let drawH = height;
+    if (imgAspect > canvasAspect) {
+      drawH = height;
+      drawW = height * imgAspect;
+    } else {
+      drawW = width;
+      drawH = width / Math.max(0.1, imgAspect);
+    }
+
+    ctx.save();
+    ctx.translate(width / 2 + panX, height / 2 + panY);
+    ctx.scale(zoom, zoom);
+    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+
+    // Subtle atmospheric sparkles
+    for (let i = 0; i < 16; i++) {
+      const sx = ((i * 97 + t * 80 * (i % 2 === 0 ? 1 : -1)) % width + width) % width;
+      const sy = ((i * 61 - t * 90) % height + height) % height;
+      ctx.globalAlpha = 0.25 + 0.45 * Math.sin(t * twoPi * 2 + i);
+      ctx.fillStyle = i % 2 === 0 ? '#38bdf8' : '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.5 + (i % 3), 0, twoPi);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    if (options.showCaptionOverlay && options.caption?.trim()) {
+      const grad = ctx.createLinearGradient(0, height * 0.78, 0, height);
+      grad.addColorStop(0, 'transparent');
+      grad.addColorStop(1, 'rgba(2, 6, 23, 0.86)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, height * 0.78, width, height * 0.22);
+
+      ctx.save();
+      ctx.direction = 'rtl';
+      ctx.textAlign = 'right';
+      const fontSize = Math.max(14, Math.round(width * 0.025));
+      ctx.font = `700 ${fontSize}px Cairo, Tajawal, sans-serif`;
+      ctx.fillStyle = '#f8fafc';
+      ctx.shadowColor = 'rgba(0,0,0,0.9)';
+      ctx.shadowBlur = 8;
+      ctx.fillText(options.caption.trim().slice(0, 80), width - 20, height - 18);
+      ctx.restore();
+    }
+  };
+
+  drawAnimatedImageFrame(0);
+  recorder.start(250);
+
+  const totalMs = Math.max(2500, Math.min(10000, options.durationSec * 1000));
+  const frameIntervalMs = 1000 / 24;
+  const start = performance.now();
+
+  await new Promise<void>((resolve) => {
+    const tick = () => {
+      const elapsed = performance.now() - start;
+      const progress = Math.min(1, elapsed / totalMs);
+      drawAnimatedImageFrame(progress);
+      options.onProgress?.(Math.round(progress * 100));
+      if (progress >= 1) {
+        resolve();
+      } else {
+        window.setTimeout(tick, frameIntervalMs);
+      }
+    };
+    window.setTimeout(tick, frameIntervalMs);
+  });
+
+  if (recorder.state !== 'inactive') {
+    recorder.stop();
+  }
+
+  const blob = await stopPromise;
+  const file = new File([blob], `assem-animated-image-${Date.now()}.webm`, {
+    type: blob.type || 'video/webm',
+  });
+  const previewUrl = URL.createObjectURL(file);
+  return {
+    file,
+    previewUrl,
+    sizeKB: Math.max(1, Math.round(file.size / 1024)),
+  };
+}
+

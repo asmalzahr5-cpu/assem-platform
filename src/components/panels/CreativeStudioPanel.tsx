@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Box,
   Camera,
   Check,
   Copy,
@@ -17,17 +18,20 @@ import {
   Share2,
   Sparkles,
   Trash2,
+  Upload,
   UserCheck,
   Video,
   Wand2,
   X,
 } from 'lucide-react';
-import type { RegisteredUser } from '../../types';
+import type { AppSettings, RegisteredUser } from '../../types';
 import { AssemEmblemA3D, UserAvatar } from '../Artwork';
+import { AiToolsHub, type AiHubToolId } from './AiToolsHub';
 import {
   CREATIVE_STYLES,
   CreativeAspectRatio,
   CreativeVisualStyle,
+  exportImageToAnimatedVideo,
   exportSceneCanvasToVideo,
   generateCreativeImageFile,
   getDimensionsForRatio,
@@ -38,7 +42,9 @@ import {
 
 interface CreativeStudioPanelProps {
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
-  initialTool?: 'ai' | 'image' | 'video';
+  initialTool?: 'hub' | 'ai' | 'image' | 'video';
+  initialHubTool?: AiHubToolId;
+  settings?: AppSettings;
   registeredUsers: RegisteredUser[];
   currentUid: string;
   selectedPeerId: string | null;
@@ -126,7 +132,9 @@ async function rasterizeSvgToPngFile(
 
 export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
   variant = 'cosmic',
-  initialTool = 'ai',
+  initialTool = 'hub',
+  initialHubTool = 'chatbot',
+  settings,
   registeredUsers,
   currentUid,
   selectedPeerId,
@@ -135,7 +143,7 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
   onSaveToVault,
   onToast,
 }) => {
-  const [activeTool, setActiveTool] = useState<'ai' | 'image' | 'video'>(initialTool);
+  const [activeTool, setActiveTool] = useState<'hub' | 'ai' | 'image' | 'video'>(initialTool);
 
   // Assem AI («ذكاء عاصم») State
   const [aiMessages, setAiMessages] = useState<AiChatMessage[]>([
@@ -180,6 +188,10 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
     previewUrl: string;
     sizeKB: number;
     prompt: string;
+  } | null>(null);
+  const [videoSourceImage, setVideoSourceImage] = useState<{
+    dataUrl: string;
+    name: string;
   } | null>(null);
 
   // Inline Peer Picker for "Attach to Private Chat"
@@ -383,6 +395,7 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       const resp = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(22000),
         body: JSON.stringify({
           message: userMsg.text,
           history: historyPayload,
@@ -412,24 +425,50 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       requestAnimationFrame(() =>
         aiMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
       );
-    } catch (err) {
-      const q = userMsg.text.toLowerCase();
+    } catch {
       let fallbackReply = '';
-      if (q.includes('من أنت') || q.includes('ماذا يمكنك') || q.includes('هل تستطيع') || q.includes('عرف بنفسك')) {
-        fallbackReply =
-          'أنا «ذكاء عاصم»، المساعد الذكي الرسمي لمنصة عاصم الكونية. طوّرني وابتكر خوارزمياتي المبدع عاصم حسن زاهر حسن زاهر. يمكنني مساعدتك في كتابة وقراءة وتحليل الروايات، توليد الأفكار والنصوص، استكشاف المعرفة، وإرشادك في كافة واجهات التطبيق المتطورة. كيف أستطيع خدمتك اليوم؟';
-      } else if (q.includes('صانعك') || q.includes('من صنعك') || q.includes('المطور') || q.includes('من طورك')) {
-        fallbackReply =
-          'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر»، مهندس ومصمم هذه المنصة الكونية الفريدة التي تجمع الأدب والتقنية والتواصل.';
-      } else if (q.includes('عاصم زاهر') || q.includes('من هو عاصم')) {
-        fallbackReply =
-          'عاصم حسن زاهر حسن زاهر: شاب يمني موهوب ومبدع، من مواليد 2006/02/08، من أبناء اليمن — محافظة حجة — مديرية خيران المحرق — بيت خليل. روائي فانتازيا بارع ومؤلف ثلاثية الفانتازيا الشهيرة «وريث العنقاء: رمح الثأر»، ومبتكر هذا العالم الرقمي المترابط.';
-      } else if (q.includes('وريث العنقاء') || q.includes('رمح الثأر') || q.includes('رواية') || q.includes('روايات')) {
-        fallbackReply =
-          'ثلاثية «وريث العنقاء: رمح الثأر» هي الملحمة الأدبية الكبرى للكاتب عاصم حسن زاهر. تحكي صراع الأجيال وقوى النور ضد أسرار الظلام في حبكة ملحمية شائقة، وتتوفر فصولها الكاملة داخل قسم الروايات في منصتنا ومكتبة كتوباتي وواتباد.';
-      } else {
-        fallbackReply =
-          'أهلاً بك! أنا «ذكاء عاصم» معك دائماً. يمكنني مساعدتك في الإجابة عن أي استفسار أدبي أو علمي أو تقني، واستكشاف فصول الروايات، ومشاركتها في مجتمع التواصل. كيف تفضل أن نبدأ؟';
+      let fallbackSources: { title: string; url: string }[] = [];
+      try {
+        const searchResp = await fetch('/api/browser/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(8000),
+          body: JSON.stringify({ query: userMsg.text }),
+        });
+        if (searchResp.ok) {
+          const searchData = (await searchResp.json()) as {
+            summary?: string;
+            results?: Array<{ title: string; url: string; snippet?: string }>;
+          };
+          if (searchData.summary) {
+            fallbackReply = searchData.summary;
+          } else if (searchData.results?.length) {
+            fallbackReply = searchData.results
+              .slice(0, 2)
+              .map((r) => `**${r.title}**\n${r.snippet || ''}`)
+              .join('\n\n');
+          }
+          fallbackSources = (searchData.results || []).slice(0, 4).map((r) => ({
+            title: r.title,
+            url: r.url,
+          }));
+        }
+      } catch {
+        // Ignore network fallback failure
+      }
+
+      if (!fallbackReply) {
+        const q = userMsg.text.toLowerCase();
+        if (q.includes('من أنت') || q.includes('ماذا يمكنك') || q.includes('عرف بنفسك')) {
+          fallbackReply =
+            'أنا «ذكاء عاصم»، المساعد الذكي الرسمي لمنصة عاصم الكونية. طوّرني وابتكر خوارزمياتي المبدع عاصم حسن زاهر حسن زاهر.';
+        } else if (q.includes('صانعك') || q.includes('من صنعك') || q.includes('المطور')) {
+          fallbackReply =
+            'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر»، مهندس ومصمم هذه المنصة الكونية.';
+        } else {
+          fallbackReply =
+            'حدث انقطاع مؤقت في الاتصال بالإنترنت، يرجى التحقق من الشبكة وإعادة إرسال سؤالك وسأجيبك بدقة كاملة فوراً.';
+        }
       }
 
       setAiMessages((prev) => [
@@ -438,6 +477,7 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
           id: `m-fb-${Date.now()}`,
           role: 'model',
           text: fallbackReply,
+          sources: fallbackSources,
         },
       ]);
       requestAnimationFrame(() =>
@@ -457,6 +497,7 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       const resp = await fetch('/api/ai/generate-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(18000),
         body: JSON.stringify({
           prompt: clean,
           style: imgStyle,
@@ -536,23 +577,37 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
     setExportingVideo(true);
     setExportProgress(0);
     try {
-      const res = await exportSceneCanvasToVideo({
-        prompt: vidPrompt.trim() || VIDEO_PROMPT_PRESETS[0],
-        style: vidStyle,
-        motion: vidMotion,
-        durationSec: vidDuration,
-        ratio: vidRatio,
-        showCaptionOverlay: showOverlayCaption,
-        onProgress: setExportProgress,
-      });
+      const res = videoSourceImage
+        ? await exportImageToAnimatedVideo({
+            imageDataUrl: videoSourceImage.dataUrl,
+            caption: vidPrompt.trim(),
+            motion: vidMotion,
+            durationSec: vidDuration,
+            ratio: vidRatio,
+            showCaptionOverlay: showOverlayCaption,
+            onProgress: setExportProgress,
+          })
+        : await exportSceneCanvasToVideo({
+            prompt: vidPrompt.trim() || VIDEO_PROMPT_PRESETS[0],
+            style: vidStyle,
+            motion: vidMotion,
+            durationSec: vidDuration,
+            ratio: vidRatio,
+            showCaptionOverlay: showOverlayCaption,
+            onProgress: setExportProgress,
+          });
       setExportedClip((prev) => {
         if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
         return {
           ...res,
-          prompt: vidPrompt.trim() || VIDEO_PROMPT_PRESETS[0],
+          prompt: vidPrompt.trim() || videoSourceImage?.name || VIDEO_PROMPT_PRESETS[0],
         };
       });
-      onToast('تم تصدير مشهد الفيديو بنجاح!');
+      onToast(
+        videoSourceImage
+          ? 'تم تحويل الصورة إلى فيديو متحرك بنجاح!'
+          : 'تم تصدير مشهد الفيديو بنجاح!'
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'تعذر تصدير مشهد الفيديو');
     } finally {
@@ -592,6 +647,18 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
           <div className={`inline-flex flex-wrap rounded-xl border p-1 gap-1 ${innerSurface}`}>
             <button
               type="button"
+              onClick={() => setActiveTool('hub')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                activeTool === 'hub'
+                  ? primaryBtn
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Box className="w-4 h-4" />
+              <span>مركز الذكاء و 3D و SQL</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTool('ai')}
               className={`px-3.5 py-2 rounded-lg text-xs font-extrabold flex items-center gap-1.5 transition-colors cursor-pointer ${
                 activeTool === 'ai'
@@ -600,7 +667,7 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
               }`}
             >
               <AssemEmblemA3D size="xs" />
-              <span>ذكاء عاصم</span>
+              <span>الدردشة السريعة</span>
             </button>
             <button
               type="button"
@@ -624,11 +691,21 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
               }`}
             >
               <Film className="w-4 h-4" />
-              <span>تحويل النص إلى فيديو</span>
+              <span>فيديو وتحريك الصور</span>
             </button>
           </div>
         </div>
       </div>
+
+      {/* HUB MODE: FULL AI, VOICE, TRANSLATE, DOCS, EMBEDDING, DECISIONS, RESEARCH, 3D STUDIO & CLOUD SQL */}
+      {activeTool === 'hub' && (
+        <AiToolsHub
+          variant={variant}
+          initialTool={initialHubTool}
+          settings={settings}
+          onToast={onToast}
+        />
+      )}
 
       {/* Inline Target Peer Selector Modal for Attaching to Private Chat */}
       {chatTargetPicker && (
@@ -1086,10 +1163,53 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Scene Settings Column */}
           <div className={`lg:col-span-5 rounded-2xl border p-4 sm:p-5 space-y-4 ${cardSurface}`}>
+            {/* Upload Image to Animate */}
+            <div className={`rounded-xl border p-3 space-y-2 ${innerSurface}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-cyan-200">
+                  مصدر الفيديو: نص أو تحريك صورة مرفوعة
+                </span>
+                {videoSourceImage && (
+                  <button
+                    type="button"
+                    onClick={() => setVideoSourceImage(null)}
+                    className="text-[11px] text-rose-300 hover:text-rose-200 cursor-pointer"
+                  >
+                    إزالة الصورة
+                  </button>
+                )}
+              </div>
+              <label className="w-full py-2 px-3 rounded-lg bg-slate-950/90 hover:bg-slate-900 border border-dashed border-cyan-400/50 text-xs text-slate-200 flex items-center justify-center gap-2 cursor-pointer">
+                <Upload className="w-4 h-4 text-cyan-300" />
+                <span className="truncate">
+                  {videoSourceImage
+                    ? `تحريك: ${videoSourceImage.name}`
+                    : 'ارفع صورة لتحريكها إلى فيديو (اختياري)'}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      setVideoSourceImage({
+                        dataUrl: String(reader.result || ''),
+                        name: f.name,
+                      });
+                    };
+                    reader.readAsDataURL(f);
+                  }}
+                />
+              </label>
+            </div>
+
             <div className="space-y-1.5">
               <label className="text-xs font-extrabold text-fuchsia-200 flex items-center gap-1.5">
                 <Film className="w-3.5 h-3.5 text-fuchsia-300" />
-                <span>وصف المشهد المتحرك</span>
+                <span>{videoSourceImage ? 'تعليق اختياري على الصورة المتحركة' : 'وصف المشهد المتحرك'}</span>
               </label>
               <textarea
                 rows={3}

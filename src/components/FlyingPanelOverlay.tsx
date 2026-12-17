@@ -29,9 +29,30 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
     h: typeof window !== 'undefined' ? window.innerHeight : 900,
   });
 
+  const baseSizeRef = React.useRef({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    h: typeof window !== 'undefined' ? window.innerHeight : 900,
+  });
+
   useEffect(() => {
-    const onResize = () =>
-      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    const onResize = () => {
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      const prev = baseSizeRef.current;
+      const active = document.activeElement;
+      const isTyping =
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        (active instanceof HTMLElement && active.isContentEditable);
+
+      // Ignore software keyboard shrinking height on mobile when width stays essentially unchanged
+      if (Math.abs(nextW - prev.w) <= 12 && (isTyping || prev.h - nextH > 75)) {
+        return;
+      }
+
+      baseSizeRef.current = { w: nextW, h: nextH };
+      setViewport({ w: nextW, h: nextH });
+    };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
@@ -176,7 +197,7 @@ export const FlyingPanelOverlay: React.FC<FlyingPanelOverlayProps> = ({
             {/* Interactive Fullscreen Content Area */}
             <div
               dir="rtl"
-              className="flex-1 overflow-y-auto cosmic-scroll p-4 sm:p-6"
+              className="flex-1 overflow-y-auto cosmic-scroll menu-contain-scroll p-4 sm:p-6"
             >
               {children}
             </div>

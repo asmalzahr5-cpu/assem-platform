@@ -1,5 +1,7 @@
 import React from 'react';
 import {
+  Box,
+  Headphones,
   LayoutGrid,
   BookOpen,
   MessagesSquare,
@@ -53,9 +55,25 @@ const MENU_ITEMS: {
     id: 'creative',
     label: 'ذكاء عاصم والأدوات',
     shortLabel: 'الذكاء',
-    desc: 'اسأل «ذكاء عاصم»، حلّل الصور، وأنشئ صوراً وفيديوهات',
+    desc: 'محادثة، صوت وترجمة، تحليل مستندات، بحث دلالي، تقييم وSQL',
     icon: Wand2,
     iconBg: 'from-fuchsia-500 via-purple-500 to-cyan-400 text-white shadow-[0_0_14px_rgba(217,70,239,0.65)]',
+  },
+  {
+    id: 'scene3d',
+    label: 'استوديو مشاهد 3D',
+    shortLabel: '3D',
+    desc: 'مجسمات ثلاثية الأبعاد تفاعلية مع تحكم حر بالإضاءة والكاميرا',
+    icon: Box,
+    iconBg: 'from-cyan-400 via-sky-500 to-indigo-600 text-white shadow-[0_0_14px_rgba(34,211,238,0.65)]',
+  },
+  {
+    id: 'oasis',
+    label: 'واحة الاقتباسات والتركيز',
+    shortLabel: 'الواحة',
+    desc: 'مصمم بطاقات الاقتباس ومؤقت القراءة ومازج الأصوات المحيطية وإنجازاتك',
+    icon: Headphones,
+    iconBg: 'from-amber-400 via-emerald-400 to-cyan-500 text-slate-950 shadow-[0_0_14px_rgba(52,211,153,0.6)]',
   },
   {
     id: 'vidmate',
