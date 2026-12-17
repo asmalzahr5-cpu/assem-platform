@@ -128,6 +128,8 @@ import {
   saveLocalVaultFile,
 } from './utils/mediaStorage';
 import { recordDownloadedItem } from './utils/downloadsTracker';
+import { readSmartFileAsText } from './utils/textEncoding';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import {
   playCallRingtone,
   playDialTone,
@@ -1803,7 +1805,9 @@ export default function App() {
           uid: fbUser.uid,
           updatedAt: serverTimestamp(),
         };
-        if (queued.userName !== undefined) payload.displayName = queued.userName.slice(0, 80);
+        if (queued.userName !== undefined) {
+          payload.displayName = queued.userName.trim().slice(0, 80) || 'عضو عاصم';
+        }
         if (queued.bio !== undefined) payload.bio = queued.bio.slice(0, 240);
         if (queued.role !== undefined) payload.role = queued.role.slice(0, 60);
         if (queued.favoriteGenre !== undefined)
@@ -2158,8 +2162,8 @@ export default function App() {
         await setDoc(doc(db, 'published_novels', novelId), {
           novelId,
           authorId: auth.currentUser.uid,
-          authorName: settings.userName.slice(0, 80),
-          title: newNovel.title.slice(0, 120),
+          authorName: settings.userName.trim().slice(0, 80) || 'كاتب في عاصم',
+          title: newNovel.title.trim().slice(0, 120) || 'رواية منشورة',
           gradeLabel: newNovel.gradeLabel.slice(0, 120),
           tagline: newNovel.tagline.slice(0, 240),
           coverTheme: newNovel.coverTheme,
@@ -2264,7 +2268,7 @@ export default function App() {
         const payload: Record<string, unknown> = {
           novelId,
           authorId: auth.currentUser.uid,
-          authorName: settings.userName.slice(0, 80),
+          authorName: settings.userName.trim().slice(0, 80) || 'قارئ عاصم',
           text: clean.slice(0, 1000),
           createdAt: serverTimestamp(),
         };
@@ -2402,7 +2406,6 @@ export default function App() {
     }
 
     try {
-      const { readSmartFileAsText } = await import('./utils/textEncoding');
       const { text: content } = await readSmartFileAsText(file, file.name);
       const cleanTitle = file.name.replace(/\.(txt|md|json|docx|odt|doc|csv|rtf)$/i, '');
       const paragraphs = content
@@ -2549,12 +2552,17 @@ export default function App() {
 
     if (auth.currentUser) {
       try {
+        const safeAuthorName = settings.userName.trim().slice(0, 80) || 'عضو عاصم';
+        const safeContent =
+          content.trim().slice(0, 1950) ||
+          (preparedMedia ? `مشاركة: ${preparedMedia.mediaName || 'ملف وسائط'}` : 'منشور جديد');
+        const safeCategory = category.trim().slice(0, 50) || 'عام';
         const payload: Record<string, unknown> = {
           authorId: auth.currentUser.uid,
-          authorName: settings.userName.slice(0, 80),
+          authorName: safeAuthorName,
           verified: true,
-          content: content.slice(0, 1950),
-          category: category.slice(0, 50),
+          content: safeContent,
+          category: safeCategory,
           privacy,
           likesCount: 0,
           sharesCount: 0,
@@ -2738,7 +2746,7 @@ export default function App() {
       try {
         await setDoc(doc(db, 'posts', postId, 'comments', commentId), {
           authorId: fbUser.uid,
-          authorName: settings.userName.slice(0, 80),
+          authorName: settings.userName.trim().slice(0, 80) || 'عضو عاصم',
           verified: true,
           text: clean.slice(0, 1000),
           createdAt: serverTimestamp(),
@@ -2893,7 +2901,8 @@ export default function App() {
     }
 
     const editedAt = Date.now();
-    const cleanContent = updates.content.trim().slice(0, 1950);
+    const cleanContent =
+      updates.content.trim().slice(0, 1950) || target.content.trim().slice(0, 1950) || 'منشور';
     const cleanCategory = updates.category.trim().slice(0, 50) || 'عام';
     const nextPrivacy = updates.privacy;
     const wasPrivate =
@@ -4458,6 +4467,7 @@ export default function App() {
         flightSpeed={settings.flightSpeed}
         onRestore={() => setExpandedPanel(null)}
       >
+        <AppErrorBoundary key={expandedPanel ?? 'none'} compact>
         {expandedPanel === 'sidebar' && (
           <SidebarPanel
             expanded
@@ -4738,6 +4748,7 @@ export default function App() {
               }}
             />
           )}
+        </AppErrorBoundary>
       </FlyingPanelOverlay>
 
       {/* App Lock Screen Overlay */}

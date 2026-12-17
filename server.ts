@@ -951,48 +951,46 @@ async function startServer() {
       const safeW = Math.min(1280, Math.max(512, Number(width) || 1024));
       const safeH = Math.min(1280, Math.max(512, Number(height) || 1024));
 
-      const svgPrompt = `Create a stunning, highly detailed, layered digital illustration as a pure valid <svg> element matching this scene:
-Prompt: "${cleanPrompt}"
-Style mood: "${style}"
-${referenceNote ? `Additional context: ${referenceNote}` : ''}
+      const svgPrompt = `Create a compact, artistic vector SVG (xmlns="http://www.w3.org/2000/svg", viewBox="0 0 ${safeW} ${safeH}", width="${safeW}", height="${safeH}", 6-8 clean shapes, 2 gradients in <defs>, compact integers, strictly under 1800 characters total, escape &, no markdown fences, output ONLY <svg ...>...</svg>) illustrating: "${cleanPrompt}" in "${style}" style.${referenceNote ? ` Context: ${referenceNote}` : ''}`;
 
-Requirements:
-- Return ONLY raw <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${safeW} ${safeH}" width="${safeW}" height="${safeH}">...</svg> with zero markdown code fences or commentary.
-- Use rich <defs> linearGradient, radialGradient, glowing filter (<feGaussianBlur>), atmospheric backdrop, focal subject matching the prompt, and highlights (10-16 clean elements).
-- Do NOT put large English watermark text or bare unescaped & symbols.`;
-
-      let rawText = '';
-      try {
-        const interaction = await Promise.race([
-          ai.interactions.create({
-            model: 'gemini-3.5-flash-lite',
-            input: svgPrompt,
-            generation_config: { thinking_level: 'minimal' },
-            store: false,
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('SVG timeout')), 14000)
-          ),
-        ]);
-        rawText = interaction.output_text || '';
-      } catch {
-        const response = await generateWithFallback(ai, {
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-3.5-flash-lite',
           contents: svgPrompt,
           config: {
-            temperature: 0.7,
+            temperature: 0.55,
+            maxOutputTokens: 4000,
           },
-        });
-        rawText = response.text || '';
-      }
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Model timeout')), 30000)
+        ),
+      ]);
+      const rawText = response.text || '';
 
       const cleanedText = rawText.replace(/```(?:svg|xml)?/gi, '').replace(/```/g, '');
       const svgMatch = cleanedText.match(/<svg[\s\S]*?<\/svg>/i);
-      if (!svgMatch) {
+      let extractedSvg = svgMatch?.[0] || '';
+      if (!extractedSvg) {
+        const startIdx = cleanedText.search(/<svg\b/i);
+        if (startIdx >= 0) {
+          extractedSvg = cleanedText
+            .slice(startIdx)
+            .replace(/<[^>]*$/, '')
+            .trim();
+          if (extractedSvg.includes('</defs>') || !extractedSvg.includes('<defs>')) {
+            extractedSvg += '\n</svg>';
+          } else {
+            extractedSvg += '\n</defs>\n</svg>';
+          }
+        }
+      }
+      if (!extractedSvg || !extractedSvg.toLowerCase().includes('<svg')) {
         res.status(502).json({ error: 'لم يتم إرجاع رسم SVG صالح من النموذج' });
         return;
       }
 
-      let cleanSvg = svgMatch[0].replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;');
+      let cleanSvg = extractedSvg.replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;');
       if (!/xmlns=/i.test(cleanSvg)) {
         cleanSvg = cleanSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
       }

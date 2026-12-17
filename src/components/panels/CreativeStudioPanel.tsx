@@ -497,7 +497,7 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       const resp = await fetch('/api/ai/generate-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(18000),
+        signal: AbortSignal.timeout(35000),
         body: JSON.stringify({
           prompt: clean,
           style: imgStyle,

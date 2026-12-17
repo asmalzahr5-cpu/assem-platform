@@ -404,6 +404,8 @@ export const ThreeSceneStudio: React.FC<ThreeSceneStudioProps> = ({
   const [autoRotate, setAutoRotate] = useState<boolean>(defaultAutoRotate);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(false);
   const [savingPreset, setSavingPreset] = useState<boolean>(false);
+  const [webglError, setWebglError] = useState<string | null>(null);
+  const [retryToken, setRetryToken] = useState<number>(0);
 
   const cameraTweenRef = useRef<{
     active: boolean;
@@ -424,14 +426,27 @@ export const ThreeSceneStudio: React.FC<ThreeSceneStudioProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
+    setWebglError(null);
     const width = Math.max(320, container.clientWidth);
     const height = Math.max(320, container.clientHeight);
     const moodCfg = MOODS[mood];
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglError('متصفحك أو جهازك لا يدعم تسريع الرسوميات WebGL حالياً.');
+      return;
+    }
+
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault();
+      setWebglError('تم إيقاف سياق الرسوميات ثلاثية الأبعاد مؤقتاً.');
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
     const gl = renderer.getContext();
     let isSoftwareGl = false;
@@ -601,28 +616,29 @@ export const ThreeSceneStudio: React.FC<ThreeSceneStudioProps> = ({
 
     animate();
 
-    return () => {
-      cancelAnimationFrame(rafId);
-      resizeObserver.disconnect();
-      controls.removeEventListener('start', onControlsStart);
-      controls.dispose();
-      groundTex.dispose();
-      goldTex.dispose();
-      envRT?.dispose();
-      pmremGen?.dispose();
-      scene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material.dispose();
+      return () => {
+        cancelAnimationFrame(rafId);
+        resizeObserver.disconnect();
+        renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+        controls.removeEventListener('start', onControlsStart);
+        controls.dispose();
+        groundTex.dispose();
+        goldTex.dispose();
+        envRT?.dispose();
+        pmremGen?.dispose();
+        scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
+            obj.geometry.dispose();
+            if (Array.isArray(obj.material)) {
+              obj.material.forEach((m) => m.dispose());
+            } else {
+              obj.material.dispose();
+            }
           }
-        }
-      });
-      renderer.dispose();
-    };
-  }, [exhibit, mood]);
+        });
+        renderer.dispose();
+      };
+    }, [exhibit, mood, retryToken]);
 
   const applyCameraPreset = (preset: CameraPreset) => {
     cameraTweenRef.current = {
@@ -681,6 +697,25 @@ export const ThreeSceneStudio: React.FC<ThreeSceneStudioProps> = ({
     >
       {/* Full-bleed WebGL Viewport */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+
+      {webglError && (
+        <div
+          dir="rtl"
+          className="absolute inset-0 z-30 bg-slate-950/95 flex flex-col items-center justify-center text-center p-6 gap-3"
+        >
+          <Orbit className="w-12 h-12 text-amber-300" />
+          <h4 className="font-display font-black text-base text-white">تعذر تشغيل العارض ثلاثي الأبعاد</h4>
+          <p className="text-xs text-slate-300 max-w-md">{webglError}</p>
+          <button
+            type="button"
+            onClick={() => setRetryToken((t) => t + 1)}
+            className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-display font-extrabold text-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>إعادة المحاولة</span>
+          </button>
+        </div>
+      )}
 
       {/* Top Overlay Strip (Solid translucent dark surface, NO backdrop-filter over WebGL) */}
       <div className="pointer-events-none absolute top-3 inset-x-3 flex items-start justify-between gap-2">

@@ -848,7 +848,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
     }
   });
 
-  // 4. Calibrated Decisions API (gemini-decision-1 on v1beta)
+  // 4. Calibrated Decisions API (gemini-decision-2 on v1beta)
   app.post('/api/ai/decisions', async (req, res) => {
     try {
       const { input, items, questions } = (req.body || {}) as {
@@ -881,7 +881,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
         const results = await Promise.all(
           cleanItems.map(async (item) => {
             const resp = await decisionsAi.decisions.create({
-              model: 'gemini-decision-1',
+              model: 'gemini-decision-2',
               input: item.text.trim(),
               // eslint-disable-next-line @typescript-eslint/no-explicit-any
               questions: questions as any,
@@ -896,7 +896,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
             };
           })
         );
-        res.json({ batchResults: results, model: 'gemini-decision-1' });
+        res.json({ batchResults: results, model: 'gemini-decision-2' });
         return;
       }
 
@@ -906,7 +906,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
       }
 
       const result = await decisionsAi.decisions.create({
-        model: 'gemini-decision-1',
+        model: 'gemini-decision-2',
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         input: input as any,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -917,12 +917,12 @@ export function registerAiAndSqlRoutes(app: Express): void {
         answers: result.answers ?? {},
         promptFeedback: result.prompt_feedback,
         usage: result.usage,
-        model: 'gemini-decision-1',
+        model: 'gemini-decision-2',
       });
     } catch (err) {
       const status = getHttpStatusFromError(err);
       res.status(status).json({
-        error: formatGeminiErrorMessage(err, 'تعذر تشغيل محرك القرار والتقييم (gemini-decision-1).'),
+        error: formatGeminiErrorMessage(err, 'تعذر تشغيل محرك القرار والتقييم (gemini-decision-2).'),
       });
     }
   });

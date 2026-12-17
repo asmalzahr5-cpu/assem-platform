@@ -168,7 +168,7 @@
         "content": { "type": "string", "minLength": 1, "maxLength": 2000 },
         "category": { "type": "string", "maxLength": 60 },
         "privacy": { "type": "string", "enum": ["public", "friends", "only_me"] },
-        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mediaType": { "type": "string", "enum": ["image", "video", "pdf"] },
         "mediaUrl": { "type": "string", "maxLength": 650000 },
         "mediaPosterUrl": { "type": "string", "maxLength": 140000 },
         "mediaName": { "type": "string", "maxLength": 180 },
@@ -296,7 +296,7 @@
         "author": { "type": "string", "maxLength": 80 },
         "content": { "type": "string", "maxLength": 2000 },
         "category": { "type": "string", "maxLength": 60 },
-        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mediaType": { "type": "string", "enum": ["image", "video", "pdf"] },
         "mediaUrl": { "type": "string", "maxLength": 650000 },
         "savedAt": { "type": "string", "format": "date-time" }
       },

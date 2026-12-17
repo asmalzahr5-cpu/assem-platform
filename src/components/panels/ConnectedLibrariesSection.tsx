@@ -404,6 +404,7 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
   const [books, setBooks] = useState<ExternalBookSummary[]>([]);
   const booksRef = React.useRef<ExternalBookSummary[]>([]);
   const hubSearchResultsRef = React.useRef<ExternalBookSummary[]>([]);
+  const pendingBulkPullLibRef = React.useRef<ExternalLibraryId | null>(null);
   const [thinkingNote, setThinkingNote] = useState<string | null>(null);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -736,28 +737,42 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
   );
 
   useEffect(() => {
-    if (!activeLibraryId || activeLibraryId === 'assem_originals') return;
+    if (!activeLibraryId) return;
+    if (activeLibraryId === 'assem_originals') {
+      if (pendingBulkPullLibRef.current === 'assem_originals') {
+        pendingBulkPullLibRef.current = null;
+        void handleBulkPull100('assem_originals');
+      }
+      return;
+    }
     let active = true;
     const hydrateOrFetch = async () => {
       if (!serverCategory) {
         const cached = await loadCachedLibraryBooks<ExternalBookSummary>(activeLibraryId);
         if (!active) return;
         if (cached && cached.books.length > 0) {
+          booksRef.current = cached.books;
           setBooks(cached.books);
           setPageNum(cached.lastPage || 1);
           setLocalCategoryFilter('الكل');
           setHasMoreBooks(true);
+          if (pendingBulkPullLibRef.current === activeLibraryId) {
+            pendingBulkPullLibRef.current = null;
+            void fetchCatalog(activeLibraryId, '', '', (cached.lastPage || 1) + 1, true, 125);
+          }
           return;
         }
       }
       setPageNum(1);
-      void fetchCatalog(activeLibraryId, '', serverCategory, 1, false);
+      const wantsBulk = pendingBulkPullLibRef.current === activeLibraryId;
+      if (wantsBulk) pendingBulkPullLibRef.current = null;
+      await fetchCatalog(activeLibraryId, '', serverCategory, 1, false, wantsBulk ? 125 : undefined);
     };
     void hydrateOrFetch();
     return () => {
       active = false;
     };
-  }, [activeLibraryId, serverCategory, fetchCatalog]);
+  }, [activeLibraryId, serverCategory, fetchCatalog, handleBulkPull100]);
 
   const displayedOriginalNovels = useMemo(() => {
     if (activeLibraryId !== 'assem_originals') return [];
@@ -1546,10 +1561,8 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
+                        pendingBulkPullLibRef.current = lib.id;
                         handleOpenLibraryClick(lib.id);
-                        setTimeout(() => {
-                          void handleBulkPull100(lib.id);
-                        }, 180);
                       }}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-400/20 border border-amber-300/60 hover:bg-amber-400/35 text-amber-100 text-[11px] font-black cursor-pointer"
                       title="سحب أكثر من 100 رواية وكتاب دفعة واحدة"

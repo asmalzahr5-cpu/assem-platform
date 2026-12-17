@@ -274,12 +274,10 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
   }, [registeredUsers, activeQuery]);
 
   const pushEntry = (entry: HistoryEntry) => {
-    setHistory((prev) => {
-      const sliced = prev.slice(0, historyIndex + 1);
-      const next = [...sliced, entry];
-      setHistoryIndex(next.length - 1);
-      return next;
-    });
+    const sliced = history.slice(0, historyIndex + 1);
+    const next = [...sliced, entry];
+    setHistory(next);
+    setHistoryIndex(next.length - 1);
   };
 
   const runSearch = async (rawQuery: string, pushToHistory = true) => {
@@ -290,19 +288,18 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
     setActiveQuery(q);
     setAddressInput(q);
     setFailedImages(new Set());
-    if (/رواي|قصص|كتب|وريث|العنقاء|رمح/.test(q)) {
-      setActiveTab('novels');
-    } else if (/صور|خلفية|صورة/.test(q)) {
-      setActiveTab('images');
-    } else if (/فيديو|مقطع|فيلم/.test(q)) {
-      setActiveTab('videos');
-    } else if (/منشور|تغريد|مجتمع|حالة/.test(q)) {
-      setActiveTab('community');
-    } else if (/مستخدم|عضو|كاتب|مؤلف/.test(q)) {
-      setActiveTab('users');
-    } else {
-      setActiveTab('all');
-    }
+    const targetTab: SearchTab = /رواي|قصص|كتب|وريث|العنقاء|رمح/.test(q)
+      ? 'novels'
+      : /صور|خلفية|صورة/.test(q)
+      ? 'images'
+      : /فيديو|مقطع|فيلم/.test(q)
+      ? 'videos'
+      : /منشور|تغريد|مجتمع|حالة/.test(q)
+      ? 'community'
+      : /مستخدم|عضو|كاتب|مؤلف/.test(q)
+      ? 'users'
+      : 'all';
+    setActiveTab(targetTab);
 
     if (pushToHistory) {
       pushEntry({ kind: 'search', query: q });
@@ -341,7 +338,7 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
         const rec: BrowserSearchRecord = {
           id: `rec-${Date.now()}`,
           query: q,
-          category: activeTab,
+          category: targetTab,
           timestampMs: Date.now(),
           pinned: false,
           resultCount: totalHits,
