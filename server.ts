@@ -361,11 +361,11 @@ async function resolveLiveArabicKnowledge(
     };
   }
 
-  // 2. Greetings
-  if (/^(مرحبا|اهلا|أهلا|السلام عليكم|صباح الخير|مساء الخير|هلا|كيف حالك|كيفك)[!؟.\s]*$/.test(q)) {
+  // 2. Greetings & conversational openers
+  if (/^(ال+و+|ألو+|مرحبا+|مرحباً|اهلا+|أهلا+|السلام عليكم|هلا+|سلام|صباح الخير|مساء الخير|كيف حالك|كيفك|تسمعني|موجود|شكرا+|شكراً|تمام|يسعد مساك|hello|hi|hey|alo)[!؟.\s]*$/i.test(q)) {
     return {
       reply:
-        'وعليكم السلام وأهلاً بك في منصة عاصم! أنا «ذكاء عاصم»، جاهز تماماً للإجابة على أي سؤال علمي أو تاريخي أو برمجي أو أدبي بدقة ومصادر موثقة. ما السؤال الذي تود طرحه الآن؟',
+        'أهلاً بك في منصة عاصم! أنا «ذكاء عاصم»، أسمعك بوضوح وجاهز تماماً للإجابة على أي سؤال علمي أو تاريخي أو برمجي أو أدبي بدقة ومصادر موثقة. ما السؤال الذي تود طرحه الآن؟',
       sources: [],
     };
   }
@@ -392,12 +392,13 @@ async function resolveLiveArabicKnowledge(
     return { reply: mathAns, sources: [] };
   }
 
-  // 5. Real Live Encyclopedia + Web Lookup (Arabic Wikipedia + DuckDuckGo + English Wikipedia)
+  // 5. Real Live Encyclopedia + Web Lookup in Parallel (Arabic Wikipedia + DuckDuckGo + English Wikipedia)
   const coreTopic = extractTopicKeywords(clean) || clean;
-  const [wikiArMain, wikiArRaw, ddgHit] = await Promise.all([
+  const [wikiArMain, wikiArRaw, ddgHit, wikiEn] = await Promise.all([
     fetchWikipediaIntroSummary('ar', coreTopic),
     coreTopic !== clean ? fetchWikipediaIntroSummary('ar', clean) : Promise.resolve(null),
     fetchDuckDuckGoFact(coreTopic),
+    fetchWikipediaIntroSummary('en', coreTopic),
   ]);
 
   const bestAr = wikiArMain || wikiArRaw;
@@ -422,7 +423,6 @@ async function resolveLiveArabicKnowledge(
     };
   }
 
-  const wikiEn = await fetchWikipediaIntroSummary('en', coreTopic);
   if (wikiEn) {
     sources.push({ title: `${wikiEn.title} (Wikipedia)`, url: wikiEn.url });
     return {
@@ -432,7 +432,7 @@ async function resolveLiveArabicKnowledge(
   }
 
   return {
-    reply: `لم أتمكن من العثور على مقالة مباشرة مطابقة تماماً لعبارة «${coreTopic}». جرّب صياغة سؤالك باسم الموضوع المباشر (مثلاً: «الذكاء الاصطناعي»، «تاريخ اليمن»، «الفيزياء الكمية») وسأعرض لك المعلومات الحقيقية الدقيقة ومصادرها فوراً.`,
+    reply: `لم أتمكن من العثور على مقالة مباشرة مطابقة تماماً لعبارة «${coreTopic}». جرّب صياغة سؤالك بشكل أوضح وسأعرض لك المعلومات الحقيقية الدقيقة ومصادرها فوراً.`,
     sources: [],
   };
 }
@@ -763,10 +763,191 @@ async function searchNasaVideos(q: string) {
   }
 }
 
+async function searchArchiveVideos(q: string) {
+  try {
+    const cleanQ = q.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
+    if (!cleanQ) return [];
+    const searchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+      `${cleanQ} AND mediatype:(movies)`
+    )}&fl[]=identifier,title&rows=5&output=json`;
+    const r = await fetch(searchUrl, {
+      headers: { 'User-Agent': BROWSER_USER_AGENT },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!r.ok) return [];
+    const data = (await r.json()) as {
+      response?: { docs?: Array<{ identifier?: string; title?: string }> };
+    };
+    const docs = (data.response?.docs ?? []).slice(0, 4);
+    const resolved = await Promise.all(
+      docs.map(async (doc) => {
+        if (!doc.identifier) return null;
+        try {
+          const mr = await fetch(
+            `https://archive.org/metadata/${encodeURIComponent(doc.identifier)}/files`,
+            { headers: { 'User-Agent': BROWSER_USER_AGENT }, signal: AbortSignal.timeout(3500) }
+          );
+          if (!mr.ok) return null;
+          const mData = (await mr.json()) as {
+            result?: Array<{ name?: string; size?: string | number }>;
+          };
+          const mp4Files = (mData.result ?? []).filter((f) =>
+            /\.mp4$/i.test(f.name || '')
+          );
+          const bestFile =
+            mp4Files.find((f) => Number(f.size || 0) > 100000 && Number(f.size || 0) < 45000000) ||
+            mp4Files[0];
+          if (!bestFile?.name) return null;
+          return {
+            title: doc.title || doc.identifier,
+            streamUrl: `https://archive.org/download/${encodeURIComponent(
+              doc.identifier
+            )}/${bestFile.name.split('/').map(encodeURIComponent).join('/')}`,
+            posterUrl: `https://archive.org/services/img/${encodeURIComponent(doc.identifier)}`,
+            mime: 'video/mp4',
+            source: 'Archive.org Video',
+          };
+        } catch {
+          return null;
+        }
+      })
+    );
+    return resolved.filter((x): x is NonNullable<typeof x> => Boolean(x));
+  } catch {
+    return [];
+  }
+}
+
+async function searchBingWeb(q: string) {
+  try {
+    const r = await fetch(
+      `https://www.bing.com/search?q=${encodeURIComponent(q)}&format=rss`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        },
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (!r.ok) return [];
+    const xml = await r.text();
+    const out: Array<{
+      title: string;
+      url: string;
+      domain: string;
+      snippet?: string;
+      source: string;
+    }> = [];
+    const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = itemRegex.exec(xml)) !== null && out.length < 8) {
+      const block = m[1];
+      const titleM = block.match(/<title>([\s\S]*?)<\/title>/i);
+      const linkM = block.match(/<link>([\s\S]*?)<\/link>/i);
+      const descM = block.match(/<description>([\s\S]*?)<\/description>/i);
+      const title = titleM ? decodeHtmlEntities(titleM[1].replace(/<!\[CDATA\[|\]\]>/g, '')) : '';
+      const url = linkM ? decodeHtmlEntities(linkM[1].replace(/<!\[CDATA\[|\]\]>/g, '')) : '';
+      const snippet = descM ? decodeHtmlEntities(descM[1].replace(/<!\[CDATA\[|\]\]>/g, '')) : '';
+      if (!url || !/^https?:\/\//i.test(url)) continue;
+      let domain = 'bing.com';
+      try {
+        domain = new URL(url).hostname.replace(/^www\./, '');
+      } catch {}
+      out.push({
+        title: title || domain,
+        url,
+        domain,
+        snippet,
+        source: 'Bing Web',
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function searchCrossrefScholar(q: string) {
+  try {
+    const r = await fetch(
+      `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=4`,
+      { headers: { 'User-Agent': BROWSER_USER_AGENT }, signal: AbortSignal.timeout(4000) }
+    );
+    if (!r.ok) return [];
+    const data = (await r.json()) as {
+      message?: {
+        items?: Array<{
+          title?: string[];
+          URL?: string;
+          DOI?: string;
+          author?: Array<{ given?: string; family?: string }>;
+          'container-title'?: string[];
+        }>;
+      };
+    };
+    return (data.message?.items ?? [])
+      .map((it) => {
+        const title = it.title?.[0];
+        const url = it.URL || (it.DOI ? `https://doi.org/${it.DOI}` : '');
+        if (!title || !url) return null;
+        const auth = (it.author ?? [])
+          .slice(0, 2)
+          .map((a) => [a.given, a.family].filter(Boolean).join(' '))
+          .filter(Boolean)
+          .join('، ');
+        const journal = it['container-title']?.[0] || 'بحث علمي';
+        return {
+          title,
+          url,
+          domain: 'doi.org',
+          snippet: [auth, journal].filter(Boolean).join(' — '),
+          source: 'أبحاث علمية (Scholar)',
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  } catch {
+    return [];
+  }
+}
+
+async function searchOpenLibraryWeb(q: string) {
+  try {
+    const r = await fetch(
+      `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=4`,
+      { headers: { 'User-Agent': BROWSER_USER_AGENT }, signal: AbortSignal.timeout(4000) }
+    );
+    if (!r.ok) return [];
+    const data = (await r.json()) as {
+      docs?: Array<{ key?: string; title?: string; author_name?: string[]; first_publish_year?: number }>;
+    };
+    return (data.docs ?? [])
+      .map((d) => {
+        if (!d.key || !d.title) return null;
+        return {
+          title: d.title,
+          url: `https://openlibrary.org${d.key}`,
+          domain: 'openlibrary.org',
+          snippet: [
+            d.author_name?.slice(0, 2).join('، '),
+            d.first_publish_year ? `سنة النشر: ${d.first_publish_year}` : '',
+          ]
+            .filter(Boolean)
+            .join(' • '),
+          source: 'OpenLibrary',
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x));
+  } catch {
+    return [];
+  }
+}
+
 async function searchWebVideosCombined(q: string) {
-  const [wikiVids, nasaVids] = await Promise.all([
-    searchWikimediaVideos(q),
+  const [archiveVids, nasaVids, wikiVids] = await Promise.all([
+    searchArchiveVideos(q),
     searchNasaVideos(q),
+    searchWikimediaVideos(q),
   ]);
   const seen = new Set<string>();
   const out: Array<{
@@ -776,13 +957,13 @@ async function searchWebVideosCombined(q: string) {
     mime: string;
     source: string;
   }> = [];
-  for (const v of [...nasaVids, ...wikiVids]) {
+  for (const v of [...archiveVids, ...nasaVids, ...wikiVids]) {
     if (v.streamUrl && !seen.has(v.streamUrl)) {
       seen.add(v.streamUrl);
       out.push(v);
     }
   }
-  return out.slice(0, 6);
+  return out.slice(0, 12);
 }
 
 async function startServer() {
@@ -820,12 +1001,12 @@ async function startServer() {
         return;
       }
 
-      // Fast deterministic & exact handling for identity, math, date/time
+      // Fast deterministic & exact handling for identity, greetings, math, date/time
       if (!imageBase64) {
         const lower = cleanMsg.toLowerCase();
         if (
           isCreatorIdentityQuery(cleanMsg) ||
-          /^(مرحبا|اهلا|أهلا|السلام عليكم|صباح الخير|مساء الخير|هلا|كيف حالك|كيفك)[!؟.\s]*$/.test(lower) ||
+          /^(ال+و+|ألو+|مرحبا+|مرحباً|اهلا+|أهلا+|السلام عليكم|هلا+|سلام|صباح الخير|مساء الخير|كيف حالك|كيفك|تسمعني|موجود|شكرا+|شكراً|تمام|يسعد مساك|hello|hi|hey|alo)[!؟.\s]*$/i.test(lower) ||
           /كم الساعة|الوقت الان|التاريخ اليوم|اليوم كم/.test(lower) ||
           evaluateSimpleMathExpression(cleanMsg)
         ) {
@@ -835,7 +1016,7 @@ async function startServer() {
         }
       }
 
-      // Run Gemini & Live Encyclopedia/Web lookup in parallel so accurate verified facts are always ready fast
+      // Run Gemini & Live Encyclopedia/Web lookup in parallel with a 3.2s cap so grounding never stalls Gemini
       const liveKnowledgePromise = resolveLiveArabicKnowledge(cleanMsg, Boolean(imageBase64));
 
       const ai = getGeminiClient();
@@ -873,10 +1054,13 @@ async function startServer() {
       const contents = [...recentHistory, { role: 'user', parts: currentParts }];
 
       const allowSearch = useSearch && !imageBase64 && !isCreatorIdentityQuery(cleanMsg);
-      const liveFallback = await liveKnowledgePromise;
+      const liveFallback = await Promise.race([
+        liveKnowledgePromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3200)),
+      ]);
 
       const groundedInstruction =
-        allowSearch && liveFallback.sources.length > 0
+        allowSearch && liveFallback && liveFallback.sources.length > 0
           ? `${ASSEM_AI_SYSTEM_PROMPT}\n\nمعلومات مرجعية من الويب والموسوعة حول السؤال:\n${liveFallback.reply.slice(
               0,
               1500
@@ -893,17 +1077,19 @@ async function startServer() {
           },
         });
       } catch {
+        const resolvedFb = liveFallback ?? (await liveKnowledgePromise);
         res.json({
-          reply: liveFallback.reply,
-          sources: liveFallback.sources,
+          reply: resolvedFb.reply,
+          sources: resolvedFb.sources,
         });
         return;
       }
 
       const aiText = response?.text?.trim();
+      const resolvedFb = liveFallback ?? (aiText ? null : await liveKnowledgePromise);
       res.json({
-        reply: aiText || liveFallback.reply,
-        sources: liveFallback.sources,
+        reply: aiText || resolvedFb?.reply || 'أهلاً بك! كيف يمكنني مساعدتك الآن؟',
+        sources: resolvedFb?.sources ?? [],
       });
     } catch {
       const fallback = await resolveLiveArabicKnowledge(
@@ -1002,10 +1188,13 @@ async function startServer() {
     }
   });
 
-  // 3. Real Working Web Browser Search Endpoint («متصفح عاصم 𝓐» — Web + Images + Videos)
+  // 3. Real Working Multi-Engine Web Browser Search Endpoint («متصفح عاصم 𝓐» — Web + Images + Videos)
   app.post('/api/browser/search', async (req, res) => {
     try {
-      const { query = '' } = (req.body || {}) as { query?: string };
+      const { query = '', engine = 'all' } = (req.body || {}) as {
+        query?: string;
+        engine?: string;
+      };
       const q = String(query || '').trim();
       if (!q) {
         res.status(400).json({ error: 'أدخل كلمة البحث أو رابط الموقع' });
@@ -1014,122 +1203,133 @@ async function startServer() {
 
       const ai = getGeminiClient();
 
-      const [wikiAr, wikiEn, duckDuckGoResults, rawImages, rawVideos] =
-        await Promise.all([
-          (async () => {
-            try {
-              const url = `https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-                q
-              )}&srlimit=6&utf8=1&format=json`;
-              const r = await fetch(url, {
-                headers: { 'User-Agent': BROWSER_USER_AGENT },
-                signal: AbortSignal.timeout(5000),
+      const [
+        wikiAr,
+        wikiEn,
+        duckDuckGoResults,
+        bingResults,
+        scholarResults,
+        openLibraryResults,
+        rawImages,
+        rawVideos,
+      ] = await Promise.all([
+        (async () => {
+          try {
+            const url = `https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+              q
+            )}&srlimit=6&utf8=1&format=json`;
+            const r = await fetch(url, {
+              headers: { 'User-Agent': BROWSER_USER_AGENT },
+              signal: AbortSignal.timeout(4500),
+            });
+            if (!r.ok) return [];
+            const data = (await r.json()) as {
+              query?: { search?: Array<{ pageid: number; title: string; snippet: string }> };
+            };
+            return (data.query?.search ?? []).map((item) => ({
+              title: item.title,
+              url: `https://ar.wikipedia.org/wiki/${encodeURIComponent(
+                item.title.replace(/ /g, '_')
+              )}`,
+              domain: 'ar.wikipedia.org',
+              snippet: stripTags(item.snippet),
+              source: 'ويكيبيديا العربية',
+            }));
+          } catch {
+            return [];
+          }
+        })(),
+        (async () => {
+          try {
+            const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+              q
+            )}&srlimit=4&utf8=1&format=json`;
+            const r = await fetch(url, {
+              headers: { 'User-Agent': BROWSER_USER_AGENT },
+              signal: AbortSignal.timeout(4500),
+            });
+            if (!r.ok) return [];
+            const data = (await r.json()) as {
+              query?: { search?: Array<{ pageid: number; title: string; snippet: string }> };
+            };
+            return (data.query?.search ?? []).map((item) => ({
+              title: item.title,
+              url: `https://en.wikipedia.org/wiki/${encodeURIComponent(
+                item.title.replace(/ /g, '_')
+              )}`,
+              domain: 'en.wikipedia.org',
+              snippet: stripTags(item.snippet),
+              source: 'Wikipedia',
+            }));
+          } catch {
+            return [];
+          }
+        })(),
+        (async () => {
+          try {
+            const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(
+              q
+            )}&format=json&no_html=1&skip_disambig=1`;
+            const r = await fetch(ddgUrl, {
+              headers: { 'User-Agent': BROWSER_USER_AGENT },
+              signal: AbortSignal.timeout(4000),
+            });
+            if (!r.ok) return [];
+            const data = (await r.json()) as {
+              Abstract?: string;
+              AbstractSource?: string;
+              AbstractURL?: string;
+              Heading?: string;
+              RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+            };
+            const items: Array<{
+              title: string;
+              url: string;
+              domain: string;
+              snippet?: string;
+              source: string;
+            }> = [];
+            if (data.Abstract && data.AbstractURL) {
+              let domain = 'duckduckgo.com';
+              try {
+                domain = new URL(data.AbstractURL).hostname.replace(/^www\./, '');
+              } catch {}
+              items.push({
+                title: data.Heading || q,
+                url: data.AbstractURL,
+                domain,
+                snippet: data.Abstract,
+                source: data.AbstractSource || 'DuckDuckGo',
               });
-              if (!r.ok) return [];
-              const data = (await r.json()) as {
-                query?: { search?: Array<{ pageid: number; title: string; snippet: string }> };
-              };
-              return (data.query?.search ?? []).map((item) => ({
-                title: item.title,
-                url: `https://ar.wikipedia.org/wiki/${encodeURIComponent(
-                  item.title.replace(/ /g, '_')
-                )}`,
-                domain: 'ar.wikipedia.org',
-                snippet: stripTags(item.snippet),
-                source: 'ويكيبيديا العربية',
-              }));
-            } catch {
-              return [];
             }
-          })(),
-          (async () => {
-            try {
-              const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-                q
-              )}&srlimit=4&utf8=1&format=json`;
-              const r = await fetch(url, {
-                headers: { 'User-Agent': BROWSER_USER_AGENT },
-                signal: AbortSignal.timeout(5000),
-              });
-              if (!r.ok) return [];
-              const data = (await r.json()) as {
-                query?: { search?: Array<{ pageid: number; title: string; snippet: string }> };
-              };
-              return (data.query?.search ?? []).map((item) => ({
-                title: item.title,
-                url: `https://en.wikipedia.org/wiki/${encodeURIComponent(
-                  item.title.replace(/ /g, '_')
-                )}`,
-                domain: 'en.wikipedia.org',
-                snippet: stripTags(item.snippet),
-                source: 'Wikipedia',
-              }));
-            } catch {
-              return [];
-            }
-          })(),
-          (async () => {
-            try {
-              const ddgUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(
-                q
-              )}&format=json&no_html=1&skip_disambig=1`;
-              const r = await fetch(ddgUrl, {
-                headers: { 'User-Agent': BROWSER_USER_AGENT },
-                signal: AbortSignal.timeout(4500),
-              });
-              if (!r.ok) return [];
-              const data = (await r.json()) as {
-                Abstract?: string;
-                AbstractSource?: string;
-                AbstractURL?: string;
-                Heading?: string;
-                RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
-              };
-              const items: Array<{
-                title: string;
-                url: string;
-                domain: string;
-                snippet?: string;
-                source: string;
-              }> = [];
-              if (data.Abstract && data.AbstractURL) {
-                let domain = 'duckduckgo.com';
-                try {
-                  domain = new URL(data.AbstractURL).hostname.replace(/^www\./, '');
-                } catch {}
-                items.push({
-                  title: data.Heading || q,
-                  url: data.AbstractURL,
-                  domain,
-                  snippet: data.Abstract,
-                  source: data.AbstractSource || 'المعرفة الحية العالمية',
-                });
-              }
-              if (Array.isArray(data.RelatedTopics)) {
-                for (const top of data.RelatedTopics.slice(0, 4)) {
-                  if (top.Text && top.FirstURL) {
-                    let domain = 'duckduckgo.com';
-                    try {
-                      domain = new URL(top.FirstURL).hostname.replace(/^www\./, '');
-                    } catch {}
-                    items.push({
-                      title: top.Text.slice(0, 70),
-                      url: top.FirstURL,
-                      domain,
-                      snippet: top.Text,
-                      source: 'مواضيع ذات صلة',
-                    });
-                  }
+            if (Array.isArray(data.RelatedTopics)) {
+              for (const top of data.RelatedTopics.slice(0, 4)) {
+                if (top.Text && top.FirstURL) {
+                  let domain = 'duckduckgo.com';
+                  try {
+                    domain = new URL(top.FirstURL).hostname.replace(/^www\./, '');
+                  } catch {}
+                  items.push({
+                    title: top.Text.slice(0, 70),
+                    url: top.FirstURL,
+                    domain,
+                    snippet: top.Text,
+                    source: 'DuckDuckGo',
+                  });
                 }
               }
-              return items;
-            } catch {
-              return [];
             }
-          })(),
-          searchWebImagesCombined(q),
-          searchWebVideosCombined(q),
-        ]);
+            return items;
+          } catch {
+            return [];
+          }
+        })(),
+        searchBingWeb(q),
+        searchCrossrefScholar(q),
+        searchOpenLibraryWeb(q),
+        searchWebImagesCombined(q),
+        searchWebVideosCombined(q),
+      ]);
 
       const mediaFallbackTerm =
         /رواي|قصص|كتب|فانتازيا|عنقاء/.test(q)
@@ -1138,12 +1338,25 @@ async function startServer() {
           ? 'space nebula galaxy'
           : /طبيعة|بحر|غابة|جبال/.test(q)
           ? 'nature landscape mountains'
-          : 'astronomy library art';
+          : 'science nature documentary';
 
       const [images, videos] = await Promise.all([
         rawImages.length > 0 ? Promise.resolve(rawImages) : searchWebImagesCombined(mediaFallbackTerm),
         rawVideos.length > 0 ? Promise.resolve(rawVideos) : searchWebVideosCombined(mediaFallbackTerm),
       ]);
+
+      const prioritizedRaw =
+        engine === 'bing'
+          ? [...bingResults, ...wikiAr, ...duckDuckGoResults, ...scholarResults, ...openLibraryResults, ...wikiEn]
+          : engine === 'scholar'
+          ? [...scholarResults, ...wikiAr, ...wikiEn, ...openLibraryResults, ...bingResults, ...duckDuckGoResults]
+          : engine === 'archive'
+          ? [...openLibraryResults, ...bingResults, ...wikiAr, ...scholarResults, ...duckDuckGoResults, ...wikiEn]
+          : engine === 'wikipedia'
+          ? [...wikiAr, ...wikiEn, ...duckDuckGoResults, ...bingResults]
+          : engine === 'duckduckgo'
+          ? [...duckDuckGoResults, ...bingResults, ...wikiAr, ...wikiEn, ...openLibraryResults]
+          : [...bingResults, ...wikiAr, ...duckDuckGoResults, ...scholarResults, ...openLibraryResults, ...wikiEn];
 
       const mergedLinks: Array<{
         title: string;
@@ -1154,7 +1367,7 @@ async function startServer() {
       }> = [];
       const seen = new Set<string>();
 
-      for (const item of [...wikiAr, ...duckDuckGoResults, ...wikiEn]) {
+      for (const item of prioritizedRaw) {
         if (!seen.has(item.url)) {
           seen.add(item.url);
           mergedLinks.push(item);
@@ -1192,8 +1405,9 @@ async function startServer() {
 
       res.json({
         query: q,
+        engine,
         summary: finalSummary,
-        results: mergedLinks,
+        results: mergedLinks.slice(0, 24),
         images,
         videos,
       });
@@ -1466,9 +1680,19 @@ async function startServer() {
     }
   });
 
-  // 7. Safe Allowlisted Media Proxy (Images/Videos for CORS-free Download & Attachment)
-  app.get('/api/media/proxy', async (req, res) => {
+  // 7. Safe Allowlisted Media Proxy & Direct Attachment Downloader (/api/media/proxy & /api/media/download)
+  async function handleMediaStreamRequest(
+    req: express.Request,
+    res: express.Response,
+    forceDownload: boolean
+  ) {
     const rawUrl = String(req.query.url || '').trim();
+    const rawTitle = String(req.query.title || 'assem-media').trim();
+    const isDownload =
+      forceDownload || req.query.download === '1' || req.query.download === 'true';
+    const rangeHeader =
+      !isDownload && typeof req.headers.range === 'string' ? req.headers.range : undefined;
+
     if (!rawUrl || isBlockedPrivateUrl(rawUrl)) {
       res.status(400).json({ error: 'رابط الوسائط غير صالح' });
       return;
@@ -1492,7 +1716,8 @@ async function startServer() {
       host === 'images-api.nasa.gov' ||
       host === 'commondatastorage.googleapis.com' ||
       host === 'foulabook.com' ||
-      host === 'www.foulabook.com';
+      host === 'www.foulabook.com' ||
+      host === 'downloads.hindawi.org';
 
     if (!isAllowedMediaHost) {
       res.status(403).json({ error: 'المصدر غير مدرج ضمن خوادم الوسائط المسموحة' });
@@ -1500,12 +1725,19 @@ async function startServer() {
     }
 
     try {
+      const upstreamHeaders: Record<string, string> = {
+        'User-Agent': BROWSER_USER_AGENT,
+      };
+      if (rangeHeader) {
+        upstreamHeaders.Range = rangeHeader;
+      }
+
       const upstream = await fetch(rawUrl, {
-        headers: { 'User-Agent': BROWSER_USER_AGENT },
+        headers: upstreamHeaders,
         redirect: 'follow',
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(90000),
       });
-      if (!upstream.ok || !upstream.body) {
+      if ((!upstream.ok && upstream.status !== 206) || !upstream.body) {
         res.status(upstream.status || 502).json({ error: 'تعذر جلب الملف من المصدر' });
         return;
       }
@@ -1513,11 +1745,46 @@ async function startServer() {
         res.status(403).json({ error: 'تم حظر التوجيه إلى عنوان داخلي' });
         return;
       }
+
       const ct = upstream.headers.get('content-type') || 'application/octet-stream';
       const cl = upstream.headers.get('content-length');
+      const contentRange = upstream.headers.get('content-range');
+      const acceptRanges = upstream.headers.get('accept-ranges') || 'bytes';
+
+      if (upstream.status === 206 && contentRange) {
+        res.status(206);
+        res.setHeader('Content-Range', contentRange);
+      }
+      res.setHeader('Accept-Ranges', acceptRanges);
       res.setHeader('Content-Type', ct);
       if (cl) res.setHeader('Content-Length', cl);
       res.setHeader('Cache-Control', 'public, max-age=3600');
+
+      if (isDownload) {
+        const extMatch = (parsed.pathname || '').match(/\.(mp4|webm|mov|mkv|ogg|mp3|jpg|jpeg|png|webp)$/i);
+        const inferredExt =
+          extMatch?.[1]?.toLowerCase() ||
+          (ct.includes('webm')
+            ? 'webm'
+            : ct.includes('video')
+            ? 'mp4'
+            : ct.includes('png')
+            ? 'png'
+            : ct.includes('webp')
+            ? 'webp'
+            : ct.includes('image')
+            ? 'jpg'
+            : 'mp4');
+        const safeBase =
+          rawTitle.replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 80) || 'assem-video';
+        const fullName = safeBase.toLowerCase().endsWith(`.${inferredExt}`)
+          ? safeBase
+          : `${safeBase}.${inferredExt}`;
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="assem-media.${inferredExt}"; filename*=UTF-8''${encodeURIComponent(fullName)}`
+        );
+      }
 
       const reader = upstream.body.getReader();
       req.on('close', () => {
@@ -1538,7 +1805,10 @@ async function startServer() {
         res.end();
       }
     }
-  });
+  }
+
+  app.get('/api/media/proxy', (req, res) => void handleMediaStreamRequest(req, res, false));
+  app.get('/api/media/download', (req, res) => void handleMediaStreamRequest(req, res, true));
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

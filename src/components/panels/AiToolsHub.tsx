@@ -335,11 +335,24 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
     setChatImage(null);
     setChatLoading(true);
     try {
-      const res = await fetch('/api/ai/chatbot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(22000),
-        body: JSON.stringify({
+      const fetchJsonWithTimeout = async (url: string, payload: Record<string, unknown>, ms: number) => {
+        const ctrl = new AbortController();
+        const timer = window.setTimeout(() => ctrl.abort(), ms);
+        try {
+          return await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify(payload),
+          });
+        } finally {
+          window.clearTimeout(timer);
+        }
+      };
+
+      const res = await fetchJsonWithTimeout(
+        '/api/ai/chatbot',
+        {
           message: userMsg.text,
           history: nextHistory,
           model: chatModel,
@@ -348,8 +361,9 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
           useSearch: chatUseSearch,
           imageBase64: attached?.dataUrl,
           imageMimeType: attached?.mime,
-        }),
-      });
+        },
+        30000
+      );
       const data = (await res.json()) as {
         reply?: string;
         sources?: Array<{ title: string; url: string }>;
@@ -357,6 +371,34 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
         error?: string;
       };
       if (!res.ok) {
+        // Automatic fallback to /api/ai/chat if primary chatbot route returns an error
+        const backup = await fetchJsonWithTimeout(
+          '/api/ai/chat',
+          {
+            message: userMsg.text,
+            history: nextHistory,
+            useSearch: chatUseSearch,
+            imageBase64: attached?.dataUrl,
+            imageMimeType: attached?.mime,
+          },
+          24000
+        );
+        if (backup.ok) {
+          const bData = (await backup.json()) as {
+            reply?: string;
+            sources?: Array<{ title: string; url: string }>;
+          };
+          setChatMessages((prev) => [
+            ...prev,
+            {
+              id: `m-${Date.now()}`,
+              role: 'model',
+              text: bData.reply || 'لم يرجع النموذج نصاً.',
+              sources: bData.sources,
+            },
+          ]);
+          return;
+        }
         setChatMessages((prev) => [
           ...prev,
           { id: `e-${Date.now()}`, role: 'model', text: data.error || 'تعذر الحصول على إجابة.' },
@@ -374,7 +416,56 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
         ]);
       }
     } catch {
-      onToast('تعذر الاتصال بخادم المحادثة.');
+      // Try /api/ai/chat backup before reporting connection error
+      let recovered = false;
+      try {
+        const ctrl = new AbortController();
+        const timer = window.setTimeout(() => ctrl.abort(), 18000);
+        const backup = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            message: userMsg.text,
+            history: nextHistory,
+            useSearch: false,
+            imageBase64: attached?.dataUrl,
+            imageMimeType: attached?.mime,
+          }),
+        });
+        window.clearTimeout(timer);
+        if (backup.ok) {
+          const bData = (await backup.json()) as {
+            reply?: string;
+            sources?: Array<{ title: string; url: string }>;
+          };
+          if (bData.reply?.trim()) {
+            setChatMessages((prev) => [
+              ...prev,
+              {
+                id: `m-b-${Date.now()}`,
+                role: 'model',
+                text: bData.reply!.trim(),
+                sources: bData.sources,
+              },
+            ]);
+            recovered = true;
+          }
+        }
+      } catch {
+        // ignore backup error
+      }
+      if (!recovered) {
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: `e-${Date.now()}`,
+            role: 'model',
+            text: 'تعذر الوصول إلى خادم المحادثة حالياً. يرجى المحاولة مرة أخرى بعد لحظة.',
+          },
+        ]);
+        onToast('تعذر الاتصال بخادم المحادثة.');
+      }
     } finally {
       setChatLoading(false);
     }

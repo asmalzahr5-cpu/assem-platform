@@ -519,9 +519,31 @@ export function registerAiAndSqlRoutes(app: Express): void {
       // Always execute on fast, verified free-tier engine so calls never time out
       const executionModel = 'gemini-3.5-flash-lite';
 
+      const isCasualGreeting =
+        /^(ال+و+|ألو+|مرحبا+|مرحباً|اهلا+|أهلا+|السلام عليكم|هلا+|سلام|صباح الخير|مساء الخير|كيف حالك|كيفك|تسمعني|موجود|شكرا+|شكراً|تمام|يسعد مساك|hello|hi|hey|alo)[!؟.\s]*$/i.test(
+          cleanMsg
+        );
+
+      if (isCasualGreeting && !imageBase64) {
+        res.json({
+          reply:
+            'أهلاً بك! أنا «ذكاء عاصم»، متواجد ومستعد لمساعدتك الآن. تفضل بطرح سؤالك أو الموضوع الذي تبحث عنه وسأجيبك بدقة ووضوح!',
+          sources: [],
+          thoughts: [],
+          model: executionModel,
+        });
+        return;
+      }
+
       const groundingPromise =
-        useSearch && !imageBase64 && cleanMsg.length >= 2
-          ? gatherLiveGrounding(cleanMsg)
+        useSearch && !imageBase64 && cleanMsg.trim().length >= 3
+          ? Promise.race([
+              gatherLiveGrounding(cleanMsg),
+              new Promise<{ contextText: string; sources: Array<{ title: string; url: string }> }>(
+                (resolve) =>
+                  setTimeout(() => resolve({ contextText: '', sources: [] }), 3000)
+              ),
+            ])
           : Promise.resolve({ contextText: '', sources: [] });
 
       const inputTurns: Array<Record<string, unknown>> = [];
@@ -588,7 +610,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
             store: false,
           }),
           new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Chatbot timeout')), 14000)
+            setTimeout(() => reject(new Error('Chatbot timeout')), 9500)
           ),
         ]);
 
@@ -619,7 +641,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
             config: { systemInstruction: finalSysPrompt, temperature: 0.45 },
           }),
           new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Chatbot fallback timeout')), 12000)
+            setTimeout(() => reject(new Error('Chatbot fallback timeout')), 9500)
           ),
         ]);
         reply = gen.text?.trim() || '';

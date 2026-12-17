@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
   Bookmark,
@@ -18,6 +19,7 @@ import {
   Layout,
   Loader2,
   Lock,
+  Maximize2,
   MessageCircle,
   MessageSquare,
   Move,
@@ -99,6 +101,111 @@ interface AssemBrowserPanelProps {
   onCloseFloatingWindow?: () => void;
 }
 
+type SearchEngineId =
+  | 'all'
+  | 'google'
+  | 'bing'
+  | 'duckduckgo'
+  | 'brave'
+  | 'yahoo'
+  | 'yandex'
+  | 'youtube'
+  | 'wikipedia'
+  | 'archive'
+  | 'scholar'
+  | 'baidu'
+  | 'ecosia'
+  | 'startpage';
+
+interface SearchEngineOption {
+  id: SearchEngineId;
+  name: string;
+  badge: string;
+  externalSearchUrl?: (q: string) => string;
+}
+
+const BROWSER_SEARCH_ENGINES: SearchEngineOption[] = [
+  { id: 'all', name: 'محرك عاصم الشامل', badge: 'الكل' },
+  {
+    id: 'google',
+    name: 'Google',
+    badge: 'بحث عالمي',
+    externalSearchUrl: (q) => `https://www.google.com/search?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'bing',
+    name: 'Bing',
+    badge: 'ويب مباشر',
+    externalSearchUrl: (q) => `https://www.bing.com/search?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'youtube',
+    name: 'YouTube',
+    badge: 'فيديو',
+    externalSearchUrl: (q) => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'duckduckgo',
+    name: 'DuckDuckGo',
+    badge: 'خصوصية',
+    externalSearchUrl: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'brave',
+    name: 'Brave Search',
+    badge: 'مستقل',
+    externalSearchUrl: (q) => `https://search.brave.com/search?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'wikipedia',
+    name: 'ويكيبيديا',
+    badge: 'موسوعة',
+    externalSearchUrl: (q) => `https://ar.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'archive',
+    name: 'Archive.org',
+    badge: 'أرشيف وفيديو',
+    externalSearchUrl: (q) => `https://archive.org/search?query=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'scholar',
+    name: 'Google Scholar',
+    badge: 'أبحاث علمية',
+    externalSearchUrl: (q) => `https://scholar.google.com/scholar?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'yahoo',
+    name: 'Yahoo!',
+    badge: 'ياهو',
+    externalSearchUrl: (q) => `https://search.yahoo.com/search?p=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'yandex',
+    name: 'Yandex',
+    badge: 'ياندكس',
+    externalSearchUrl: (q) => `https://yandex.com/search/?text=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'baidu',
+    name: 'Baidu',
+    badge: 'بايدو',
+    externalSearchUrl: (q) => `https://www.baidu.com/s?wd=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'ecosia',
+    name: 'Ecosia',
+    badge: 'إيكوزيا',
+    externalSearchUrl: (q) => `https://www.ecosia.org/search?q=${encodeURIComponent(q)}`,
+  },
+  {
+    id: 'startpage',
+    name: 'Startpage',
+    badge: 'آمن',
+    externalSearchUrl: (q) => `https://www.startpage.com/do/search?query=${encodeURIComponent(q)}`,
+  },
+];
+
 function looksLikeUrl(raw: string): string | null {
   const s = raw.trim();
   if (!s) return null;
@@ -140,6 +247,7 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<SearchTab>('all');
+  const [selectedEngine, setSelectedEngine] = useState<SearchEngineId>('all');
   const [searchSummary, setSearchSummary] = useState('');
   const [searchResults, setSearchResults] = useState<BrowserSearchResult[]>([]);
   const [searchImages, setSearchImages] = useState<BrowserImageItem[]>([]);
@@ -170,6 +278,8 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
   const [savedLocalIds, setSavedLocalIds] = useState<Set<string>>(new Set());
   const [failedImages, setFailedImages] = useState<Set<string>>(new Set());
   const [lightboxImg, setLightboxImg] = useState<BrowserImageItem | null>(null);
+  const [lightboxVideo, setLightboxVideo] = useState<BrowserVideoItem | null>(null);
+  const [downloadingMediaUrl, setDownloadingMediaUrl] = useState<string | null>(null);
   const [inlineReaderNovel, setInlineReaderNovel] = useState<Novel | null>(null);
 
   const currentEntry = history[historyIndex] ?? {
@@ -280,25 +390,36 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
     setHistoryIndex(next.length - 1);
   };
 
-  const runSearch = async (rawQuery: string, pushToHistory = true) => {
+  const runSearch = async (
+    rawQuery: string,
+    pushToHistory = true,
+    engineOverride?: SearchEngineId
+  ) => {
     const q = rawQuery.trim();
     if (!q) return;
+    const activeEngine = engineOverride ?? selectedEngine;
+    if (engineOverride) {
+      setSelectedEngine(engineOverride);
+    }
     setErrorMsg(null);
     setLoading(true);
     setActiveQuery(q);
     setAddressInput(q);
     setFailedImages(new Set());
-    const targetTab: SearchTab = /رواي|قصص|كتب|وريث|العنقاء|رمح/.test(q)
-      ? 'novels'
-      : /صور|خلفية|صورة/.test(q)
-      ? 'images'
-      : /فيديو|مقطع|فيلم/.test(q)
-      ? 'videos'
-      : /منشور|تغريد|مجتمع|حالة/.test(q)
-      ? 'community'
-      : /مستخدم|عضو|كاتب|مؤلف/.test(q)
-      ? 'users'
-      : 'all';
+    const targetTab: SearchTab =
+      activeEngine === 'youtube'
+        ? 'videos'
+        : /رواي|قصص|كتب|وريث|العنقاء|رمح/.test(q)
+        ? 'novels'
+        : /صور|خلفية|صورة/.test(q)
+        ? 'images'
+        : /فيديو|مقطع|فيلم/.test(q)
+        ? 'videos'
+        : /منشور|تغريد|مجتمع|حالة/.test(q)
+        ? 'community'
+        : /مستخدم|عضو|كاتب|مؤلف/.test(q)
+        ? 'users'
+        : 'all';
     setActiveTab(targetTab);
 
     if (pushToHistory) {
@@ -309,7 +430,7 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
       const resp = await fetch('/api/browser/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: q }),
+        body: JSON.stringify({ query: q, engine: activeEngine }),
       });
       const data = (await resp.json()) as {
         summary?: string;
@@ -553,6 +674,37 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
     }
   };
 
+  const handleDirectMediaDownload = (
+    mediaUrl: string,
+    title: string,
+    kind: 'video' | 'image'
+  ) => {
+    if (!mediaUrl) return;
+    setDownloadingMediaUrl(mediaUrl);
+    const cleanTitle =
+      (title || (kind === 'video' ? 'assem-video' : 'assem-image'))
+        .replace(/[\\/:*?"<>|\r\n]+/g, '_')
+        .slice(0, 72) || 'assem-media';
+    const downloadHref = `/api/media/download?url=${encodeURIComponent(
+      mediaUrl
+    )}&title=${encodeURIComponent(cleanTitle)}`;
+    const link = document.createElement('a');
+    link.href = downloadHref;
+    link.download = cleanTitle;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    onToast?.(
+      kind === 'video'
+        ? `بدأ تنزيل الفيديو «${cleanTitle}» مباشرة إلى جهازك`
+        : `بدأ تنزيل الصورة «${cleanTitle}» مباشرة إلى جهازك`
+    );
+    window.setTimeout(() => {
+      setDownloadingMediaUrl((curr) => (curr === mediaUrl ? null : curr));
+    }, 1800);
+  };
+
   const isNovelFav = (n: Novel) =>
     favoriteNovelIds.includes(n.id) ||
     (n.sourceNovelId ? favoriteNovelIds.includes(n.sourceNovelId) : false);
@@ -617,6 +769,38 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
               <span>بحث</span>
             </button>
           </form>
+
+          {/* Multi-Search Engines Selector on Home */}
+          <div className="w-full space-y-2">
+            <p className="text-[11px] font-extrabold text-cyan-200/90 text-center">
+              اختر محرك البحث المفضل ({BROWSER_SEARCH_ENGINES.length} محرك بحث متاح):
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {BROWSER_SEARCH_ENGINES.map((eng) => {
+                const isSel = selectedEngine === eng.id;
+                return (
+                  <button
+                    key={eng.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedEngine(eng.id);
+                      if (addressInput.trim()) {
+                        void runSearch(addressInput.trim(), true, eng.id);
+                      }
+                    }}
+                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-all ${
+                      isSel
+                        ? 'bg-gradient-to-r from-cyan-500 to-indigo-500 border-cyan-300 text-white shadow-[0_0_12px_rgba(34,211,238,0.45)]'
+                        : 'bg-slate-900/85 border-white/15 text-slate-300 hover:border-cyan-400/50 hover:text-white'
+                    }`}
+                  >
+                    <span>{eng.name}</span>
+                    <span className="text-[9.5px] opacity-80">({eng.badge})</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           {/* Quick Search Tools: History Records Pill & Floating Window Action */}
           <div className="flex flex-wrap items-center justify-center gap-2">
@@ -988,6 +1172,51 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
         {/* RICH GOOGLE-STYLE SEARCH RESULTS */}
         {!loading && !errorMsg && currentEntry.kind === 'search' && (
           <div className="space-y-4">
+            {/* Multi-Search Engines Switcher in Results */}
+            <div className={`rounded-xl border p-2.5 space-y-2 ${innerBg}`}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-extrabold text-cyan-200 flex items-center gap-1.5">
+                  <Globe className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>محركات البحث ({BROWSER_SEARCH_ENGINES.length} محرك):</span>
+                </span>
+                {activeQuery && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {BROWSER_SEARCH_ENGINES.filter((e) => e.externalSearchUrl).slice(0, 6).map((eng) => (
+                      <a
+                        key={`ext-${eng.id}`}
+                        href={eng.externalSearchUrl!(activeQuery)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2 py-0.5 rounded-md bg-slate-900 border border-white/15 hover:border-amber-300/60 text-[10px] font-bold text-amber-200 inline-flex items-center gap-1"
+                      >
+                        <span>{eng.name}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {BROWSER_SEARCH_ENGINES.map((eng) => {
+                  const isSel = selectedEngine === eng.id;
+                  return (
+                    <button
+                      key={`res-${eng.id}`}
+                      type="button"
+                      onClick={() => void runSearch(activeQuery || addressInput, false, eng.id)}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold cursor-pointer transition-all ${
+                        isSel
+                          ? 'bg-gradient-to-r from-cyan-500 to-indigo-500 border-cyan-300 text-white shadow-sm'
+                          : 'bg-slate-900/90 border-white/10 text-slate-300 hover:border-cyan-400/50 hover:text-white'
+                      }`}
+                    >
+                      {eng.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Categorized Result Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1230,16 +1459,20 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
                               {img.title}
                             </p>
                             <div className="flex items-center justify-between gap-1">
-                              <a
-                                href={img.fullUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                download
-                                className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-100 text-[10px] font-bold flex items-center gap-1 hover:bg-cyan-500/35"
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleDirectMediaDownload(
+                                    img.fullUrl || img.thumbUrl,
+                                    img.title,
+                                    'image'
+                                  )
+                                }
+                                className="px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-100 text-[10px] font-bold flex items-center gap-1 hover:bg-cyan-500/35 cursor-pointer"
                               >
                                 <Download className="w-3 h-3" />
                                 <span>تحميل</span>
-                              </a>
+                              </button>
                               <div className="flex items-center gap-1">
                                 {onAttachMediaToPost && (
                                   <button
@@ -1303,43 +1536,92 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
                   )
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {(activeTab === 'all' ? searchVideos.slice(0, 2) : searchVideos).map(
-                      (vid, idx) => (
-                        <div
-                          key={`${vid.streamUrl}-${idx}`}
-                          className={`rounded-2xl border overflow-hidden p-3 space-y-2 ${innerBg}`}
-                        >
-                          <div className="rounded-xl overflow-hidden bg-black border border-white/10 aspect-video">
-                            <video
-                              src={vid.streamUrl}
-                              poster={vid.posterUrl || undefined}
-                              controls
-                              preload="metadata"
-                              className="w-full h-full object-contain"
-                            />
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="font-display font-bold text-xs text-white truncate">
-                                {vid.title}
-                              </p>
-                              <p className="text-[10px] text-fuchsia-300">
-                                {vid.source}
-                              </p>
+                    {(activeTab === 'all' ? searchVideos.slice(0, 4) : searchVideos).map(
+                      (vid, idx) => {
+                        const isDownloading = downloadingMediaUrl === vid.streamUrl;
+                        return (
+                          <div
+                            key={`${vid.streamUrl}-${idx}`}
+                            className={`rounded-2xl border overflow-hidden p-3 space-y-2 ${innerBg}`}
+                          >
+                            <div className="relative rounded-xl overflow-hidden bg-black border border-white/10 aspect-video group">
+                              <video
+                                src={vid.streamUrl}
+                                poster={vid.posterUrl || undefined}
+                                controls
+                                preload="metadata"
+                                playsInline
+                                className="w-full h-full object-contain"
+                              />
+                              {/* Prominent Floating Download Arrow + Fullscreen View Button on Displayed Video */}
+                              <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDirectMediaDownload(vid.streamUrl, vid.title, 'video')
+                                  }
+                                  title="تنزيل الفيديو مباشرة"
+                                  aria-label="سهم تنزيل الفيديو"
+                                  className="w-9 h-9 rounded-full bg-gradient-to-br from-fuchsia-500 via-purple-500 to-cyan-500 text-white border border-white/40 shadow-[0_0_16px_rgba(217,70,239,0.75)] flex items-center justify-center cursor-pointer hover:scale-110 transition-transform"
+                                >
+                                  {isDownloading ? (
+                                    <Loader2 className="w-4 h-4 animate-spin" />
+                                  ) : (
+                                    <ArrowDownToLine className="w-4 h-4" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxVideo(vid)}
+                                  title="عرض الفيديو بحجم كبير"
+                                  aria-label="عرض الفيديو"
+                                  className="w-9 h-9 rounded-full bg-slate-900/85 hover:bg-cyan-500 text-white border border-white/30 flex items-center justify-center cursor-pointer transition-colors"
+                                >
+                                  <Maximize2 className="w-4 h-4" />
+                                </button>
+                              </div>
                             </div>
-                            <a
-                              href={vid.streamUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              download
-                              className="px-2.5 py-1 rounded-lg bg-fuchsia-500/20 border border-fuchsia-400/50 text-fuchsia-100 text-[11px] font-bold flex items-center gap-1 hover:bg-fuchsia-500/35 shrink-0"
-                            >
-                              <Download className="w-3.5 h-3.5" />
-                              <span>تحميل</span>
-                            </a>
+                            <div className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setLightboxVideo(vid)}
+                                className="min-w-0 text-right flex-1 cursor-pointer group"
+                              >
+                                <p className="font-display font-bold text-xs text-white group-hover:text-cyan-200 truncate">
+                                  {vid.title}
+                                </p>
+                                <p className="text-[10px] text-fuchsia-300">
+                                  {vid.source}
+                                </p>
+                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxVideo(vid)}
+                                  className="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-100 text-[11px] font-bold flex items-center gap-1 hover:bg-cyan-500/35 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>عرض</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleDirectMediaDownload(vid.streamUrl, vid.title, 'video')
+                                  }
+                                  className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-fuchsia-600 to-purple-600 border border-fuchsia-300/60 text-white text-[11px] font-bold flex items-center gap-1 hover:brightness-110 cursor-pointer shadow-sm"
+                                >
+                                  {isDownloading ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>تنزيل مباشر</span>
+                                </button>
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      )
+                        );
+                      }
                     )}
                   </div>
                 )}
@@ -1590,16 +1872,102 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
               />
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <a
-                href={lightboxImg.fullUrl || lightboxImg.thumbUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                download
-                className="px-3.5 py-1.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs flex items-center gap-1.5"
+              <button
+                type="button"
+                onClick={() =>
+                  handleDirectMediaDownload(
+                    lightboxImg.fullUrl || lightboxImg.thumbUrl,
+                    lightboxImg.title,
+                    'image'
+                  )
+                }
+                className="px-3.5 py-1.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>تحميل الصورة</span>
-              </a>
+                <span>تحميل الصورة مباشرة</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Video Viewer Modal with Prominent Direct Download Arrow */}
+      {lightboxVideo && (
+        <div
+          onClick={() => setLightboxVideo(null)}
+          className="fixed inset-0 z-[95] bg-black/90 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            dir="rtl"
+            className={`max-w-4xl w-full rounded-2xl border-2 border-fuchsia-400/60 p-4 space-y-3 shadow-2xl ${cardSurface}`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="font-display font-bold text-sm sm:text-base text-white truncate">
+                  {lightboxVideo.title}
+                </p>
+                <p className="text-[11px] text-fuchsia-300">{lightboxVideo.source}</p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDirectMediaDownload(
+                      lightboxVideo.streamUrl,
+                      lightboxVideo.title,
+                      'video'
+                    )
+                  }
+                  title="تنزيل الفيديو مباشرة"
+                  className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-fuchsia-600 to-cyan-500 text-white font-display font-black text-xs flex items-center gap-1.5 cursor-pointer shadow-[0_0_16px_rgba(217,70,239,0.6)] hover:brightness-110"
+                >
+                  {downloadingMediaUrl === lightboxVideo.streamUrl ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ArrowDownToLine className="w-4 h-4" />
+                  )}
+                  <span>سهم تنزيل الفيديو</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxVideo(null)}
+                  className="w-8 h-8 rounded-full bg-slate-900 border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="relative rounded-xl overflow-hidden bg-black border border-white/15 aspect-video">
+              <video
+                src={lightboxVideo.streamUrl}
+                poster={lightboxVideo.posterUrl || undefined}
+                controls
+                autoPlay
+                playsInline
+                className="w-full h-full object-contain"
+              />
+              {/* Prominent Floating Download Arrow directly on top-left of displayed video */}
+              <button
+                type="button"
+                onClick={() =>
+                  handleDirectMediaDownload(
+                    lightboxVideo.streamUrl,
+                    lightboxVideo.title,
+                    'video'
+                  )
+                }
+                title="تنزيل الفيديو مباشرة"
+                aria-label="تنزيل الفيديو مباشرة"
+                className="absolute top-3 left-3 z-20 w-11 h-11 rounded-full bg-gradient-to-br from-fuchsia-500 via-purple-500 to-cyan-500 text-white border-2 border-white/60 shadow-[0_0_24px_rgba(217,70,239,0.85)] flex items-center justify-center cursor-pointer hover:scale-110 transition-transform"
+              >
+                {downloadingMediaUrl === lightboxVideo.streamUrl ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <ArrowDownToLine className="w-5 h-5" />
+                )}
+              </button>
             </div>
           </div>
         </div>

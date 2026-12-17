@@ -392,25 +392,81 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
         .slice(-10)
         .map((m) => ({ role: m.role, text: m.text }));
 
-      const resp = await fetch('/api/ai/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(22000),
-        body: JSON.stringify({
-          message: userMsg.text,
-          history: historyPayload,
-          imageBase64: capturedImg || undefined,
-          imageMimeType: capturedMime,
-          useSearch: true,
-        }),
-      });
-      const data = (await resp.json()) as {
-        reply?: string;
-        sources?: { title: string; url: string }[];
-        error?: string;
+      const callWithTimeout = async (url: string, payload: Record<string, unknown>, ms: number) => {
+        const ctrl = new AbortController();
+        const timer = window.setTimeout(() => ctrl.abort(), ms);
+        try {
+          return await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify(payload),
+          });
+        } finally {
+          window.clearTimeout(timer);
+        }
       };
-      if (!resp.ok) {
-        throw new Error(data.error || 'تعذر الاتصال بمحرك ذكاء عاصم');
+
+      let replyText = '';
+      let replySources: { title: string; url: string }[] = [];
+
+      try {
+        const resp = await callWithTimeout(
+          '/api/ai/chat',
+          {
+            message: userMsg.text,
+            history: historyPayload,
+            imageBase64: capturedImg || undefined,
+            imageMimeType: capturedMime,
+            useSearch: true,
+          },
+          30000
+        );
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            reply?: string;
+            sources?: { title: string; url: string }[];
+          };
+          if (data.reply?.trim()) {
+            replyText = data.reply.trim();
+            replySources = Array.isArray(data.sources) ? data.sources : [];
+          }
+        }
+      } catch {
+        // Proceed to fast backup endpoint
+      }
+
+      if (!replyText) {
+        try {
+          const backupResp = await callWithTimeout(
+            '/api/ai/chatbot',
+            {
+              message: userMsg.text,
+              history: historyPayload,
+              model: 'gemini-3.5-flash-lite',
+              useSearch: false,
+              imageBase64: capturedImg || undefined,
+              imageMimeType: capturedMime,
+            },
+            25000
+          );
+          if (backupResp.ok) {
+            const backupData = (await backupResp.json()) as {
+              reply?: string;
+              sources?: { title: string; url: string }[];
+            };
+            if (backupData.reply?.trim()) {
+              replyText = backupData.reply.trim();
+              replySources = Array.isArray(backupData.sources) ? backupData.sources : [];
+            }
+          }
+        } catch {
+          // Proceed to web search fallback
+        }
+      }
+
+      if (!replyText) {
+        throw new Error('AI endpoints unreachable');
       }
 
       setAiMessages((prev) => [
@@ -418,8 +474,8 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
         {
           id: `m-${Date.now()}`,
           role: 'model',
-          text: data.reply || 'تم استلام رد ذكاء عاصم.',
-          sources: Array.isArray(data.sources) ? data.sources : [],
+          text: replyText,
+          sources: replySources,
         },
       ]);
       requestAnimationFrame(() =>
@@ -428,47 +484,56 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
     } catch {
       let fallbackReply = '';
       let fallbackSources: { title: string; url: string }[] = [];
-      try {
-        const searchResp = await fetch('/api/browser/search', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(8000),
-          body: JSON.stringify({ query: userMsg.text }),
-        });
-        if (searchResp.ok) {
-          const searchData = (await searchResp.json()) as {
-            summary?: string;
-            results?: Array<{ title: string; url: string; snippet?: string }>;
-          };
-          if (searchData.summary) {
-            fallbackReply = searchData.summary;
-          } else if (searchData.results?.length) {
-            fallbackReply = searchData.results
-              .slice(0, 2)
-              .map((r) => `**${r.title}**\n${r.snippet || ''}`)
-              .join('\n\n');
-          }
-          fallbackSources = (searchData.results || []).slice(0, 4).map((r) => ({
-            title: r.title,
-            url: r.url,
-          }));
-        }
-      } catch {
-        // Ignore network fallback failure
+
+      const q = userMsg.text.trim().toLowerCase();
+      if (/^(ال+و+|ألو+|مرحبا+|مرحباً|اهلا+|أهلا+|السلام عليكم|هلا+|سلام|صباح الخير|مساء الخير|كيف حالك|كيفك|تسمعني|موجود)[!؟.\s]*$/i.test(q)) {
+        fallbackReply =
+          'أهلاً بك! أنا «ذكاء عاصم»، متواجد وجاهز لمساعدتك الآن. اسألني أي سؤال أو اكتب ما تريد وسأجيبك فوراً!';
+      } else if (q.includes('من أنت') || q.includes('ماذا يمكنك') || q.includes('عرف بنفسك')) {
+        fallbackReply =
+          'أنا «ذكاء عاصم»، المساعد الذكي الرسمي لمنصة عاصم الكونية. طوّرني وابتكر خوارزمياتي المبدع عاصم حسن زاهر حسن زاهر.';
+      } else if (q.includes('صانعك') || q.includes('من صنعك') || q.includes('المطور')) {
+        fallbackReply =
+          'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر»، مهندس ومصمم هذه المنصة الكونية.';
       }
 
       if (!fallbackReply) {
-        const q = userMsg.text.toLowerCase();
-        if (q.includes('من أنت') || q.includes('ماذا يمكنك') || q.includes('عرف بنفسك')) {
-          fallbackReply =
-            'أنا «ذكاء عاصم»، المساعد الذكي الرسمي لمنصة عاصم الكونية. طوّرني وابتكر خوارزمياتي المبدع عاصم حسن زاهر حسن زاهر.';
-        } else if (q.includes('صانعك') || q.includes('من صنعك') || q.includes('المطور')) {
-          fallbackReply =
-            'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر»، مهندس ومصمم هذه المنصة الكونية.';
-        } else {
-          fallbackReply =
-            'حدث انقطاع مؤقت في الاتصال بالإنترنت، يرجى التحقق من الشبكة وإعادة إرسال سؤالك وسأجيبك بدقة كاملة فوراً.';
+        try {
+          const ctrl = new AbortController();
+          const t = window.setTimeout(() => ctrl.abort(), 9000);
+          const searchResp = await fetch('/api/browser/search', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: ctrl.signal,
+            body: JSON.stringify({ query: userMsg.text }),
+          });
+          window.clearTimeout(t);
+          if (searchResp.ok) {
+            const searchData = (await searchResp.json()) as {
+              summary?: string;
+              results?: Array<{ title: string; url: string; snippet?: string }>;
+            };
+            if (searchData.summary) {
+              fallbackReply = searchData.summary;
+            } else if (searchData.results?.length) {
+              fallbackReply = searchData.results
+                .slice(0, 2)
+                .map((r) => `**${r.title}**\n${r.snippet || ''}`)
+                .join('\n\n');
+            }
+            fallbackSources = (searchData.results || []).slice(0, 4).map((r) => ({
+              title: r.title,
+              url: r.url,
+            }));
+          }
+        } catch {
+          // Ignore network fallback failure
         }
+      }
+
+      if (!fallbackReply) {
+        fallbackReply =
+          'تعذر الوصول حالياً إلى خادم الذكاء الاصطناعي. تأكد من تشغيل التطبيق عبر رابط المنصة المتصل بالخادم ثم أعد المحاولة.';
       }
 
       setAiMessages((prev) => [
