@@ -515,10 +515,6 @@ export function registerAiAndSqlRoutes(app: Express): void {
         return;
       }
 
-      const { ai } = ensureClients();
-      // Always execute on fast, verified free-tier engine so calls never time out
-      const executionModel = 'gemini-3.5-flash-lite';
-
       const isCasualGreeting =
         /^(ال+و+|ألو+|مرحبا+|مرحباً|اهلا+|أهلا+|السلام عليكم|هلا+|سلام|صباح الخير|مساء الخير|كيف حالك|كيفك|تسمعني|موجود|شكرا+|شكراً|تمام|يسعد مساك|hello|hi|hey|alo)[!؟.\s]*$/i.test(
           cleanMsg
@@ -530,10 +526,80 @@ export function registerAiAndSqlRoutes(app: Express): void {
             'أهلاً بك! أنا «ذكاء عاصم»، متواجد ومستعد لمساعدتك الآن. تفضل بطرح سؤالك أو الموضوع الذي تبحث عنه وسأجيبك بدقة ووضوح!',
           sources: [],
           thoughts: [],
-          model: executionModel,
+          model: 'gemini-3.5-flash-lite',
         });
         return;
       }
+
+      if (!getApiKey()) {
+        const lower = cleanMsg.toLowerCase();
+        if (/من أنت|من انت|ماذا يمكنك|عرف بنفسك|عرفني عليك/.test(lower)) {
+          res.json({
+            reply:
+              'أنا «ذكاء عاصم»، المساعد الذكي لمنصة «عاصم — لعالم مزدهر واسع»، طوّرني المبدع عاصم حسن زاهر حسن زاهر.',
+            sources: [],
+            thoughts: [],
+            model: 'live-grounding-fallback',
+          });
+          return;
+        }
+        if (/صانعك|من صنعك|من انشأك|من أنشأك|مطورك|عاصم زاهر|عاصم حسن/.test(lower)) {
+          res.json({
+            reply:
+              'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر» (مواليد 2006/02/08 — اليمن — محافظة حجة — خيران المحرق — بيت خليل)، مؤلف ثلاثية «وريث العنقاء: رمح الثأر».',
+            sources: [],
+            thoughts: [],
+            model: 'live-grounding-fallback',
+          });
+          return;
+        }
+        const cleanedMath = cleanMsg
+          .replace(/[؟?،=]/g, ' ')
+          .replace(/×/g, '*')
+          .replace(/÷/g, '/')
+          .replace(/كم يساوي|احسب|ناتج|ما هو ناتج|كم تساوي/gi, '')
+          .trim();
+        if (
+          /^[0-9+\-*/().%\s]+$/.test(cleanedMath) &&
+          /[0-9]/.test(cleanedMath) &&
+          /[+\-*/%]/.test(cleanedMath)
+        ) {
+          try {
+            const val = new Function(`"use strict"; return (${cleanedMath});`)();
+            if (typeof val === 'number' && Number.isFinite(val)) {
+              const fmt = Number.isInteger(val) ? String(val) : Number(val.toFixed(6)).toString();
+              res.json({
+                reply: `الناتج الصحيح للعملية الحسابية (${cleanedMath}) هو: **${fmt}**`,
+                sources: [],
+                thoughts: [],
+                model: 'live-grounding-fallback',
+              });
+              return;
+            }
+          } catch {}
+        }
+
+        const liveOnly = await Promise.race([
+          gatherLiveGrounding(cleanMsg),
+          new Promise<{ contextText: string; sources: Array<{ title: string; url: string }> }>(
+            (resolve) => setTimeout(() => resolve({ contextText: '', sources: [] }), 4500)
+          ),
+        ]);
+        const replyText = liveOnly.contextText
+          ? liveOnly.contextText
+          : `أهلاً بك في منصة عاصم! استلمت رسالتك: «${cleanMsg}». للحصول على قدرات التوليد الكاملة، أضف GEMINI_API_KEY في إعدادات بيئة الخادم، وحتى ذلك الحين يمكنك البحث عن أي موضوع معرفي وسأجلب لك خلاصته ومصادره مباشرة.`;
+        res.json({
+          reply: replyText,
+          sources: liveOnly.sources,
+          thoughts: [],
+          model: 'live-grounding-fallback',
+        });
+        return;
+      }
+
+      const { ai } = ensureClients();
+      // Always execute on fast, verified free-tier engine so calls never time out
+      const executionModel = 'gemini-3.5-flash-lite';
 
       const groundingPromise =
         useSearch && !imageBase64 && cleanMsg.trim().length >= 3

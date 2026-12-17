@@ -39,6 +39,7 @@ import {
   VIDEO_MOTION_PRESETS,
   VideoMotionPreset,
 } from '../../utils/creativeGenerator';
+import { resolveClientKnowledgeFallback } from '../../utils/clientKnowledgeFallback';
 
 interface CreativeStudioPanelProps {
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
@@ -410,6 +411,16 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       let replyText = '';
       let replySources: { title: string; url: string }[] = [];
 
+      const safeParseJson = async <T,>(resp: Response): Promise<T | null> => {
+        const ct = resp.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        try {
+          return (await resp.json()) as T;
+        } catch {
+          return null;
+        }
+      };
+
       try {
         const resp = await callWithTimeout(
           '/api/ai/chat',
@@ -423,11 +434,11 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
           30000
         );
         if (resp.ok) {
-          const data = (await resp.json()) as {
+          const data = await safeParseJson<{
             reply?: string;
             sources?: { title: string; url: string }[];
-          };
-          if (data.reply?.trim()) {
+          }>(resp);
+          if (data?.reply?.trim()) {
             replyText = data.reply.trim();
             replySources = Array.isArray(data.sources) ? data.sources : [];
           }
@@ -451,17 +462,17 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
             25000
           );
           if (backupResp.ok) {
-            const backupData = (await backupResp.json()) as {
+            const backupData = await safeParseJson<{
               reply?: string;
               sources?: { title: string; url: string }[];
-            };
-            if (backupData.reply?.trim()) {
+            }>(backupResp);
+            if (backupData?.reply?.trim()) {
               replyText = backupData.reply.trim();
               replySources = Array.isArray(backupData.sources) ? backupData.sources : [];
             }
           }
         } catch {
-          // Proceed to web search fallback
+          // Proceed to client & web search fallback
         }
       }
 
@@ -485,16 +496,16 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       let fallbackReply = '';
       let fallbackSources: { title: string; url: string }[] = [];
 
-      const q = userMsg.text.trim().toLowerCase();
-      if (/^(ال+و+|ألو+|مرحبا+|مرحباً|اهلا+|أهلا+|السلام عليكم|هلا+|سلام|صباح الخير|مساء الخير|كيف حالك|كيفك|تسمعني|موجود)[!؟.\s]*$/i.test(q)) {
-        fallbackReply =
-          'أهلاً بك! أنا «ذكاء عاصم»، متواجد وجاهز لمساعدتك الآن. اسألني أي سؤال أو اكتب ما تريد وسأجيبك فوراً!';
-      } else if (q.includes('من أنت') || q.includes('ماذا يمكنك') || q.includes('عرف بنفسك')) {
-        fallbackReply =
-          'أنا «ذكاء عاصم»، المساعد الذكي الرسمي لمنصة عاصم الكونية. طوّرني وابتكر خوارزمياتي المبدع عاصم حسن زاهر حسن زاهر.';
-      } else if (q.includes('صانعك') || q.includes('من صنعك') || q.includes('المطور')) {
-        fallbackReply =
-          'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر»، مهندس ومصمم هذه المنصة الكونية.';
+      if (!capturedImg) {
+        try {
+          const clientFb = await resolveClientKnowledgeFallback(userMsg.text);
+          if (clientFb?.reply?.trim()) {
+            fallbackReply = clientFb.reply.trim();
+            fallbackSources = clientFb.sources;
+          }
+        } catch {
+          // Ignore client fallback error
+        }
       }
 
       if (!fallbackReply) {
@@ -508,7 +519,7 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
             body: JSON.stringify({ query: userMsg.text }),
           });
           window.clearTimeout(t);
-          if (searchResp.ok) {
+          if (searchResp.ok && (searchResp.headers.get('content-type') || '').includes('application/json')) {
             const searchData = (await searchResp.json()) as {
               summary?: string;
               results?: Array<{ title: string; url: string; snippet?: string }>;
@@ -532,8 +543,9 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       }
 
       if (!fallbackReply) {
-        fallbackReply =
-          'تعذر الوصول حالياً إلى خادم الذكاء الاصطناعي. تأكد من تشغيل التطبيق عبر رابط المنصة المتصل بالخادم ثم أعد المحاولة.';
+        fallbackReply = capturedImg
+          ? 'تم استلام الصورة المرفقة، لكن تحليل الصور يتطلب اتصالاً بخادم الذكاء الاصطناعي ومفتاح GEMINI_API_KEY.'
+          : 'أهلاً بك! لم أجد مقالة مطابقة تماماً لعبارة البحث الحالية؛ جرّب كتابة الموضوع بصيغة أوضح أو تأكد من اتصال الإنترنت.';
       }
 
       setAiMessages((prev) => [

@@ -37,6 +37,10 @@ import {
 import type { BrowserSearchRecord, Novel, RegisteredUser, SocialPost } from '../../types';
 import { AssemEmblemA3D, BookCoverArt, UserAvatar } from '../Artwork';
 import { CURATED_BROWSER_NOVELS } from '../../data/originalNovels';
+import {
+  fetchWikipediaPageCorsFallback,
+  searchBrowserCorsFallback,
+} from '../../utils/clientKnowledgeFallback';
 
 interface BrowserSearchResult {
   title: string;
@@ -432,6 +436,10 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: q, engine: activeEngine }),
       });
+      const isJson = (resp.headers.get('content-type') || '').includes('application/json');
+      if (!resp.ok || !isJson) {
+        throw new Error('تعذر تنفيذ البحث عبر الخادم');
+      }
       const data = (await resp.json()) as {
         summary?: string;
         results?: BrowserSearchResult[];
@@ -439,9 +447,6 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
         videos?: BrowserVideoItem[];
         error?: string;
       };
-      if (!resp.ok) {
-        throw new Error(data.error || 'تعذر تنفيذ البحث');
-      }
       setSearchSummary(data.summary || '');
       setSearchResults(Array.isArray(data.results) ? data.results : []);
       setSearchImages(Array.isArray(data.images) ? data.images : []);
@@ -471,30 +476,56 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
         return updated;
       });
     } catch {
-      // Keep novels & provide instant Wikipedia article fallback links even if network slows down
-      setSearchSummary(
-        `نتائج البحث عن «${q}» — يمكنك تصفح الروايات المتوفرة أدناه أو فتح مقالات ويكيبيديا والويب مباشرة.`
-      );
-      setSearchResults([
-        {
-          title: `${q} — ويكيبيديا العربية`,
-          url: `https://ar.wikipedia.org/wiki/${encodeURIComponent(
-            q.replace(/\s+/g, '_')
-          )}`,
-          domain: 'ar.wikipedia.org',
-          snippet: `افتح صفحة «${q}» في موسوعة ويكيبيديا العربية مباشرة داخل قارئ متصفح عاصم.`,
-          source: 'ويكيبيديا العربية',
-        },
-        {
-          title: `بحث Google عن: ${q}`,
-          url: `https://www.google.com/search?q=${encodeURIComponent(q)}`,
-          domain: 'google.com',
-          snippet: 'تصفّح نتائج الويب الشاملة في محرك البحث العالمي.',
-          source: 'Google Search',
-        },
-      ]);
-      setSearchImages([]);
-      setSearchVideos([]);
+      // Full CORS fallback for static hosts or temporarily unreachable /api/*
+      const corsData = await searchBrowserCorsFallback(q, activeEngine);
+      const fallbackLinks: BrowserSearchResult[] =
+        corsData.results.length > 0
+          ? corsData.results
+          : [
+              {
+                title: `${q} — ويكيبيديا العربية`,
+                url: `https://ar.wikipedia.org/wiki/${encodeURIComponent(
+                  q.replace(/\s+/g, '_')
+                )}`,
+                domain: 'ar.wikipedia.org',
+                snippet: `افتح صفحة «${q}» في موسوعة ويكيبيديا العربية مباشرة داخل قارئ متصفح عاصم.`,
+                source: 'ويكيبيديا العربية',
+              },
+              {
+                title: `بحث Google عن: ${q}`,
+                url: `https://www.google.com/search?q=${encodeURIComponent(q)}`,
+                domain: 'google.com',
+                snippet: 'تصفّح نتائج الويب الشاملة في محرك البحث العالمي.',
+                source: 'Google Search',
+              },
+            ];
+      setSearchSummary(corsData.summary);
+      setSearchResults(fallbackLinks);
+      setSearchImages(corsData.images);
+      setSearchVideos(corsData.videos);
+
+      const totalHits =
+        fallbackLinks.length +
+        corsData.images.length +
+        corsData.videos.length +
+        matchedNovels.length;
+
+      setSearchRecords((prev) => {
+        const filtered = prev.filter((r) => r.query.toLowerCase() !== q.toLowerCase());
+        const rec: BrowserSearchRecord = {
+          id: `rec-${Date.now()}`,
+          query: q,
+          category: targetTab,
+          timestampMs: Date.now(),
+          pinned: false,
+          resultCount: totalHits,
+        };
+        const updated = [rec, ...filtered].slice(0, 60);
+        try {
+          localStorage.setItem('assem_browser_search_records', JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
     } finally {
       setLoading(false);
     }
@@ -514,14 +545,22 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
       const resp = await fetch(
         `/api/browser/fetch?url=${encodeURIComponent(cleanUrl)}`
       );
-      const data = (await resp.json()) as BrowserPageData & { error?: string };
-      if (!resp.ok) {
-        throw new Error(data.error || 'تعذر تحميل الصفحة');
+      const isJson = (resp.headers.get('content-type') || '').includes('application/json');
+      if (!resp.ok || !isJson) {
+        throw new Error('تعذر تحميل الصفحة');
       }
+      const data = (await resp.json()) as BrowserPageData & { error?: string };
       setPageData(data);
       setAddressInput(data.url || cleanUrl);
       setViewMode('reader');
     } catch (err) {
+      const wikiFallback = await fetchWikipediaPageCorsFallback(cleanUrl);
+      if (wikiFallback) {
+        setPageData(wikiFallback);
+        setAddressInput(wikiFallback.url);
+        setViewMode('reader');
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : 'تعذر فتح الموقع في المتصفح';
       setErrorMsg(msg);
@@ -674,7 +713,7 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
     }
   };
 
-  const handleDirectMediaDownload = (
+  const handleDirectMediaDownload = async (
     mediaUrl: string,
     title: string,
     kind: 'video' | 'image'
@@ -685,24 +724,77 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
       (title || (kind === 'video' ? 'assem-video' : 'assem-image'))
         .replace(/[\\/:*?"<>|\r\n]+/g, '_')
         .slice(0, 72) || 'assem-media';
-    const downloadHref = `/api/media/download?url=${encodeURIComponent(
-      mediaUrl
-    )}&title=${encodeURIComponent(cleanTitle)}`;
-    const link = document.createElement('a');
-    link.href = downloadHref;
-    link.download = cleanTitle;
-    link.style.display = 'none';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    onToast?.(
-      kind === 'video'
-        ? `بدأ تنزيل الفيديو «${cleanTitle}» مباشرة إلى جهازك`
-        : `بدأ تنزيل الصورة «${cleanTitle}» مباشرة إلى جهازك`
-    );
-    window.setTimeout(() => {
-      setDownloadingMediaUrl((curr) => (curr === mediaUrl ? null : curr));
-    }, 1800);
+
+    let backendAvailable = false;
+    try {
+      const ctrl = new AbortController();
+      const timer = window.setTimeout(() => ctrl.abort(), 2500);
+      const healthResp = await fetch('/api/health', { signal: ctrl.signal });
+      window.clearTimeout(timer);
+      backendAvailable =
+        healthResp.ok &&
+        (healthResp.headers.get('content-type') || '').includes('application/json');
+    } catch {
+      backendAvailable = false;
+    }
+
+    if (backendAvailable) {
+      const downloadHref = `/api/media/download?url=${encodeURIComponent(
+        mediaUrl
+      )}&title=${encodeURIComponent(cleanTitle)}`;
+      const link = document.createElement('a');
+      link.href = downloadHref;
+      link.download = cleanTitle;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      onToast?.(
+        kind === 'video'
+          ? `بدأ تنزيل الفيديو «${cleanTitle}» مباشرة إلى جهازك`
+          : `بدأ تنزيل الصورة «${cleanTitle}» مباشرة إلى جهازك`
+      );
+      window.setTimeout(() => {
+        setDownloadingMediaUrl((curr) => (curr === mediaUrl ? null : curr));
+      }, 1800);
+      return;
+    }
+
+    // Pure static host fallback: attempt direct CORS Blob download, then direct link
+    try {
+      const mediaResp = await fetch(mediaUrl);
+      if (!mediaResp.ok) throw new Error('Media fetch failed');
+      const blob = await mediaResp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objUrl;
+      link.download = `${cleanTitle}.${kind === 'video' ? 'mp4' : 'jpg'}`;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+      onToast?.(
+        kind === 'video'
+          ? `بدأ تنزيل الفيديو «${cleanTitle}» إلى جهازك`
+          : `بدأ تنزيل الصورة «${cleanTitle}» إلى جهازك`
+      );
+    } catch {
+      const link = document.createElement('a');
+      link.href = mediaUrl;
+      link.download = cleanTitle;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      onToast?.('تم فتح رابط التنزيل المباشر للملف.');
+    } finally {
+      window.setTimeout(() => {
+        setDownloadingMediaUrl((curr) => (curr === mediaUrl ? null : curr));
+      }, 1500);
+    }
   };
 
   const isNovelFav = (n: Novel) =>

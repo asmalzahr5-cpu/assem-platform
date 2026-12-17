@@ -28,6 +28,7 @@ import {
 import { ALL_ORIGINAL_NOVELS } from '../../data/originalNovels';
 import { auth, authFetch } from '../../firebase';
 import { ThreeSceneStudio } from './ThreeSceneStudio';
+import { resolveClientKnowledgeFallback } from '../../utils/clientKnowledgeFallback';
 
 import type { AppSettings } from '../../types';
 
@@ -350,6 +351,16 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
         }
       };
 
+      const safeJson = async <T,>(r: Response): Promise<T | null> => {
+        const ct = r.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) return null;
+        try {
+          return (await r.json()) as T;
+        } catch {
+          return null;
+        }
+      };
+
       const res = await fetchJsonWithTimeout(
         '/api/ai/chatbot',
         {
@@ -364,14 +375,14 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
         },
         30000
       );
-      const data = (await res.json()) as {
+      const data = await safeJson<{
         reply?: string;
         sources?: Array<{ title: string; url: string }>;
         thoughts?: string[];
         error?: string;
-      };
-      if (!res.ok) {
-        // Automatic fallback to /api/ai/chat if primary chatbot route returns an error
+      }>(res);
+      if (!res.ok || !data?.reply?.trim()) {
+        // Automatic fallback to /api/ai/chat if primary chatbot route fails or returns non-JSON
         const backup = await fetchJsonWithTimeout(
           '/api/ai/chat',
           {
@@ -383,40 +394,39 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
           },
           24000
         );
-        if (backup.ok) {
-          const bData = (await backup.json()) as {
-            reply?: string;
-            sources?: Array<{ title: string; url: string }>;
-          };
+        const bData = backup.ok
+          ? await safeJson<{
+              reply?: string;
+              sources?: Array<{ title: string; url: string }>;
+            }>(backup)
+          : null;
+        if (bData?.reply?.trim()) {
           setChatMessages((prev) => [
             ...prev,
             {
               id: `m-${Date.now()}`,
               role: 'model',
-              text: bData.reply || 'لم يرجع النموذج نصاً.',
+              text: bData.reply!.trim(),
               sources: bData.sources,
             },
           ]);
           return;
         }
-        setChatMessages((prev) => [
-          ...prev,
-          { id: `e-${Date.now()}`, role: 'model', text: data.error || 'تعذر الحصول على إجابة.' },
-        ]);
+        throw new Error(data?.error || 'تعذر الحصول على إجابة من الخادم.');
       } else {
         setChatMessages((prev) => [
           ...prev,
           {
             id: `m-${Date.now()}`,
             role: 'model',
-            text: data.reply || 'لم يرجع النموذج نصاً.',
+            text: data.reply!.trim(),
             sources: data.sources,
             thoughts: data.thoughts,
           },
         ]);
       }
     } catch {
-      // Try /api/ai/chat backup before reporting connection error
+      // Try /api/ai/chat backup before client-side CORS knowledge fallback
       let recovered = false;
       try {
         const ctrl = new AbortController();
@@ -434,7 +444,7 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
           }),
         });
         window.clearTimeout(timer);
-        if (backup.ok) {
+        if (backup.ok && (backup.headers.get('content-type') || '').includes('application/json')) {
           const bData = (await backup.json()) as {
             reply?: string;
             sources?: Array<{ title: string; url: string }>;
@@ -455,6 +465,27 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
       } catch {
         // ignore backup error
       }
+
+      if (!recovered && !attached) {
+        try {
+          const clientFb = await resolveClientKnowledgeFallback(userMsg.text);
+          if (clientFb?.reply?.trim()) {
+            setChatMessages((prev) => [
+              ...prev,
+              {
+                id: `m-cf-${Date.now()}`,
+                role: 'model',
+                text: clientFb.reply.trim(),
+                sources: clientFb.sources,
+              },
+            ]);
+            recovered = true;
+          }
+        } catch {
+          // ignore client fallback error
+        }
+      }
+
       if (!recovered) {
         setChatMessages((prev) => [
           ...prev,
