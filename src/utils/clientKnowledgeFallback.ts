@@ -114,6 +114,51 @@ async function fetchWikiIntroCors(lang: 'ar' | 'en', term: string) {
   }
 }
 
+async function fetchDuckDuckGoInstant(term: string): Promise<ClientFallbackAnswer | null> {
+  try {
+    const clean = term.trim();
+    if (!clean) return null;
+    const ctrl = new AbortController();
+    const t = window.setTimeout(() => ctrl.abort(), 5000);
+    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(
+      clean
+    )}&format=json&no_html=1&skip_disambig=1`;
+    const r = await fetch(url, { signal: ctrl.signal });
+    window.clearTimeout(t);
+    if (!r.ok) return null;
+    const data = (await r.json()) as {
+      Heading?: string;
+      AbstractText?: string;
+      AbstractURL?: string;
+      RelatedTopics?: Array<{ Text?: string; FirstURL?: string }>;
+    };
+    if (data.AbstractText && data.AbstractText.trim().length > 15) {
+      const title = data.Heading?.trim() || clean;
+      const sources = data.AbstractURL
+        ? [{ title: `${title} — DuckDuckGo`, url: data.AbstractURL }]
+        : [];
+      return {
+        reply: `**${title}**\n\n${stripHtml(data.AbstractText).slice(0, 1400)}`,
+        sources,
+      };
+    }
+    const firstTopic = (data.RelatedTopics || []).find(
+      (item) => item && typeof item.Text === 'string' && item.Text.trim().length > 20
+    );
+    if (firstTopic?.Text) {
+      return {
+        reply: stripHtml(firstTopic.Text).slice(0, 1200),
+        sources: firstTopic.FirstURL
+          ? [{ title: clean, url: firstTopic.FirstURL }]
+          : [],
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveClientKnowledgeFallback(
   rawQuery: string
 ): Promise<ClientFallbackAnswer | null> {
@@ -133,7 +178,20 @@ export async function resolveClientKnowledgeFallback(
     };
   }
 
-  if (/من أنت|من انت|ماذا يمكنك|عرف بنفسك|عرفني عليك/.test(q)) {
+  if (/ماذا يمكنك|قدراتك|إمكاناتك|ما هي مهامك|وش تقدر تسوي/.test(q)) {
+    return {
+      reply: [
+        'أنا «ذكاء عاصم» داخل منصة «عاصم — لعالم مزدهر واسع». يمكنني مساعدتك في:',
+        '• الإجابة على الأسئلة المعرفية والتاريخية والعلمية والتقنية مع جلب المصادر المتاحة.',
+        '• تحليل النصوص والأفكار والروايات والمساعدة في الكتابة والصياغة.',
+        '• إجراء العمليات الحسابية ومعرفة التاريخ والوقت الحالي.',
+        '• العمل كمساعد محادثة متعدد الأدوار وحفظ النتائج المفيدة في الأرشيف.',
+      ].join('\n'),
+      sources: [],
+    };
+  }
+
+  if (/^(من أنت|من انت|عرف بنفسك|عرفني عليك)[!؟.\s]*$/.test(q)) {
     return {
       reply:
         'أنا «ذكاء عاصم»، المساعد الذكي لمنصة «عاصم — لعالم مزدهر واسع»، طوّرني المبدع عاصم حسن زاهر حسن زاهر.',
@@ -144,7 +202,7 @@ export async function resolveClientKnowledgeFallback(
   if (/صانعك|من صنعك|من انشأك|من أنشأك|المطور|عاصم زاهر|عاصم حسن/.test(q)) {
     return {
       reply:
-        'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر» (مواليد 2006/02/08 — اليمن — محافظة حجة — خيران المحرق — بيت خليل)، مؤلف ثلاثية «وريث العنقاء: رمح الثأر».',
+        'صانعي ومبتكري هو المبدع «عاصم حسن زاهر حسن زاهر» (مواليد 2006/02/08 — اليمن)، كاتب ومبرمج ومؤلف ثلاثية «وريث العنقاء: رمح الثأر».',
       sources: [],
     };
   }
@@ -152,7 +210,7 @@ export async function resolveClientKnowledgeFallback(
   if (/وريث العنقاء|رمح الثأر/.test(q)) {
     return {
       reply:
-        'ثلاثية «وريث العنقاء: رمح الثأر» هي ملحمة فانتازيا للكاتب عاصم حسن زاهر، ويمكنك قراءة فصولها داخل قسم الروايات والمكتبة في التطبيق.',
+        'ثلاثية «وريث العنقاء: رمح الثأر» هي ملحمة فانتازيا للكاتب عاصم حسن زاهر، ويمكنك تصفح فصولها وأعمالها داخل قسم الروايات والمكتبة في التطبيق.',
       sources: [],
     };
   }
@@ -187,289 +245,12 @@ export async function resolveClientKnowledgeFallback(
       sources: [{ title: `${enWiki.title} (Wikipedia)`, url: enWiki.url }],
     };
   }
-  return null;
-}
 
-export async function searchBrowserCorsFallback(
-  rawQuery: string,
-  engine = 'all'
-): Promise<{
-  summary: string;
-  results: ClientBrowserResult[];
-  images: ClientBrowserImage[];
-  videos: ClientBrowserVideo[];
-}> {
-  const q = rawQuery.trim();
-  const [wikiAr, wikiEn, openLib, scholar, commonsImgs, nasaVids, wikiVids, knowledge] =
-    await Promise.all([
-      (async (): Promise<ClientBrowserResult[]> => {
-        try {
-          const r = await fetch(
-            `https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-              q
-            )}&srlimit=6&utf8=1&format=json&origin=*`
-          );
-          if (!r.ok) return [];
-          const d = (await r.json()) as {
-            query?: { search?: Array<{ title: string; snippet: string }> };
-          };
-          return (d.query?.search ?? []).map((it) => ({
-            title: it.title,
-            url: `https://ar.wikipedia.org/wiki/${encodeURIComponent(it.title.replace(/ /g, '_'))}`,
-            domain: 'ar.wikipedia.org',
-            snippet: stripHtml(it.snippet),
-            source: 'ويكيبيديا العربية',
-          }));
-        } catch {
-          return [];
-        }
-      })(),
-      (async (): Promise<ClientBrowserResult[]> => {
-        try {
-          const r = await fetch(
-            `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
-              q
-            )}&srlimit=4&utf8=1&format=json&origin=*`
-          );
-          if (!r.ok) return [];
-          const d = (await r.json()) as {
-            query?: { search?: Array<{ title: string; snippet: string }> };
-          };
-          return (d.query?.search ?? []).map((it) => ({
-            title: it.title,
-            url: `https://en.wikipedia.org/wiki/${encodeURIComponent(it.title.replace(/ /g, '_'))}`,
-            domain: 'en.wikipedia.org',
-            snippet: stripHtml(it.snippet),
-            source: 'Wikipedia',
-          }));
-        } catch {
-          return [];
-        }
-      })(),
-      (async (): Promise<ClientBrowserResult[]> => {
-        try {
-          const r = await fetch(
-            `https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=4`
-          );
-          if (!r.ok) return [];
-          const d = (await r.json()) as {
-            docs?: Array<{ key?: string; title?: string; author_name?: string[] }>;
-          };
-          return (d.docs ?? [])
-            .filter((x) => x.key && x.title)
-            .map((x) => ({
-              title: x.title!,
-              url: `https://openlibrary.org${x.key}`,
-              domain: 'openlibrary.org',
-              snippet: x.author_name?.slice(0, 2).join('، ') || 'OpenLibrary',
-              source: 'OpenLibrary',
-            }));
-        } catch {
-          return [];
-        }
-      })(),
-      (async (): Promise<ClientBrowserResult[]> => {
-        try {
-          const r = await fetch(
-            `https://api.crossref.org/works?query=${encodeURIComponent(q)}&rows=4`
-          );
-          if (!r.ok) return [];
-          const d = (await r.json()) as {
-            message?: { items?: Array<{ title?: string[]; URL?: string }> };
-          };
-          return (d.message?.items ?? [])
-            .filter((it) => it.title?.[0] && it.URL)
-            .map((it) => ({
-              title: it.title![0],
-              url: it.URL!,
-              domain: 'doi.org',
-              snippet: 'ورقة بحثية محكّمة',
-              source: 'أبحاث علمية (Scholar)',
-            }));
-        } catch {
-          return [];
-        }
-      })(),
-      (async (): Promise<ClientBrowserImage[]> => {
-        try {
-          const r = await fetch(
-            `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
-              q
-            )}&gsrlimit=8&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=640&format=json&origin=*`
-          );
-          if (!r.ok) return [];
-          const d = (await r.json()) as {
-            query?: {
-              pages?: Record<
-                string,
-                { title?: string; imageinfo?: Array<{ url?: string; thumburl?: string; mime?: string }> }
-              >;
-            };
-          };
-          return Object.values(d.query?.pages ?? {})
-            .map((p) => {
-              const info = p.imageinfo?.[0];
-              if (!info?.mime?.startsWith('image/') || info.mime.includes('svg')) return null;
-              return {
-                title: (p.title || q).replace(/^File:/i, '').replace(/[_-]+/g, ' '),
-                thumbUrl: info.thumburl || info.url || '',
-                fullUrl: info.url || info.thumburl || '',
-                source: 'Wikimedia Commons',
-              };
-            })
-            .filter((x): x is NonNullable<typeof x> => Boolean(x && x.thumbUrl));
-        } catch {
-          return [];
-        }
-      })(),
-      (async (): Promise<ClientBrowserVideo[]> => {
-        try {
-          const r = await fetch(
-            `https://images-api.nasa.gov/search?q=${encodeURIComponent(
-              q
-            )}&media_type=video&page_size=4`
-          );
-          if (!r.ok) return [];
-          const d = (await r.json()) as {
-            collection?: {
-              items?: Array<{
-                href?: string;
-                data?: Array<{ title?: string }>;
-                links?: Array<{ href?: string; rel?: string }>;
-              }>;
-            };
-          };
-          const out = await Promise.all(
-            (d.collection?.items ?? []).slice(0, 3).map(async (it) => {
-              if (!it.href) return null;
-              try {
-                const ar = await fetch(it.href);
-                if (!ar.ok) return null;
-                const assets = (await ar.json()) as string[];
-                const mp4 = assets.find((u) => /\.mp4$/i.test(u));
-                if (!mp4) return null;
-                return {
-                  title: it.data?.[0]?.title || q,
-                  streamUrl: mp4.replace(/^http:\/\//i, 'https://'),
-                  posterUrl: it.links?.find((l) => l.rel === 'preview')?.href || '',
-                  mime: 'video/mp4',
-                  source: 'NASA Video',
-                };
-              } catch {
-                return null;
-              }
-            })
-          );
-          return out.filter((x): x is NonNullable<typeof x> => Boolean(x));
-        } catch {
-          return [];
-        }
-      })(),
-      (async (): Promise<ClientBrowserVideo[]> => {
-        try {
-          const r = await fetch(
-            `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
-              `filetype:video ${q}`
-            )}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=520&format=json&origin=*`
-          );
-          if (!r.ok) return [];
-          const d = (await r.json()) as {
-            query?: {
-              pages?: Record<
-                string,
-                { title?: string; imageinfo?: Array<{ url?: string; thumburl?: string; mime?: string }> }
-              >;
-            };
-          };
-          return Object.values(d.query?.pages ?? {})
-            .map((p) => {
-              const info = p.imageinfo?.[0];
-              if (!info?.url) return null;
-              return {
-                title: (p.title || q).replace(/^File:/i, '').replace(/[_-]+/g, ' '),
-                streamUrl: info.url,
-                posterUrl: info.thumburl || '',
-                mime: info.mime || 'video/webm',
-                source: 'Wikimedia Videos',
-              };
-            })
-            .filter((x): x is NonNullable<typeof x> => Boolean(x));
-        } catch {
-          return [];
-        }
-      })(),
-      resolveClientKnowledgeFallback(q),
-    ]);
-
-  const ordered =
-    engine === 'scholar'
-      ? [...scholar, ...wikiAr, ...wikiEn, ...openLib]
-      : engine === 'archive'
-      ? [...openLib, ...wikiAr, ...wikiEn, ...scholar]
-      : [...wikiAr, ...wikiEn, ...openLib, ...scholar];
+  const ddg = await fetchDuckDuckGoInstant(topic);
+  if (ddg) return ddg;
 
   return {
-    summary:
-      knowledge?.reply ||
-      `نتائج البحث المباشر عن «${q}» من ويكيبيديا والمكتبات المفتوحة والوسائط.`,
-    results: ordered,
-    images: commonsImgs,
-    videos: [...nasaVids, ...wikiVids],
+    reply: `لم أجد نتيجة مباشرة في الموسوعة الفورية لعبارة «${clean}». جرّب صياغة السؤال بكلمات مفتاحية أو موضوع محدد، أو تأكد من ضبط مفتاح GEMINI_API_KEY على Vercel لتفعيل ردود الذكاء الاصطناعي الكاملة.`,
+    sources: [],
   };
-}
-
-export async function fetchWikipediaPageCorsFallback(rawUrl: string) {
-  try {
-    const parsed = new URL(rawUrl);
-    const m = parsed.hostname.match(/^([a-z]{2,3})\.wikipedia\.org$/i);
-    if (!m || !parsed.pathname.startsWith('/wiki/')) return null;
-    const lang = m[1].toLowerCase();
-    const rawTitle = decodeURIComponent(parsed.pathname.replace(/^\/wiki\//, ''));
-    const r = await fetch(
-      `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts|pageimages|links&explaintext=1&pithumbsize=800&pllimit=14&redirects=1&titles=${encodeURIComponent(
-        rawTitle
-      )}&format=json&origin=*`
-    );
-    if (!r.ok) return null;
-    const data = (await r.json()) as {
-      query?: {
-        pages?: Record<
-          string,
-          {
-            title?: string;
-            extract?: string;
-            thumbnail?: { source?: string };
-            links?: Array<{ title: string }>;
-          }
-        >;
-      };
-    };
-    const page = Object.values(data.query?.pages ?? {})[0];
-    if (!page?.extract) return null;
-    const blocks = page.extract
-      .split(/\n{2,}/)
-      .map((b) => b.trim())
-      .filter((b) => b.length >= 20);
-    const headings = blocks
-      .filter((b) => /^==.*==$/.test(b))
-      .map((b) => b.replace(/=+/g, '').trim())
-      .slice(0, 12);
-    const paragraphs = blocks.filter((b) => !/^==.*==$/.test(b)).slice(0, 28);
-    const links = (page.links ?? []).slice(0, 12).map((lk) => ({
-      text: lk.title,
-      url: `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(lk.title.replace(/ /g, '_'))}`,
-    }));
-    return {
-      url: rawUrl,
-      title: page.title || rawTitle,
-      description: paragraphs[0]?.slice(0, 240) || '',
-      heroImage: page.thumbnail?.source || '',
-      headings,
-      paragraphs,
-      links,
-      iframeBlocked: false,
-    };
-  } catch {
-    return null;
-  }
 }
