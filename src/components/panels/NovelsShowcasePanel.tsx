@@ -31,6 +31,7 @@ import { BookCoverArt, UserAvatar } from '../Artwork';
 import { loadLocalPdfUrl } from '../../utils/mediaStorage';
 import { PdfDocumentCanvas } from './PdfDocumentCanvas';
 import { ALL_ORIGINAL_NOVELS, mergeNovelsCatalog } from '../../data/originalNovels';
+import { createDoubleActionProps } from '../../utils/doubleTap';
 
 interface NovelsShowcasePanelProps {
   novels: Novel[];
@@ -183,9 +184,11 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
     );
 
   if (!expanded && compactNovel) {
+    const doubleProps = createDoubleActionProps(onExpand);
+
     return (
       <div
-        onDoubleClick={onExpand}
+        {...doubleProps}
         className="card-3d-depth cosmic-panel cosmic-panel-cyan rounded-2xl p-3.5 relative overflow-hidden group cursor-pointer select-none h-full min-h-0 flex flex-col justify-between"
         title="انقر نقرتين للتكبير والطيران لملء الشاشة"
       >

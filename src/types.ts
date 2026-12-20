@@ -31,7 +31,33 @@ export type NotificationSoundId =
   | 'royal-harp'
   | 'star-spark'
   | 'cyber-ping'
-  | 'soft-whisper';
+  | 'soft-whisper'
+  | 'emerald-drop'
+  | 'phoenix-trill'
+  | 'velvet-ding'
+  | 'prism-pop'
+  | 'oud-pluck'
+  | 'nay-breath'
+  | 'qanun-flick'
+  | 'desert-wind'
+  | 'rain-glass'
+  | 'zen-bowl'
+  | 'silver-flute'
+  | 'marimba-tap'
+  | 'piano-twinkle'
+  | 'synth-blip'
+  | 'retro-coin'
+  | 'laser-snap'
+  | 'bubble-rise'
+  | 'double-knock'
+  | 'amber-glow'
+  | 'moon-echo'
+  | 'sonar-ping'
+  | 'comet-zip'
+  | 'dawn-chime'
+  | 'night-owl'
+  | 'diamond-note'
+  | 'gentle-breeze';
 
 export type CallRingtoneId =
   | 'galactic-symphony'
@@ -39,7 +65,33 @@ export type CallRingtoneId =
   | 'neon-orbit'
   | 'golden-harp'
   | 'crystal-cascade'
-  | 'classic-ring';
+  | 'classic-ring'
+  | 'oriental-oud'
+  | 'andalusian-breeze'
+  | 'arabian-nights'
+  | 'desert-mirage'
+  | 'phoenix-rising'
+  | 'aurora-waltz'
+  | 'velvet-piano'
+  | 'midnight-jazz'
+  | 'sunrise-bells'
+  | 'prism-wave'
+  | 'cyber-march'
+  | 'retro-phone'
+  | 'digital-trill'
+  | 'space-odyssey'
+  | 'diamond-echo'
+  | 'emerald-chimes'
+  | 'starlight-dance'
+  | 'royal-fanfare'
+  | 'ocean-pulse'
+  | 'calm-guitar'
+  | 'mystic-flute'
+  | 'soft-lullaby'
+  | 'cosmic-tempo'
+  | 'amber-sunrise'
+  | 'sapphire-drop'
+  | 'grand-finale';
 
 export type ReaderThemeId = 'cosmic' | 'obsidian' | 'parchment' | 'emerald';
 export type ReaderFontFamilyId = 'cairo' | 'amiri' | 'tajawal';
@@ -366,6 +418,37 @@ export interface AppSettings {
   appLockPattern: number[];
   appLockBiometricsAllowed: boolean;
   appLockAutoTimer: 'immediate' | '1m' | '5m' | '15m' | 'never';
+  // Real Biometrics & Face Authentication Settings
+  appLockBiometricEnrolled?: boolean;
+  appLockBiometricCredId?: string;
+  appLockBiometricUserName?: string;
+  appLockBiometricCredentials?: Array<{
+    id: string;
+    rawId: string;
+    label: string;
+    createdAt: number;
+  }>;
+  appLockFaceEnrolled?: boolean;
+  appLockFaceSnapshot?: string;
+  appLockFaceDescriptor?: number[];
+  appLockFaceSensitivity?: 'balanced' | 'high' | 'ultra';
+  appLockSecurityQuestion?: string;
+  appLockSecurityAnswer?: string;
+  // Enhanced App Lock Features & Customization
+  appLockTheme?: 'aurora' | 'obsidian' | 'royal-gold' | 'emerald' | 'crimson';
+  appLockGreetingText?: string;
+  appLockCustomQuote?: string;
+  appLockShowClock?: boolean;
+  appLockAutoPromptBiometric?: boolean;
+  appLockScrambleKeypad?: boolean;
+  appLockInvisiblePattern?: boolean;
+  appLockSoundEnabled?: boolean;
+  appLockHapticEnabled?: boolean;
+  appLockMaxAttempts?: number;
+  appLockLockoutSeconds?: number;
+  appLockIntruderSelfieEnabled?: boolean;
+  appLockStealthBlur?: boolean;
+  menuPanelsLockedStatic?: boolean;
   // Comprehensive Keyboard & Viewport Settings
   keyboardMode: 'floating-window' | 'native-overlay';
   preventLayoutResizeOnKeyboard: boolean;

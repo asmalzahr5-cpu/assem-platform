@@ -98,6 +98,7 @@ interface AssemBrowserPanelProps {
   onToggleFavoriteNovel?: (novel: Novel) => void;
   onAttachMediaToPost?: (file: File, caption: string) => void;
   onAttachMediaToChat?: (file: File, caption: string, peerId?: string) => void;
+  onSaveToVault?: (file: File) => void | Promise<void>;
   onOpenDirectChat?: (uid: string) => void;
   onToast?: (msg: string) => void;
   isFloatingWindow?: boolean;
@@ -233,6 +234,7 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
   onToggleFavoriteNovel,
   onAttachMediaToPost,
   onAttachMediaToChat,
+  onSaveToVault,
   onOpenDirectChat,
   onToast,
   isFloatingWindow = false,
@@ -284,6 +286,7 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
   const [lightboxImg, setLightboxImg] = useState<BrowserImageItem | null>(null);
   const [lightboxVideo, setLightboxVideo] = useState<BrowserVideoItem | null>(null);
   const [downloadingMediaUrl, setDownloadingMediaUrl] = useState<string | null>(null);
+  const [activePlayingVideoUrl, setActivePlayingVideoUrl] = useState<string | null>(null);
   const [inlineReaderNovel, setInlineReaderNovel] = useState<Novel | null>(null);
 
   const currentEntry = history[historyIndex] ?? {
@@ -738,58 +741,94 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
       backendAvailable = false;
     }
 
+    // 1. Trigger Direct Download to Device
     if (backendAvailable) {
       const downloadHref = `/api/media/download?url=${encodeURIComponent(
         mediaUrl
       )}&title=${encodeURIComponent(cleanTitle)}`;
       const link = document.createElement('a');
       link.href = downloadHref;
-      link.download = cleanTitle;
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      onToast?.(
-        kind === 'video'
-          ? `بدأ تنزيل الفيديو «${cleanTitle}» مباشرة إلى جهازك`
-          : `بدأ تنزيل الصورة «${cleanTitle}» مباشرة إلى جهازك`
-      );
-      window.setTimeout(() => {
-        setDownloadingMediaUrl((curr) => (curr === mediaUrl ? null : curr));
-      }, 1800);
-      return;
-    }
-
-    // Pure static host fallback: attempt direct CORS Blob download, then direct link
-    try {
-      const mediaResp = await fetch(mediaUrl);
-      if (!mediaResp.ok) throw new Error('Media fetch failed');
-      const blob = await mediaResp.blob();
-      const objUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = objUrl;
       link.download = `${cleanTitle}.${kind === 'video' ? 'mp4' : 'jpg'}`;
       link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+    }
+
+    // 2. Fetch Blob to persist in Application Database & Vault
+    try {
+      let blob: Blob | null = null;
+      try {
+        const directResp = await fetch(mediaUrl);
+        if (directResp.ok) {
+          blob = await directResp.blob();
+        }
+      } catch {}
+
+      if (!blob && backendAvailable) {
+        try {
+          const proxyResp = await fetch(
+            `/api/media/proxy?url=${encodeURIComponent(mediaUrl)}`
+          );
+          if (proxyResp.ok) {
+            blob = await proxyResp.blob();
+          }
+        } catch {}
+      }
+
+      // If we got the blob, trigger browser fallback download if needed and store in App Database!
+      if (blob) {
+        if (!backendAvailable) {
+          const objUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = objUrl;
+          link.download = `${cleanTitle}.${kind === 'video' ? 'mp4' : 'jpg'}`;
+          link.style.display = 'none';
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          window.setTimeout(() => URL.revokeObjectURL(objUrl), 6000);
+        }
+
+        // Store into App Storage Database (IndexedDB & Firestore)
+        if (onSaveToVault) {
+          const file = new File(
+            [blob],
+            `${cleanTitle}.${kind === 'video' ? 'mp4' : 'jpg'}`,
+            { type: blob.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg') }
+          );
+          await onSaveToVault(file);
+          onToast?.(
+            kind === 'video'
+              ? `تم تنزيل الفيديو «${cleanTitle}» وتخزينه في قاعدة بيانات وخزينة التطبيق بنجاح!`
+              : `تم تنزيل الصورة «${cleanTitle}» وحفظها في قاعدة البيانات بنجاح!`
+          );
+          return;
+        }
+      } else if (!backendAvailable) {
+        // Fallback open direct link if blob blocked by remote CORS
+        const link = document.createElement('a');
+        link.href = mediaUrl;
+        link.download = `${cleanTitle}.${kind === 'video' ? 'mp4' : 'jpg'}`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.style.display = 'none';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }
+
       onToast?.(
         kind === 'video'
-          ? `بدأ تنزيل الفيديو «${cleanTitle}» إلى جهازك`
-          : `بدأ تنزيل الصورة «${cleanTitle}» إلى جهازك`
+          ? `بدأ تنزيل الفيديو «${cleanTitle}» وجاري تسجيله في قاعدة البيانات`
+          : `بدأ تنزيل الصورة «${cleanTitle}»`
       );
     } catch {
-      const link = document.createElement('a');
-      link.href = mediaUrl;
-      link.download = cleanTitle;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.style.display = 'none';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      onToast?.('تم فتح رابط التنزيل المباشر للملف.');
+      onToast?.(
+        kind === 'video'
+          ? `بدأ تنزيل الفيديو «${cleanTitle}» مباشرة إلى جهازك`
+          : `بدأ تنزيل الصورة «${cleanTitle}»`
+      );
     } finally {
       window.setTimeout(() => {
         setDownloadingMediaUrl((curr) => (curr === mediaUrl ? null : curr));
@@ -1643,18 +1682,23 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
                                 controls
                                 preload="metadata"
                                 playsInline
+                                onPlay={() => setActivePlayingVideoUrl(vid.streamUrl)}
                                 className="w-full h-full object-contain"
                               />
-                              {/* Prominent Floating Download Arrow + Fullscreen View Button on Displayed Video */}
+                              {/* Prominent Floating Download Arrow + Fullscreen View Button on Displayed/Playing Video */}
                               <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    handleDirectMediaDownload(vid.streamUrl, vid.title, 'video')
+                                    void handleDirectMediaDownload(vid.streamUrl, vid.title, 'video')
                                   }
-                                  title="تنزيل الفيديو مباشرة"
-                                  aria-label="سهم تنزيل الفيديو"
-                                  className="w-9 h-9 rounded-full bg-gradient-to-br from-fuchsia-500 via-purple-500 to-cyan-500 text-white border border-white/40 shadow-[0_0_16px_rgba(217,70,239,0.75)] flex items-center justify-center cursor-pointer hover:scale-110 transition-transform"
+                                  title="سهم تنزيل وحفظ الفيديو في قاعدة بيانات وخزينة التطبيق"
+                                  aria-label="سهم تنزيل وحفظ الفيديو"
+                                  className={`w-9 h-9 rounded-full text-white border border-white/50 flex items-center justify-center cursor-pointer transition-all duration-300 ${
+                                    activePlayingVideoUrl === vid.streamUrl
+                                      ? 'bg-gradient-to-br from-emerald-500 via-cyan-500 to-indigo-500 shadow-[0_0_24px_rgba(52,211,153,0.95)] scale-110 animate-pulse'
+                                      : 'bg-gradient-to-br from-fuchsia-500 via-purple-500 to-cyan-500 shadow-[0_0_16px_rgba(217,70,239,0.75)] hover:scale-110'
+                                  }`}
                                 >
                                   {isDownloading ? (
                                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -1672,6 +1716,16 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
                                   <Maximize2 className="w-4 h-4" />
                                 </button>
                               </div>
+
+                              {/* Glowing badge when video is actively playing */}
+                              {activePlayingVideoUrl === vid.streamUrl && (
+                                <div className="absolute bottom-2 right-2 z-10 pointer-events-none">
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/90 text-slate-950 font-black text-[10px] flex items-center gap-1 shadow-md">
+                                    <ArrowDownToLine className="w-3 h-3" />
+                                    <span>انقر السهم للتخزين بالقاعدة</span>
+                                  </span>
+                                </div>
+                              )}
                             </div>
                             <div className="flex items-center justify-between gap-2">
                               <button
@@ -2019,7 +2073,7 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
                   ) : (
                     <ArrowDownToLine className="w-4 h-4" />
                   )}
-                  <span>سهم تنزيل الفيديو</span>
+                  <span>سهم تنزيل وتخزين بالقاعدة</span>
                 </button>
                 <button
                   type="button"
@@ -2044,14 +2098,14 @@ export const AssemBrowserPanel: React.FC<AssemBrowserPanelProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  handleDirectMediaDownload(
+                  void handleDirectMediaDownload(
                     lightboxVideo.streamUrl,
                     lightboxVideo.title,
                     'video'
                   )
                 }
-                title="تنزيل الفيديو مباشرة"
-                aria-label="تنزيل الفيديو مباشرة"
+                title="سهم تنزيل وحفظ الفيديو في قاعدة بيانات وخزينة التطبيق"
+                aria-label="سهم تنزيل وحفظ الفيديو في قاعدة البيانات"
                 className="absolute top-3 left-3 z-20 w-11 h-11 rounded-full bg-gradient-to-br from-fuchsia-500 via-purple-500 to-cyan-500 text-white border-2 border-white/60 shadow-[0_0_24px_rgba(217,70,239,0.85)] flex items-center justify-center cursor-pointer hover:scale-110 transition-transform"
               >
                 {downloadingMediaUrl === lightboxVideo.streamUrl ? (

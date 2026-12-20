@@ -38,6 +38,9 @@ import {
   ORIGINAL_NOVEL_IDS,
   mergeNovelsCatalog,
 } from '../../data/originalNovels';
+import { searchLibrariesCorsFallback } from '../../utils/localToolsFallback';
+import { getMassiveCatalogSlice } from '../../data/massiveLibraryCatalog';
+import { createDoubleActionProps } from '../../utils/doubleTap';
 
 import imgKotobati from '../../assets/images/lib_kotobati_1797343046538.jpg';
 import imgNoorBook from '../../assets/images/lib_noorbook_1797343047420.jpg';
@@ -232,21 +235,43 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
     const targetLib = rotatingLibs[(nextPage - 1) % rotatingLibs.length];
     onToast?.('جاري البحث وسحب +100 رواية خيالية ومتنوعة إلى مكتبتك...');
     try {
-      const resp = await fetch('/api/libraries/catalog', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(45000),
-        body: JSON.stringify({
-          libraryId: targetLib,
-          query: librarySearch.trim(),
-          category: nextPage === 1 && !librarySearch.trim() ? 'فانتازيا-وأساطير' : '',
-          page: Math.max(1, Math.ceil(nextPage / rotatingLibs.length)),
-          limit: 125,
-        }),
-      });
-      if (!resp.ok) throw new Error('تعذر الاتصال بالمكتبات');
-      const data = (await resp.json()) as { books?: ExternalBookSummary[] };
-      const incoming = Array.isArray(data.books) ? data.books : [];
+      const batchPage = Math.max(1, Math.ceil(nextPage / rotatingLibs.length));
+      const localBatch = getMassiveCatalogSlice({
+        libraryId: targetLib,
+        query: librarySearch.trim(),
+        category: nextPage === 1 && !librarySearch.trim() ? 'فانتازيا' : '',
+        page: batchPage,
+        limit: 120,
+      }).books;
+      let liveIncoming: ExternalBookSummary[] = [];
+      try {
+        const resp = await fetch('/api/libraries/catalog', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: AbortSignal.timeout(7000),
+          body: JSON.stringify({
+            libraryId: targetLib,
+            query: librarySearch.trim(),
+            category: nextPage === 1 && !librarySearch.trim() ? 'فانتازيا-وأساطير' : '',
+            page: batchPage,
+            limit: 125,
+          }),
+        });
+        if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
+          const data = (await resp.json()) as { books?: ExternalBookSummary[] };
+          liveIncoming = Array.isArray(data.books) ? data.books : [];
+        }
+      } catch {
+        try {
+          liveIncoming = await searchLibrariesCorsFallback({
+            libraryId: targetLib,
+            query: librarySearch.trim() || 'رواية خيالية عربية',
+            page: batchPage,
+            limit: 30,
+          });
+        } catch {}
+      }
+      const incoming: ExternalBookSummary[] = [...liveIncoming, ...localBatch];
 
       const seenTitles = new Set(
         pulledLibraryBooks.map((b) => `${b.title.trim().toLowerCase()}::${b.author.trim().toLowerCase()}`)
@@ -335,9 +360,11 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
       : [];
 
   if (!expanded) {
+    const doubleProps = createDoubleActionProps(onExpand);
+
     return (
       <div
-        onDoubleClick={onExpand}
+        {...doubleProps}
         className="card-3d-depth cosmic-panel cosmic-panel-cyan rounded-2xl p-3.5 relative overflow-hidden group cursor-pointer select-none h-full flex flex-col justify-center"
         title="انقر نقرتين للتكبير والطيران لملء الشاشة"
       >

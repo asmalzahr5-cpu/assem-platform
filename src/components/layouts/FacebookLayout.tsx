@@ -1473,6 +1473,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             onToggleFavoriteNovel={props.onToggleFavoriteNovel}
             onAttachMediaToPost={props.onAttachCreativeToPost}
             onAttachMediaToChat={props.onAttachCreativeToChat}
+            onSaveToVault={props.onUploadFile}
             onToast={props.onToast}
           />
         )}

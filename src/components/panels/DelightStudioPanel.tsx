@@ -23,6 +23,7 @@ import {
 import { auth, authFetch } from '../../firebase';
 import type { MediaFileItem, Novel, SocialPost } from '../../types';
 import { playNotificationSound } from '../../utils/soundEngine';
+import { saveLocalWorkspaceItem } from '../../utils/localToolsFallback';
 
 interface DelightStudioPanelProps {
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
@@ -334,32 +335,36 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
   }, []);
 
   const handleSaveQuoteToSql = async () => {
-    if (!auth.currentUser) {
-      onToast('يرجى تسجيل الدخول بحساب Google أولاً للحفظ في Cloud SQL.');
-      return;
-    }
+    const payload = {
+      toolType: 'quote_note',
+      title: quoteAuthor.trim() || 'بطاقة اقتباس أدبي',
+      inputSummary: quoteText.slice(0, 120),
+      outputJson: {
+        quote: quoteText,
+        author: quoteAuthor,
+        signature: quoteSignature,
+        theme: quoteTheme,
+        font: quoteFont,
+      },
+    };
     setSavingSql(true);
     try {
-      const res = await authFetch('/api/sql/workspace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          toolType: 'quote_note',
-          title: quoteAuthor.trim() || 'بطاقة اقتباس أدبي',
-          inputSummary: quoteText.slice(0, 120),
-          outputJson: {
-            quote: quoteText,
-            author: quoteAuthor,
-            signature: quoteSignature,
-            theme: quoteTheme,
-            font: quoteFont,
-          },
-        }),
-      });
-      if (!res.ok) throw new Error('failed');
-      onToast('تم حفظ الاقتباس في أرشيف Cloud SQL بنجاح!');
+      if (auth.currentUser) {
+        const res = await authFetch('/api/sql/workspace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          onToast('تم حفظ الاقتباس في أرشيف Cloud SQL بنجاح!');
+          return;
+        }
+      }
+      saveLocalWorkspaceItem(payload);
+      onToast('تم حفظ الاقتباس في الأرشيف المحلي للجهاز بنجاح!');
     } catch {
-      onToast('تعذر حفظ الاقتباس في قاعدة البيانات حالياً.');
+      saveLocalWorkspaceItem(payload);
+      onToast('تم حفظ الاقتباس في الأرشيف المحلي للجهاز بنجاح!');
     } finally {
       setSavingSql(false);
     }

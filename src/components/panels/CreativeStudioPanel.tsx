@@ -39,7 +39,10 @@ import {
   VIDEO_MOTION_PRESETS,
   VideoMotionPreset,
 } from '../../utils/creativeGenerator';
-import { resolveClientKnowledgeFallback } from '../../utils/clientKnowledgeFallback';
+import {
+  resolveClientKnowledgeFallback,
+  searchBrowserCorsFallback,
+} from '../../utils/clientKnowledgeFallback';
 
 interface CreativeStudioPanelProps {
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
@@ -543,9 +546,29 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
       }
 
       if (!fallbackReply) {
+        try {
+          const corsSearch = await searchBrowserCorsFallback(userMsg.text, 'all');
+          if (corsSearch.summary) {
+            fallbackReply = corsSearch.summary;
+          } else if (corsSearch.results.length > 0) {
+            fallbackReply = corsSearch.results
+              .slice(0, 2)
+              .map((r) => `**${r.title}**\n${r.snippet || ''}`)
+              .join('\n\n');
+          }
+          fallbackSources = corsSearch.results.slice(0, 4).map((r) => ({
+            title: r.title,
+            url: r.url,
+          }));
+        } catch {
+          // Ignore browser CORS fallback error
+        }
+      }
+
+      if (!fallbackReply) {
         fallbackReply = capturedImg
-          ? 'تم استلام الصورة المرفقة، لكن تحليل الصور يتطلب اتصالاً بخادم الذكاء الاصطناعي ومفتاح GEMINI_API_KEY.'
-          : 'أهلاً بك! لم أجد مقالة مطابقة تماماً لعبارة البحث الحالية؛ جرّب كتابة الموضوع بصيغة أوضح أو تأكد من اتصال الإنترنت.';
+          ? 'تم استلام الصورة المرفقة، لكن تحليل الصور العميق يتطلب اتصالاً بخادم ذكاء اصطناعي متصل بمفتاح API.'
+          : 'أهلاً بك! أنا «ذكاء عاصم»، متاح دائماً معك. جرّب كتابة الموضوع بصيغة أوضح وسأبحث لك مباشرة عبر المصادر المفتوحة.';
       }
 
       setAiMessages((prev) => [
@@ -582,7 +605,7 @@ export const CreativeStudioPanel: React.FC<CreativeStudioPanelProps> = ({
           height: dims.height,
         }),
       });
-      if (resp.ok) {
+      if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
         const data = (await resp.json()) as { svg?: string };
         if (data.svg) {
           const rendered = await rasterizeSvgToPngFile(

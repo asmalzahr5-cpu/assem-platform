@@ -319,9 +319,14 @@ export default function App() {
     return Boolean(initial.settings.appLockEnabled);
   });
 
+  const [isStealthBlurred, setIsStealthBlurred] = useState(false);
+  const lastHiddenAtRef = useRef<number | null>(null);
+  const hasHydratedLockRef = useRef(false);
+
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   const handleUnlockApp = useCallback(() => {
+    lastHiddenAtRef.current = null;
     setIsAppLocked(false);
   }, []);
 
@@ -361,17 +366,64 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    if (!settings.appLockEnabled) return;
-    const handleVis = () => {
-      if (document.visibilityState === 'hidden') {
-        if (settings.appLockAutoTimer === 'immediate') {
-          setIsAppLocked(true);
-        }
+    if (!settings.appLockEnabled) {
+      setIsStealthBlurred(false);
+      return;
+    }
+    const getTimeoutMs = () => {
+      switch (settings.appLockAutoTimer) {
+        case 'immediate':
+          return 0;
+        case '1m':
+          return 60_000;
+        case '5m':
+          return 5 * 60_000;
+        case '15m':
+          return 15 * 60_000;
+        case 'never':
+          return null;
+        default:
+          return 0;
       }
     };
+    const handleVis = () => {
+      if (document.visibilityState === 'hidden') {
+        lastHiddenAtRef.current = Date.now();
+        if (settings.appLockStealthBlur !== false) {
+          setIsStealthBlurred(true);
+        }
+        const limit = getTimeoutMs();
+        if (limit === 0) {
+          setIsAppLocked(true);
+        }
+      } else {
+        setIsStealthBlurred(false);
+        const limit = getTimeoutMs();
+        if (limit !== null && lastHiddenAtRef.current !== null) {
+          if (Date.now() - lastHiddenAtRef.current >= limit) {
+            setIsAppLocked(true);
+          }
+        }
+        lastHiddenAtRef.current = null;
+      }
+    };
+    const handleWindowBlur = () => {
+      if (settings.appLockStealthBlur !== false) {
+        setIsStealthBlurred(true);
+      }
+    };
+    const handleWindowFocus = () => {
+      setIsStealthBlurred(false);
+    };
     document.addEventListener('visibilitychange', handleVis);
-    return () => document.removeEventListener('visibilitychange', handleVis);
-  }, [settings.appLockEnabled, settings.appLockAutoTimer]);
+    window.addEventListener('blur', handleWindowBlur);
+    window.addEventListener('focus', handleWindowFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVis);
+      window.removeEventListener('blur', handleWindowBlur);
+      window.removeEventListener('focus', handleWindowFocus);
+    };
+  }, [settings.appLockEnabled, settings.appLockAutoTimer, settings.appLockStealthBlur]);
 
   // Real Authenticated User, Directory, Chats & Incoming Calls (With Offline Hydration)
   const [authUser, setAuthUser] = useState<{
@@ -551,6 +603,17 @@ export default function App() {
     );
   }, [settings.ambientSound, settings.alertVolume, settings.isAuthenticated]);
 
+  // Static vs Floating Menus & Panels Sync (Rock-Solid Motionless Default)
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      if (settings.menuPanelsLockedStatic === false) {
+        document.body.classList.add('enable-floating');
+      } else {
+        document.body.classList.remove('enable-floating');
+      }
+    }
+  }, [settings.menuPanelsLockedStatic]);
+
   // 1. Firebase Auth & Profile/Private-Settings Hydration (With Offline Entry Support)
   useEffect(() => {
     if (!navigator.onLine) {
@@ -687,6 +750,36 @@ export default function App() {
           assign('autoEnableCamera', ps.autoEnableCamera);
           assign('preferredMicId', ps.preferredMicId);
           assign('preferredCamId', ps.preferredCamId);
+          assign('appLockEnabled', ps.appLockEnabled);
+          assign('appLockMethod', ps.appLockMethod);
+          assign('appLockPin', ps.appLockPin);
+          assign('appLockPattern', ps.appLockPattern);
+          assign('appLockBiometricsAllowed', ps.appLockBiometricsAllowed);
+          assign('appLockAutoTimer', ps.appLockAutoTimer);
+          assign('appLockBiometricEnrolled', ps.appLockBiometricEnrolled);
+          assign('appLockBiometricCredId', ps.appLockBiometricCredId);
+          assign('appLockBiometricCredentials', ps.appLockBiometricCredentials);
+          assign('appLockFaceSensitivity', ps.appLockFaceSensitivity);
+          assign('appLockSecurityQuestion', ps.appLockSecurityQuestion);
+          assign('appLockSecurityAnswer', ps.appLockSecurityAnswer);
+          assign('appLockTheme', ps.appLockTheme);
+          assign('appLockGreetingText', ps.appLockGreetingText);
+          assign('appLockCustomQuote', ps.appLockCustomQuote);
+          assign('appLockShowClock', ps.appLockShowClock);
+          assign('appLockAutoPromptBiometric', ps.appLockAutoPromptBiometric);
+          assign('appLockScrambleKeypad', ps.appLockScrambleKeypad);
+          assign('appLockInvisiblePattern', ps.appLockInvisiblePattern);
+          assign('appLockSoundEnabled', ps.appLockSoundEnabled);
+          assign('appLockHapticEnabled', ps.appLockHapticEnabled);
+          assign('appLockMaxAttempts', ps.appLockMaxAttempts);
+          assign('appLockLockoutSeconds', ps.appLockLockoutSeconds);
+          assign('appLockIntruderSelfieEnabled', ps.appLockIntruderSelfieEnabled);
+          assign('appLockStealthBlur', ps.appLockStealthBlur);
+          assign('menuPanelsLockedStatic', ps.menuPanelsLockedStatic);
+          if (!hasHydratedLockRef.current && ps.appLockEnabled === true) {
+            hasHydratedLockRef.current = true;
+            setIsAppLocked(true);
+          }
         }
 
         setSettings((prev) => ({ ...prev, ...patch }));
@@ -1867,6 +1960,32 @@ export default function App() {
         'autoEnableCamera',
         'preferredMicId',
         'preferredCamId',
+        'appLockEnabled',
+        'appLockMethod',
+        'appLockPin',
+        'appLockPattern',
+        'appLockBiometricsAllowed',
+        'appLockAutoTimer',
+        'appLockBiometricEnrolled',
+        'appLockBiometricCredId',
+        'appLockBiometricCredentials',
+        'appLockFaceSensitivity',
+        'appLockSecurityQuestion',
+        'appLockSecurityAnswer',
+        'appLockTheme',
+        'appLockGreetingText',
+        'appLockCustomQuote',
+        'appLockShowClock',
+        'appLockAutoPromptBiometric',
+        'appLockScrambleKeypad',
+        'appLockInvisiblePattern',
+        'appLockSoundEnabled',
+        'appLockHapticEnabled',
+        'appLockMaxAttempts',
+        'appLockLockoutSeconds',
+        'appLockIntruderSelfieEnabled',
+        'appLockStealthBlur',
+        'menuPanelsLockedStatic',
       ];
       if (privateKeys.some((k) => k in queued)) {
         const merged = { ...latestSettingsRef.current, ...queued };
@@ -1903,6 +2022,36 @@ export default function App() {
             autoEnableCamera: merged.autoEnableCamera,
             preferredMicId: (merged.preferredMicId || '').slice(0, 150),
             preferredCamId: (merged.preferredCamId || '').slice(0, 150),
+            appLockEnabled: merged.appLockEnabled === true,
+            appLockMethod: merged.appLockMethod || 'pin',
+            appLockPin: (merged.appLockPin || '1234').slice(0, 8),
+            appLockPattern: Array.isArray(merged.appLockPattern)
+              ? merged.appLockPattern.slice(0, 9)
+              : [0, 1, 2, 4, 6, 7, 8],
+            appLockBiometricsAllowed: merged.appLockBiometricsAllowed !== false,
+            appLockAutoTimer: merged.appLockAutoTimer || 'immediate',
+            appLockBiometricEnrolled: merged.appLockBiometricEnrolled === true,
+            appLockBiometricCredId: (merged.appLockBiometricCredId || '').slice(0, 500),
+            appLockBiometricCredentials: Array.isArray(merged.appLockBiometricCredentials)
+              ? merged.appLockBiometricCredentials.slice(0, 6)
+              : [],
+            appLockFaceSensitivity: merged.appLockFaceSensitivity || 'balanced',
+            appLockSecurityQuestion: (merged.appLockSecurityQuestion || '').slice(0, 200),
+            appLockSecurityAnswer: (merged.appLockSecurityAnswer || '').slice(0, 200),
+            appLockTheme: merged.appLockTheme || 'aurora',
+            appLockGreetingText: (merged.appLockGreetingText || '').slice(0, 80),
+            appLockCustomQuote: (merged.appLockCustomQuote || '').slice(0, 220),
+            appLockShowClock: merged.appLockShowClock !== false,
+            appLockAutoPromptBiometric: merged.appLockAutoPromptBiometric !== false,
+            appLockScrambleKeypad: merged.appLockScrambleKeypad === true,
+            appLockInvisiblePattern: merged.appLockInvisiblePattern === true,
+            appLockSoundEnabled: merged.appLockSoundEnabled !== false,
+            appLockHapticEnabled: merged.appLockHapticEnabled !== false,
+            appLockMaxAttempts: Math.max(3, Math.min(10, merged.appLockMaxAttempts || 5)),
+            appLockLockoutSeconds: Math.max(10, Math.min(300, merged.appLockLockoutSeconds || 30)),
+            appLockIntruderSelfieEnabled: merged.appLockIntruderSelfieEnabled === true,
+            appLockStealthBlur: merged.appLockStealthBlur !== false,
+            menuPanelsLockedStatic: merged.menuPanelsLockedStatic !== false,
             updatedAt: serverTimestamp(),
           },
           { merge: true }
@@ -4666,6 +4815,7 @@ export default function App() {
             onToggleFavoriteNovel={(novel) => void handleToggleFavoriteNovel(novel)}
             onAttachMediaToPost={handleAttachCreativeToPost}
             onAttachMediaToChat={handleAttachCreativeToChat}
+            onSaveToVault={handleUploadMediaFile}
             onToast={showToast}
           />
         )}
@@ -4751,12 +4901,28 @@ export default function App() {
         </AppErrorBoundary>
       </FlyingPanelOverlay>
 
+      {/* Stealth Privacy Blur Overlay (hides content in app-switcher when blurred) */}
+      {isStealthBlurred && !isAppLocked && settings.appLockEnabled && (
+        <div
+          dir="rtl"
+          className="fixed inset-0 z-[240] bg-slate-950/90 backdrop-blur-3xl flex flex-col items-center justify-center gap-3 pointer-events-none"
+        >
+          <span className="text-3xl font-display font-black text-cyan-200 tracking-wide">
+            منصة عاصم المحمية
+          </span>
+          <span className="text-xs text-sky-200/80">
+            تم إخفاء المحتوى تلقائياً لحماية خصوصيتك
+          </span>
+        </div>
+      )}
+
       {/* App Lock Screen Overlay */}
       {isAppLocked && (
         <AppLockScreen
           settings={settings}
           onUnlock={handleUnlockApp}
           onToast={showToast}
+          onUpdateSettings={handleUpdateSettings}
         />
       )}
 

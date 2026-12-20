@@ -12,6 +12,7 @@ import type { MediaFileItem, Novel, SocialPost } from '../../types';
 import { AssemEmblemA3D } from '../Artwork';
 import { PostMediaBlock } from './PostMediaBlock';
 import { AssemBrowserPanel } from './AssemBrowserPanel';
+import { createDoubleActionProps } from '../../utils/doubleTap';
 
 interface FloatingPhotosMiniPanelProps {
   posts: SocialPost[];
@@ -46,9 +47,11 @@ export const FloatingPhotosMiniPanel: React.FC<FloatingPhotosMiniPanelProps> = (
     return [...fromPosts, ...fromFiles];
   }, [posts, files]);
 
+  const doubleProps = createDoubleActionProps(onExpand);
+
   return (
     <div
-      onDoubleClick={onExpand}
+      {...doubleProps}
       onClick={onExpand}
       title="انقر أو اضغط مرتين لفتح معرض الصور المحلق بملء الشاشة"
       className="cosmic-float-a cosmic-panel cosmic-panel-cyan rounded-2xl px-3 py-2 relative overflow-hidden cursor-pointer group flex items-center justify-between gap-2.5 h-[72px]"
@@ -153,9 +156,11 @@ export const FloatingVideosMiniPanel: React.FC<FloatingVideosMiniPanelProps> = (
   );
   const totalCount = videoPosts.length + videoFilesCount;
 
+  const doubleProps = createDoubleActionProps(onExpand);
+
   return (
     <div
-      onDoubleClick={onExpand}
+      {...doubleProps}
       onClick={onExpand}
       title="انقر أو اضغط مرتين لفتح مسرح الفيديو المحلق بملء الشاشة"
       className="cosmic-float-b cosmic-panel cosmic-panel-purple rounded-2xl px-3 py-2 relative overflow-hidden cursor-pointer group flex items-center justify-between gap-2.5 h-[72px]"

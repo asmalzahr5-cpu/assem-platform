@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { PanelId } from '../../types';
 import { AssemEmblemA3D } from '../Artwork';
+import { createDoubleActionProps } from '../../utils/doubleTap';
 
 interface SidebarPanelProps {
   activeSection: PanelId | null;
@@ -125,8 +126,11 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
   expanded = false,
 }) => {
   if (!expanded) {
+    const doubleProps = createDoubleActionProps(onExpandSidebar);
+
     return (
       <aside
+        {...doubleProps}
         onClick={(e) => {
           // Clicking anywhere on the panel card frame/empty space also expands smoothly
           if ((e.target as HTMLElement).closest('button[data-sidebar-item="1"]')) {
@@ -134,9 +138,8 @@ export const SidebarPanel: React.FC<SidebarPanelProps> = ({
           }
           onExpandSidebar();
         }}
-        onDoubleClick={onExpandSidebar}
         className="sidebar-3d-tilt cosmic-panel cosmic-panel-cyan rounded-2xl p-2 sm:p-2.5 relative z-20 group cursor-pointer select-none h-full flex flex-col justify-between pointer-events-auto"
-        title="انقر مرتين أو اضغط زر التكبير لفتح القائمة الرئيسية بسلاسة"
+        title="انقر نقرتين للتكبير والطيران لملء الشاشة مباشرة"
       >
         {/* Clickable Sidebar Header -> Smoothly expands main menu */}
         <button

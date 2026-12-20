@@ -14,7 +14,8 @@ import {
   RotateCcw,
   Sun,
 } from 'lucide-react';
-import { authFetch } from '../../firebase';
+import { auth, authFetch } from '../../firebase';
+import { saveLocalWorkspaceItem } from '../../utils/localToolsFallback';
 
 export type SceneExhibitId = 'observatory' | 'citadel' | 'phoenix' | 'orrery';
 export type SceneMoodId = 'cosmic-dawn' | 'royal-gold' | 'deep-indigo';
@@ -650,33 +651,37 @@ export const ThreeSceneStudio: React.FC<ThreeSceneStudioProps> = ({
 
   const handleSavePresetToSql = async () => {
     setSavingPreset(true);
+    const activeExhibit = EXHIBITS.find((e) => e.id === exhibit)!;
+    const camPos = cameraRef.current
+      ? [
+          Number(cameraRef.current.position.x.toFixed(2)),
+          Number(cameraRef.current.position.y.toFixed(2)),
+          Number(cameraRef.current.position.z.toFixed(2)),
+        ]
+      : [9.5, 6.2, 11.5];
+    const payload = {
+      toolType: 'scene_preset',
+      title: `مشهد 3D: ${activeExhibit.label}`,
+      inputSummary: `الإضاءة: ${MOODS[mood].label} | الكاميرا: (${camPos.join(', ')})`,
+      outputJson: { exhibit, mood, cameraPosition: camPos },
+    };
     try {
-      const activeExhibit = EXHIBITS.find((e) => e.id === exhibit)!;
-      const camPos = cameraRef.current
-        ? [
-            Number(cameraRef.current.position.x.toFixed(2)),
-            Number(cameraRef.current.position.y.toFixed(2)),
-            Number(cameraRef.current.position.z.toFixed(2)),
-          ]
-        : [9.5, 6.2, 11.5];
-      const res = await authFetch('/api/sql/workspace', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          toolType: 'scene_preset',
-          title: `مشهد 3D: ${activeExhibit.label}`,
-          inputSummary: `الإضاءة: ${MOODS[mood].label} | الكاميرا: (${camPos.join(', ')})`,
-          outputJson: { exhibit, mood, cameraPosition: camPos },
-        }),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        onToast(data.error || 'سجّل الدخول بحساب Google لحفظ إعداد المشهد في Cloud SQL.');
-      } else {
-        onToast('تم حفظ تكوين المشهد ثلاثي الأبعاد في Cloud SQL بنجاح!');
+      if (auth.currentUser) {
+        const res = await authFetch('/api/sql/workspace', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          onToast('تم حفظ تكوين المشهد ثلاثي الأبعاد في Cloud SQL بنجاح!');
+          return;
+        }
       }
+      saveLocalWorkspaceItem(payload);
+      onToast('تم حفظ تكوين المشهد ثلاثي الأبعاد في الأرشيف المحلي بنجاح!');
     } catch {
-      onToast('تعذر الاتصال بالخادم لحفظ المشهد.');
+      saveLocalWorkspaceItem(payload);
+      onToast('تم حفظ تكوين المشهد ثلاثي الأبعاد في الأرشيف المحلي بنجاح!');
     } finally {
       setSavingPreset(false);
     }

@@ -37,10 +37,22 @@ import {
   Users,
   Video,
   Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import { auth, testConnection } from '../../firebase';
 import { DEFAULT_SETTINGS } from '../../data/initialData';
+import {
+  clearAppLockAuditLog,
+  extractFaceDescriptorFromMedia,
+  loadAppLockAuditLog,
+  loadStoredBiometricCredentials,
+  registerBiometricCredential,
+  saveStoredBiometricCredentials,
+  saveStoredFaceEnrollment,
+  verifyBiometricCredential,
+  type AppLockAuditEntry,
+} from '../../utils/biometrics';
 import type {
   AppSettings,
   CallRingtoneId,
@@ -129,6 +141,71 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     'idle'
   );
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+
+  // Real Biometric & Face Recognition State
+  const [faceEnrollModalOpen, setFaceEnrollModalOpen] = useState(false);
+  const faceVideoRef = useRef<HTMLVideoElement | null>(null);
+  const faceStreamRef = useRef<MediaStream | null>(null);
+  const [isFaceCapturing, setIsFaceCapturing] = useState(false);
+  const [isTestingBio, setIsTestingBio] = useState(false);
+  const [newFingerLabel, setNewFingerLabel] = useState('');
+  const [auditLog, setAuditLog] = useState<AppLockAuditEntry[]>(() => loadAppLockAuditLog());
+  const [showAuditModal, setShowAuditModal] = useState(false);
+
+  const startFaceCaptureModal = async () => {
+    setFaceEnrollModalOpen(true);
+    setIsFaceCapturing(false);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 360 }, height: { ideal: 360 } },
+      });
+      faceStreamRef.current = stream;
+      if (faceVideoRef.current) {
+        faceVideoRef.current.srcObject = stream;
+        await faceVideoRef.current.play().catch(() => {});
+      }
+    } catch {
+      onToast('تعذر فتح الكاميرا، يرجى منح إذن الكاميرا للمتصفح');
+      setFaceEnrollModalOpen(false);
+    }
+  };
+
+  const closeFaceCaptureModal = () => {
+    if (faceStreamRef.current) {
+      faceStreamRef.current.getTracks().forEach((track) => track.stop());
+      faceStreamRef.current = null;
+    }
+    setFaceEnrollModalOpen(false);
+  };
+
+  const handleCaptureAndSaveFace = () => {
+    if (!faceVideoRef.current || faceVideoRef.current.readyState < 2) {
+      onToast('يرجى الانتظار حتى تظهر الكاميرا بوضوح');
+      return;
+    }
+    setIsFaceCapturing(true);
+    const analysis = extractFaceDescriptorFromMedia(faceVideoRef.current);
+    if (!analysis || analysis.brightness < 18) {
+      onToast('الإضاءة خافتة، يُرجى التوجه نحو مصدر ضوء مناسب');
+      setIsFaceCapturing(false);
+      return;
+    }
+
+    onUpdateSettings({
+      appLockFaceEnrolled: true,
+      appLockFaceSnapshot: analysis.snapshotUrl,
+      appLockFaceDescriptor: analysis.descriptor,
+    });
+    saveStoredFaceEnrollment({
+      enrolled: true,
+      snapshot: analysis.snapshotUrl,
+      descriptor: analysis.descriptor,
+    });
+
+    setIsFaceCapturing(false);
+    closeFaceCaptureModal();
+    onToast('تم تسجيل وحفظ بصمة وجهك الحقيقية بنجاح!');
+  };
 
   const loadDevices = async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -881,16 +958,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
           )}
 
-          {/* APP LOCK & BIOMETRICS */}
+          {/* APP LOCK & REAL BIOMETRICS */}
           {activeTab === 'app_lock' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-white/10 pb-3">
                 <div>
                   <h3 className="font-display font-extrabold text-base text-white">
-                    قفل التطبيق والأمان الحيوي
+                    قفل التطبيق والأمان الحيوي الحقيقي
                   </h3>
                   <p className="text-xs text-sky-200/80 mt-0.5">
-                    حماية فتح التطبيق برمز PIN أو قفل النمط أو بصمة الإصبع أو بصمة الوجه
+                    حماية فتح التطبيق برمز PIN أو بمستشعر البصمة الفيزيائي للجهاز أو بالتعرف على الوجه عبر الكاميرا
                   </p>
                 </div>
                 {onLockAppNow && (
@@ -906,8 +983,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
 
               <ToggleRow
-                title="تفعيل قفل التطبيق وطلب رمز المرور"
-                desc="عرض شاشة الأمان فور فتح التطبيق لحماية خصوصية محادثاتك ورواياتك"
+                title="تفعيل قفل التطبيق وطلب الحماية عند الفتح"
+                desc="عرض شاشة الأمان فور فتح التطبيق لحماية خصوصية محادثاتك ورواياتك وخزنة ملفاتك"
                 checked={settings.appLockEnabled === true}
                 onChange={(v) => {
                   onUpdateSettings({ appLockEnabled: v });
@@ -917,15 +994,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
               <div className="space-y-2">
                 <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
-                  طريقة فتح القفل الأساسية المفضلة
+                  طريقة فتح القفل الافتراضية
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {(
                     [
                       ['pin', 'رمز PIN الرقمي', KeyRound],
                       ['pattern', 'قفل النمط التفاعلي', Grid3X3],
-                      ['biometric', 'بصمة الإصبع الحيوية', Fingerprint],
-                      ['face', 'بصمة الوجه الذكية', ScanFace],
+                      ['biometric', 'بصمة الإصبع الحقيقية', Fingerprint],
+                      ['face', 'بصمة الوجه بالكاميرا', ScanFace],
                     ] as const
                   ).map(([method, label, Icon]) => (
                     <button
@@ -948,7 +1025,282 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
               </div>
 
-              {/* PIN Code Setting Card */}
+              {/* 1. Real Hardware Fingerprint Enrollment Card */}
+              <div className="p-4 rounded-2xl bg-slate-900/90 border border-cyan-400/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-cyan-500/20 border border-cyan-400/60 flex items-center justify-center text-cyan-300 shadow-[0_0_14px_rgba(34,211,238,0.3)]">
+                      <Fingerprint className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p className="font-display font-bold text-xs sm:text-sm text-white">
+                        بصمة الإصبع الحقيقية بمستشعر الجهاز الفيزيائي
+                      </p>
+                      <p className="text-[11px] text-slate-300">
+                        {settings.appLockBiometricEnrolled
+                          ? 'البصمة مسجلة وموثقة عبر مستشعر الجهاز'
+                          : 'لم يتم تسجيل بصمة أصبع بعد'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                      settings.appLockBiometricEnrolled
+                        ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300'
+                        : 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                    }`}
+                  >
+                    {settings.appLockBiometricEnrolled ? 'مفعلة بالمستشعر' : 'غير مسجلة'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        setIsTestingBio(true);
+                        const res = await registerBiometricCredential(
+                          settings.userName || 'assem-user'
+                        );
+                        if (res.credentialId) {
+                          const existing =
+                            settings.appLockBiometricCredentials ||
+                            loadStoredBiometricCredentials();
+                          const nextCreds = [
+                            ...existing,
+                            {
+                              id: res.credentialId,
+                              rawId: res.rawId || res.credentialId,
+                              label: `بصمة ${existing.length + 1}`,
+                              createdAt: Date.now(),
+                            },
+                          ].slice(-6);
+                          saveStoredBiometricCredentials(nextCreds);
+                          onUpdateSettings({
+                            appLockBiometricEnrolled: true,
+                            appLockBiometricCredId: res.rawId || res.credentialId,
+                            appLockBiometricCredentials: nextCreds,
+                          });
+                          onToast('تم تسجيل بصمة إصبعك الحقيقية بنجاح عبر المستشعر');
+                        }
+                      } catch {
+                        onToast('تعذر التقاط البصمة من المستشعر أو تم إلغاء الطلب');
+                      } finally {
+                        setIsTestingBio(false);
+                      }
+                    }}
+                    disabled={isTestingBio}
+                    className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-500 text-slate-950 text-xs font-black flex items-center gap-1.5 cursor-pointer hover:brightness-110 shadow-sm"
+                  >
+                    <Fingerprint className="w-4 h-4" />
+                    <span>{isTestingBio ? 'جاري القراءة...' : 'تسجيل بصمة جديدة بمستشعر الجهاز'}</span>
+                  </button>
+
+                  {settings.appLockBiometricEnrolled && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const ok = await verifyBiometricCredential(
+                              settings.appLockBiometricCredId
+                            );
+                            if (ok) {
+                              onToast('نجح اختبار البصمة! المستشعر تعرّف على إصبعك بدقة.');
+                            } else {
+                              onToast('فشل التحقق: الإصبع غير مطابق');
+                            }
+                          } catch {
+                            onToast('تم إلغاء الاختبار أو حدث خطأ في القراءة');
+                          }
+                        }}
+                        className="px-3 py-2 rounded-xl bg-slate-950 border border-white/20 text-slate-200 text-xs font-bold hover:bg-slate-800 cursor-pointer"
+                      >
+                        اختبار المستشعر الآن
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          saveStoredBiometricCredentials([]);
+                          onUpdateSettings({
+                            appLockBiometricEnrolled: false,
+                            appLockBiometricCredId: undefined,
+                            appLockBiometricCredentials: [],
+                          });
+                          onToast('تم حذف البصمات المسجلة');
+                        }}
+                        className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-bold hover:bg-rose-500/35 cursor-pointer"
+                      >
+                        إلغاء البصمة
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* 2. Real Camera Face Recognition Card */}
+              <div className="p-4 rounded-2xl bg-slate-900/90 border border-purple-400/40 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-400/60 flex items-center justify-center text-purple-300 shadow-[0_0_14px_rgba(168,85,247,0.3)]">
+                      <ScanFace className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p className="font-display font-bold text-xs sm:text-sm text-white">
+                        بصمة الوجه الحقيقية عبر كاميرا الجهاز
+                      </p>
+                      <p className="text-[11px] text-slate-300">
+                        {settings.appLockFaceEnrolled
+                          ? 'تم حفظ ملامح وجهك ولن يفتح إلا بمطابقتها بالكاميرا'
+                          : 'لم يتم حفظ بصمة وجه بالكاميرا بعد'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {settings.appLockFaceSnapshot ? (
+                    <div className="w-10 h-10 rounded-full border-2 border-emerald-400 overflow-hidden shadow-[0_0_12px_rgba(52,211,153,0.4)]">
+                      <img
+                        src={settings.appLockFaceSnapshot}
+                        alt="الوجه المسجل"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <span className="px-2.5 py-1 rounded-full text-[10px] font-bold border bg-amber-500/20 border-amber-400/50 text-amber-300">
+                      غير مسجل
+                    </span>
+                  )}
+                </div>
+
+                {/* Sensitivity Selector */}
+                <div className="space-y-1.5 pt-1 border-t border-white/10">
+                  <label className="text-[11px] font-bold text-slate-300 block">
+                    مستوى حساسية ودقة مطابقة الوجه:
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ['balanced', 'متوازن (78%)'],
+                        ['high', 'دقيق ومشدد (85%)'],
+                        ['ultra', 'فائق الدقة (90%)'],
+                      ] as const
+                    ).map(([sensVal, sensLabel]) => (
+                      <button
+                        key={sensVal}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ appLockFaceSensitivity: sensVal });
+                          onToast(`تم ضبط حساسية الوجه: ${sensLabel}`);
+                        }}
+                        className={`p-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-all ${
+                          (settings.appLockFaceSensitivity || 'balanced') === sensVal
+                            ? 'bg-purple-500/30 border-purple-400 text-white shadow-sm'
+                            : 'bg-slate-950 border-white/10 text-slate-300 hover:border-purple-400/40'
+                        }`}
+                      >
+                        {sensLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => void startFaceCaptureModal()}
+                    className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-fuchsia-500 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer hover:brightness-110 shadow-sm"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>
+                      {settings.appLockFaceEnrolled
+                        ? 'إعادة التقاط وتحديث بصمة الوجه بالكاميرا'
+                        : 'فتح الكاميرا وضبط بصمة الوجه الآن'}
+                    </span>
+                  </button>
+
+                  {settings.appLockFaceEnrolled && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        saveStoredFaceEnrollment({ enrolled: false });
+                        onUpdateSettings({
+                          appLockFaceEnrolled: false,
+                          appLockFaceSnapshot: undefined,
+                          appLockFaceDescriptor: undefined,
+                        });
+                        onToast('تم حذف بصمة الوجه المسجلة');
+                      }}
+                      className="px-3 py-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-bold hover:bg-rose-500/35 cursor-pointer"
+                    >
+                      إلغاء بصمة الوجه
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* 3. Emergency Security Question Card */}
+              <div className="p-4 rounded-2xl bg-slate-900/90 border border-amber-400/40 space-y-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/60 flex items-center justify-center text-amber-300 shadow-[0_0_14px_rgba(251,191,36,0.3)]">
+                    <Shield className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="font-display font-bold text-xs sm:text-sm text-white">
+                      سؤال الأمان السري للطوارئ (استرجاع وإلغاء القفل)
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      يُستخدم لفتح القفل فوراً إذا لم تتوفر البصمة أو في حال نسيان الرمز
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-1 border-t border-white/10">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300 block">
+                      اختر سؤال الأمان:
+                    </label>
+                    <select
+                      value={settings.appLockSecurityQuestion || 'ما اسم مدينتك المفضلة؟'}
+                      onChange={(e) => {
+                        onUpdateSettings({ appLockSecurityQuestion: e.target.value });
+                        onToast('تم تحديث سؤال الأمان');
+                      }}
+                      className="w-full bg-slate-950 border border-white/15 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white outline-none cursor-pointer"
+                    >
+                      <option value="ما اسم مدينتك المفضلة؟">ما اسم مدينتك المفضلة؟</option>
+                      <option value="ما هو كتابك أو روايتك المفضلة؟">ما هو كتابك أو روايتك المفضلة؟</option>
+                      <option value="ما هو اسم أول مدرسة التحقت بها؟">ما هو اسم أول مدرسة التحقت بها؟</option>
+                      <option value="ما هو لقبك الشخصي المفضل؟">ما هو لقبك الشخصي المفضل؟</option>
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-300 block">
+                      الإجابة السرية المحفوظة:
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        defaultValue={settings.appLockSecurityAnswer || 'القدس'}
+                        placeholder="اكتب إجابتك السرية..."
+                        onBlur={(e) => {
+                          const val = e.target.value.trim();
+                          if (val) {
+                            onUpdateSettings({ appLockSecurityAnswer: val });
+                            onToast('تم حفظ الإجابة السرية بنجاح');
+                          }
+                        }}
+                        className="flex-1 bg-slate-950 border border-white/15 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4. PIN Code Setting Card */}
               <div className="p-3.5 rounded-xl bg-slate-900/80 border border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
                   <div>
@@ -973,6 +1325,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
               </div>
 
+              {/* 5. Static Menus & Motion Lock */}
+              <ToggleRow
+                title="تثبيت القوائم تماماً ومنع الاهتزاز والطفو العائم"
+                desc="القوائم والألواح تكون مستقرة وثابتة تماماً بدون أي حركة عائمة، وتتفاعل بالنقر المزدوج لملء الشاشة أو عند النقر على زر الرجوع"
+                checked={settings.menuPanelsLockedStatic !== false}
+                onChange={(v) => {
+                  onUpdateSettings({ menuPanelsLockedStatic: v });
+                  onToast(v ? 'تم تثبيت القوائم تماماً ومنع الحركة العائمة' : 'تم تفعيل الحركة الانسيابية');
+                }}
+              />
+
               <div className="space-y-2.5 pt-1">
                 <ToggleRow
                   title="السماح بالفتح السريع عبر البصمة الحيوية وبصمة الوجه"
@@ -988,13 +1351,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <p className="font-display font-bold text-xs sm:text-sm text-cyan-200">
                     مؤقت القفل التلقائي للتطبيق
                   </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                     {(
                       [
-                        ['immediate', 'فوراً عند المغادرة'],
-                        ['1m', 'بعد دقيقة واحدة'],
+                        ['immediate', 'فوراً'],
+                        ['1m', 'بعد دقيقة'],
                         ['5m', 'بعد 5 دقائق'],
-                        ['never', 'عند القفل اليدوي فقط'],
+                        ['15m', 'بعد 15 دقيقة'],
+                        ['never', 'يدوي فقط'],
                       ] as const
                     ).map(([timerVal, label]) => (
                       <button
@@ -1016,6 +1380,356 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* 6. Auto-Prompt Biometric + Multi-Fingerprint Manager */}
+              <div className="p-4 rounded-2xl bg-slate-900/90 border border-emerald-400/35 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="font-display font-bold text-xs sm:text-sm text-emerald-200">
+                      إدارة البصمات المتعددة وسلوك المستشعر
+                    </p>
+                    <p className="text-[11px] text-slate-300">
+                      اطلب لمس مستشعر البصمة تلقائياً في كل مرة تفتح فيها التطبيق
+                    </p>
+                  </div>
+                </div>
+
+                <ToggleRow
+                  title="طلب لمس مستشعر البصمة تلقائياً عند كل فتح"
+                  desc="يعرض نافذة مستشعر البصمة الحقيقي فور ظهور شاشة القفل في كل دخول أو عودة للتطبيق"
+                  checked={settings.appLockAutoPromptBiometric !== false}
+                  onChange={(v) => {
+                    onUpdateSettings({ appLockAutoPromptBiometric: v });
+                    onToast(v ? 'سيُطلب لمس البصمة تلقائياً في كل مرة' : 'تم التحويل للمس اليدوي');
+                  }}
+                />
+
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={newFingerLabel}
+                    onChange={(e) => setNewFingerLabel(e.target.value)}
+                    placeholder="تسمية البصمة (مثال: الإبهام الأيمن)"
+                    className="flex-1 bg-slate-950 border border-white/15 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={isTestingBio}
+                    onClick={async () => {
+                      try {
+                        setIsTestingBio(true);
+                        const existing =
+                          settings.appLockBiometricCredentials ||
+                          loadStoredBiometricCredentials();
+                        const label =
+                          newFingerLabel.trim() || `بصمة ${existing.length + 1}`;
+                        const res = await registerBiometricCredential(
+                          settings.userName || 'assem-user',
+                          label
+                        );
+                        if (res.credentialId) {
+                          const nextCreds = [
+                            ...existing,
+                            {
+                              id: res.credentialId,
+                              rawId: res.rawId || res.credentialId,
+                              label,
+                              createdAt: Date.now(),
+                            },
+                          ].slice(-6);
+                          saveStoredBiometricCredentials(nextCreds);
+                          onUpdateSettings({
+                            appLockBiometricEnrolled: true,
+                            appLockBiometricCredId: res.rawId || res.credentialId,
+                            appLockBiometricCredentials: nextCreds,
+                          });
+                          setNewFingerLabel('');
+                          onToast(`تم تسجيل «${label}» بنجاح عبر المستشعر`);
+                        }
+                      } catch {
+                        onToast('تعذر تسجيل البصمة أو تم الإلغاء');
+                      } finally {
+                        setIsTestingBio(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black cursor-pointer shrink-0 hover:brightness-110"
+                  >
+                    + إضافة بصمة
+                  </button>
+                </div>
+
+                {((settings.appLockBiometricCredentials?.length || 0) > 0 ||
+                  loadStoredBiometricCredentials().length > 0) && (
+                  <div className="space-y-1.5 pt-1">
+                    {(settings.appLockBiometricCredentials?.length
+                      ? settings.appLockBiometricCredentials
+                      : loadStoredBiometricCredentials()
+                    ).map((cred) => (
+                      <div
+                        key={cred.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-950 border border-white/10"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Fingerprint className="w-4 h-4 text-emerald-300 shrink-0" />
+                          <span className="text-xs font-bold text-white truncate">
+                            {cred.label}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const current = settings.appLockBiometricCredentials?.length
+                              ? settings.appLockBiometricCredentials
+                              : loadStoredBiometricCredentials();
+                            const filtered = current.filter((c) => c.id !== cred.id);
+                            saveStoredBiometricCredentials(filtered);
+                            onUpdateSettings({
+                              appLockBiometricEnrolled: filtered.length > 0,
+                              appLockBiometricCredId: filtered[0]?.rawId,
+                              appLockBiometricCredentials: filtered,
+                            });
+                            onToast(`تم حذف «${cred.label}»`);
+                          }}
+                          className="p-1.5 rounded-lg text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                          title="حذف هذه البصمة"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 7. Beautiful Lock Screen Themes & Personalization */}
+              <div className="p-4 rounded-2xl bg-slate-900/90 border border-cyan-400/35 space-y-3">
+                <p className="font-display font-bold text-xs sm:text-sm text-cyan-200 flex items-center gap-1.5">
+                  <Palette className="w-4 h-4" />
+                  <span>تصميم ومظهر شاشة القفل</span>
+                </p>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {(
+                    [
+                      ['aurora', 'الشفق الكوني'],
+                      ['obsidian', 'السبج الأسود'],
+                      ['royal-gold', 'الذهب الملكي'],
+                      ['emerald', 'الزمرد'],
+                      ['crimson', 'الياقوت'],
+                    ] as const
+                  ).map(([themeId, label]) => (
+                    <button
+                      key={themeId}
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ appLockTheme: themeId });
+                        onToast(`تم تطبيق ثيم القفل: ${label}`);
+                      }}
+                      className={`p-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-all ${
+                        (settings.appLockTheme || 'aurora') === themeId
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white shadow-sm'
+                          : 'bg-slate-950 border-white/10 text-slate-300 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <label className="space-y-1 block">
+                    <span className="text-[11px] text-slate-300">رسالة الترحيب على شاشة القفل:</span>
+                    <input
+                      type="text"
+                      value={settings.appLockGreetingText ?? ''}
+                      onChange={(e) => onUpdateSettings({ appLockGreetingText: e.target.value })}
+                      placeholder="أهلاً بك يا عاصم"
+                      className="w-full bg-slate-950 border border-white/15 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                    />
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="text-[11px] text-slate-300">اقتباس أو عبارة ملهمة أسفل الساعة:</span>
+                    <input
+                      type="text"
+                      value={settings.appLockCustomQuote ?? ''}
+                      onChange={(e) => onUpdateSettings({ appLockCustomQuote: e.target.value })}
+                      placeholder="الأدب ليس شيء يُقال..."
+                      className="w-full bg-slate-950 border border-white/15 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                    />
+                  </label>
+                </div>
+
+                <ToggleRow
+                  title="إظهار الساعة الرقمية والتاريخ الهجري/الميلادي"
+                  desc="عرض الساعة الحية بتصميم أنيق أعلى شاشة القفل"
+                  checked={settings.appLockShowClock !== false}
+                  onChange={(v) => onUpdateSettings({ appLockShowClock: v })}
+                />
+              </div>
+
+              {/* 8. Advanced Anti-Spying, Lockout & Intruder Selfie */}
+              <div className="p-4 rounded-2xl bg-slate-900/90 border border-rose-400/35 space-y-2.5">
+                <p className="font-display font-bold text-xs sm:text-sm text-rose-200 flex items-center gap-1.5">
+                  <Shield className="w-4 h-4" />
+                  <span>حماية متقدمة ضد التجسس والمتطفلين</span>
+                </p>
+
+                <ToggleRow
+                  title="تشتيت ترتيب أرقام لوحة PIN عشوائياً"
+                  desc="يُعيد ترتيب الأرقام تلقائياً لمنع الآخرين من معرفة رمزك بالنظر"
+                  checked={settings.appLockScrambleKeypad === true}
+                  onChange={(v) => onUpdateSettings({ appLockScrambleKeypad: v })}
+                />
+                <ToggleRow
+                  title="إخفاء مسار رسم النمط (النمط الشبح)"
+                  desc="يخفي الخطوط المضيئة أثناء رسم النمط لحماية خصوصيتك"
+                  checked={settings.appLockInvisiblePattern === true}
+                  onChange={(v) => onUpdateSettings({ appLockInvisiblePattern: v })}
+                />
+                <ToggleRow
+                  title="تعتيم المحتوى عند مغادرة التطبيق (Stealth Blur)"
+                  desc="يُخفي الشاشة تماماً في قائمة التطبيقات المفتوحة لمنع اللقطات الخفية"
+                  checked={settings.appLockStealthBlur !== false}
+                  onChange={(v) => onUpdateSettings({ appLockStealthBlur: v })}
+                />
+                <ToggleRow
+                  title="التقاط صورة سيلفي للمتطفل عند المحاولات الخاطئة"
+                  desc="يحفظ صورة محلية في سجل الأمان فقط عند تكرار إدخال رمز خاطئ"
+                  checked={settings.appLockIntruderSelfieEnabled === true}
+                  onChange={(v) => onUpdateSettings({ appLockIntruderSelfieEnabled: v })}
+                />
+                <ToggleRow
+                  title="أصوات واهتزازات الأمان التفاعلية"
+                  desc="تشغيل نغمات واهتزاز لطيف عند لمس البصمة أو فتح القفل"
+                  checked={settings.appLockSoundEnabled !== false}
+                  onChange={(v) =>
+                    onUpdateSettings({ appLockSoundEnabled: v, appLockHapticEnabled: v })
+                  }
+                />
+
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <label className="space-y-1 block">
+                    <span className="text-[11px] text-slate-300">أقصى محاولات قبل التجميد:</span>
+                    <select
+                      value={settings.appLockMaxAttempts || 5}
+                      onChange={(e) =>
+                        onUpdateSettings({ appLockMaxAttempts: Number(e.target.value) })
+                      }
+                      className="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                    >
+                      {[3, 4, 5, 7, 10].map((n) => (
+                        <option key={n} value={n}>
+                          {n} محاولات
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1 block">
+                    <span className="text-[11px] text-slate-300">مدة التجميد المؤقت:</span>
+                    <select
+                      value={settings.appLockLockoutSeconds || 30}
+                      onChange={(e) =>
+                        onUpdateSettings({ appLockLockoutSeconds: Number(e.target.value) })
+                      }
+                      className="w-full bg-slate-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                    >
+                      {[15, 30, 60, 120, 300].map((sec) => (
+                        <option key={sec} value={sec}>
+                          {sec >= 60 ? `${sec / 60} دقيقة` : `${sec} ثانية`}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuditLog(loadAppLockAuditLog());
+                      setShowAuditModal(true);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-xs font-bold cursor-pointer hover:bg-cyan-500/30"
+                  >
+                    عرض سجل الدخول والمحاولات ({auditLog.length})
+                  </button>
+                  {auditLog.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearAppLockAuditLog();
+                        setAuditLog([]);
+                        onToast('تم مسح سجل الدخول بنجاح');
+                      }}
+                      className="px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-xs font-bold cursor-pointer hover:bg-rose-500/25"
+                    >
+                      مسح السجل
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {showAuditModal && (
+                <div className="fixed inset-0 z-[320] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+                  <div className="w-full max-w-md max-h-[80vh] rounded-3xl bg-slate-900 border border-cyan-400/50 p-4 flex flex-col gap-3">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                      <h4 className="font-display font-black text-sm text-white">
+                        سجل الأمان ومحاولات فتح القفل
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={() => setShowAuditModal(false)}
+                        className="w-7 h-7 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    <div className="overflow-y-auto cosmic-scroll space-y-2 flex-1">
+                      {auditLog.length === 0 ? (
+                        <p className="text-center text-xs text-slate-400 py-8">
+                          لا توجد سجلات دخول بعد.
+                        </p>
+                      ) : (
+                        auditLog.map((entry) => (
+                          <div
+                            key={entry.id}
+                            className={`rounded-xl border p-2.5 flex items-center gap-3 ${
+                              entry.success
+                                ? 'bg-emerald-950/35 border-emerald-500/35'
+                                : 'bg-rose-950/40 border-rose-500/40'
+                            }`}
+                          >
+                            {entry.intruderPhoto && (
+                              <img
+                                src={entry.intruderPhoto}
+                                alt="صورة محاولة فاشلة"
+                                className="w-11 h-11 rounded-lg object-cover border border-rose-400/70 shrink-0"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`text-xs font-bold ${
+                                    entry.success ? 'text-emerald-300' : 'text-rose-300'
+                                  }`}
+                                >
+                                  {entry.success ? 'دخول ناجح' : 'محاولة غير مصرح بها'}
+                                </span>
+                                <span className="text-[10px] text-slate-400 tabular-nums">
+                                  {new Date(entry.ts).toLocaleString('ar-SA')}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-200 truncate">
+                                {entry.detail || entry.method}
+                              </p>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -2033,10 +2747,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <span className="text-xs text-sky-200 block">
-                      نغمة إشعارات الدردشة والرسائل
-                    </span>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-sky-200 font-bold">
+                        نغمة إشعارات الدردشة والرسائل
+                      </span>
+                      <span className="text-[11px] font-bold text-cyan-300 bg-cyan-500/15 border border-cyan-400/35 px-2 py-0.5 rounded-lg">
+                        {NOTIFICATION_SOUND_OPTIONS.length} صوتاً
+                      </span>
+                    </div>
                     <div className="flex items-center gap-2">
                       <select
                         value={settings.notificationSound}
@@ -2066,12 +2785,40 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         تجربة النغمة
                       </button>
                     </div>
+                    <div className="max-h-44 overflow-y-auto cosmic-scroll grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1 pr-0.5">
+                      {NOTIFICATION_SOUND_OPTIONS.map((opt) => {
+                        const active = settings.notificationSound === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({ notificationSound: opt.id });
+                              playNotificationSound(opt.id, settings.alertVolume);
+                            }}
+                            title={opt.desc}
+                            className={`text-right px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer truncate ${
+                              active
+                                ? 'bg-cyan-500/25 border-cyan-300 text-cyan-100 shadow-[0_0_12px_rgba(34,211,238,0.28)]'
+                                : 'bg-slate-900/75 border-white/10 text-slate-300 hover:border-cyan-400/45 hover:text-white'
+                            }`}
+                          >
+                            {active ? '♪ ' : ''}{opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <span className="text-xs text-sky-200 block">
-                      نغمة إشعارات المجتمع والروايات
-                    </span>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-sky-200 font-bold">
+                        نغمة إشعارات المجتمع والروايات
+                      </span>
+                      <span className="text-[11px] font-bold text-purple-300 bg-purple-500/15 border border-purple-400/35 px-2 py-0.5 rounded-lg">
+                        {NOTIFICATION_SOUND_OPTIONS.length} صوتاً
+                      </span>
+                    </div>
                     <div className="flex items-center gap-2">
                       <select
                         value={settings.communitySound}
@@ -2504,8 +3251,32 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     }
                     className="btn-3d-gold px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950 text-xs font-extrabold cursor-pointer shrink-0"
                   >
-                    تجربة الرنين
+                    تجربة الرنين ({CALL_RINGTONE_OPTIONS.length})
                   </button>
+                </div>
+
+                <div className="max-h-52 overflow-y-auto cosmic-scroll grid grid-cols-2 sm:grid-cols-3 gap-1.5 pr-0.5">
+                  {CALL_RINGTONE_OPTIONS.map((opt) => {
+                    const active = settings.callRingtone === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ callRingtone: opt.id });
+                          playCallRingtone(opt.id, settings.alertVolume);
+                        }}
+                        title={opt.desc}
+                        className={`text-right px-2.5 py-1.5 rounded-xl border text-[11px] font-bold transition-all cursor-pointer truncate ${
+                          active
+                            ? 'bg-amber-400/25 border-amber-300 text-amber-100 shadow-[0_0_12px_rgba(251,191,36,0.28)]'
+                            : 'bg-slate-900/75 border-white/10 text-slate-300 hover:border-amber-400/45 hover:text-white'
+                        }`}
+                      >
+                        {active ? '♫ ' : ''}{opt.label}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <ToggleRow
@@ -3027,6 +3798,75 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           )}
         </section>
       </div>
+
+      {/* Real Face ID Camera Capture Modal */}
+      {faceEnrollModalOpen && (
+        <div
+          dir="rtl"
+          onClick={closeFaceCaptureModal}
+          className="fixed inset-0 z-[260] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-slate-950 border-2 border-purple-400 p-5 flex flex-col items-center gap-4 shadow-[0_0_40px_rgba(168,85,247,0.4)]"
+          >
+            <div className="w-full flex items-center justify-between border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2 text-purple-200 font-display font-bold text-sm">
+                <ScanFace className="w-5 h-5 text-purple-400" />
+                <span>ضبط وتسجيل بصمة الوجه بالكاميرا</span>
+              </div>
+              <button
+                type="button"
+                onClick={closeFaceCaptureModal}
+                className="w-8 h-8 rounded-full bg-slate-900 border border-white/20 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="relative w-56 h-56 rounded-3xl border-2 border-purple-400/80 bg-black overflow-hidden shadow-inner flex items-center justify-center">
+              <video
+                ref={faceVideoRef}
+                playsInline
+                muted
+                autoPlay
+                className="w-full h-full object-cover transform -scale-x-100"
+              />
+
+              {/* Target Guide Reticle */}
+              <div className="absolute inset-0 pointer-events-none">
+                <div className="absolute top-3 left-3 w-5 h-5 border-t-2 border-l-2 border-amber-300" />
+                <div className="absolute top-3 right-3 w-5 h-5 border-t-2 border-r-2 border-amber-300" />
+                <div className="absolute bottom-3 left-3 w-5 h-5 border-b-2 border-l-2 border-amber-300" />
+                <div className="absolute bottom-3 right-3 w-5 h-5 border-b-2 border-r-2 border-amber-300" />
+                <div className="absolute inset-6 rounded-full border border-dashed border-cyan-400/60 animate-pulse" />
+              </div>
+            </div>
+
+            <p className="text-xs text-center text-slate-200">
+              وجّه وجهك داخل الإطار الدائري مع إضاءة جيدة ثم انقر زر الالتقاط
+            </p>
+
+            <div className="flex items-center gap-2 w-full">
+              <button
+                type="button"
+                onClick={closeFaceCaptureModal}
+                className="flex-1 py-2 rounded-xl bg-slate-900 border border-white/20 text-slate-300 text-xs font-bold hover:bg-slate-800 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleCaptureAndSaveFace}
+                disabled={isFaceCapturing}
+                className="flex-1 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-fuchsia-500 text-white text-xs font-black hover:brightness-110 cursor-pointer shadow-md disabled:opacity-50"
+              >
+                {isFaceCapturing ? 'جاري التحليل...' : 'التقاط وحفظ الوجه'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

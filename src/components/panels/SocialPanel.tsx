@@ -34,6 +34,8 @@ import { UserAvatar } from '../Artwork';
 import { PostMediaBlock } from './PostMediaBlock';
 import { WritingSuggestionsModal } from './WritingSuggestionsModal';
 import { FavoritesWorkspace } from './FavoritesWorkspace';
+import { StoriesBar } from './StoriesBar';
+import { createDoubleActionProps } from '../../utils/doubleTap';
 
 const PRIVACY_META: Record<
   PostPrivacy,
@@ -279,10 +281,11 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
 
   if (!expanded) {
     const compactPosts = posts.slice(0, 6);
+    const doubleProps = createDoubleActionProps(onExpand);
 
     return (
       <div
-        onDoubleClick={onExpand}
+        {...doubleProps}
         className="card-3d-depth cosmic-panel cosmic-panel-purple rounded-2xl p-3 relative overflow-hidden group cursor-pointer h-full flex flex-col justify-between min-h-0"
         title="انقر نقرتين للتكبير والطيران لملء الشاشة"
       >
@@ -312,6 +315,15 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
             </h3>
           </div>
         </div>
+
+        {/* Compact Stories / Status Strip */}
+        <StoriesBar
+          currentUserName={userName}
+          currentUserPhoto={photoUrl}
+          compact
+          isWA={isWA}
+          onOpenExpanded={onExpand}
+        />
 
         {/* Composer with Photo, Video, Privacy & Suggestions */}
         <form
@@ -640,6 +652,13 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
         />
       ) : (
         <>
+          {/* Stories / Status & Daily Literary Quote */}
+          <StoriesBar
+            currentUserName={userName}
+            currentUserPhoto={photoUrl}
+            isWA={isWA}
+          />
+
           {/* Full Post Composer with Photo, Video, Privacy & Suggestions */}
           <form
             onSubmit={(e) => void handlePublish(e)}

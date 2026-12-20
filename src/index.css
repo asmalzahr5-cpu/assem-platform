@@ -364,14 +364,19 @@
   }
 }
 
-.cosmic-float-a {
-  animation: cosmicFloatA 6.4s ease-in-out infinite;
-  will-change: transform;
+/* Rock-Solid Static Menus & Panels (motionless unless user presses return or expands) */
+.cosmic-float-a,
+.cosmic-float-b {
+  animation: none !important;
+  transform: none !important;
 }
 
-.cosmic-float-b {
-  animation: cosmicFloatB 7.1s ease-in-out infinite;
-  will-change: transform;
+body.enable-floating .cosmic-float-a {
+  animation: cosmicFloatA 6.4s ease-in-out infinite !important;
+}
+
+body.enable-floating .cosmic-float-b {
+  animation: cosmicFloatB 7.1s ease-in-out infinite !important;
 }
 
 .cosmic-float-a:hover,

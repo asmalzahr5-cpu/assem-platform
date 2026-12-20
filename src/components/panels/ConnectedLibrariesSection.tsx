@@ -40,6 +40,11 @@ import {
   loadCachedLibraryBooks,
   saveCachedLibraryBooks,
 } from '../../utils/librariesCatalogCache';
+import { searchLibrariesCorsFallback } from '../../utils/localToolsFallback';
+import {
+  getMassiveCatalogSlice,
+  searchAllMassiveCatalogs,
+} from '../../data/massiveLibraryCatalog';
 
 import imgKotobati from '../../assets/images/lib_kotobati_1797343046538.jpg';
 import imgNoorBook from '../../assets/images/lib_noorbook_1797343047420.jpg';
@@ -152,7 +157,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'assem_originals',
     name: 'مكتبة الروايات الأصلية (عاصم)',
     subtitle: 'أرض زيكولا، وسام الأصفاني، زوجتي من الجن، محكمة الجن، وريث العنقاء، وبساتين عربستان',
-    stats: '31+ رواية أصلية كاملة + 1,000+ خيالية PDF',
+    stats: '31+ رواية أصلية كاملة + 2,200+ كتاب ورواية',
     artworkUrl: imgNovels,
     frameStyle:
       'border-amber-300/85 border-b-[5px] border-b-amber-500 shadow-[0_14px_34px_rgba(251,191,36,0.34)]',
@@ -164,7 +169,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'kotobati',
     name: 'مكتبة كتوباتي',
     subtitle: 'روايات خيالية وعربية وعالمية مترجمة مسحوبة مباشرة بصيغة PDF',
-    stats: 'أكثر من 1,200+ رواية وكتاب PDF',
+    stats: 'أكثر من 2,400+ رواية وكتاب PDF',
     artworkUrl: imgKotobati,
     frameStyle:
       'border-emerald-400/75 border-b-[5px] border-b-emerald-600 shadow-[0_14px_34px_rgba(16,185,129,0.28)]',
@@ -176,7 +181,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'noorbook',
     name: 'مكتبة نور',
     subtitle: 'آلاف الروايات والكتب العربية، الفانتازيا، التاريخ، والعلوم بصيغة PDF',
-    stats: 'أكثر من 1,500+ كتاب ورواية PDF',
+    stats: 'أكثر من 2,600+ كتاب ورواية PDF',
     artworkUrl: imgNoorBook,
     frameStyle:
       'border-amber-400/75 border-b-[5px] border-b-amber-600 shadow-[0_14px_34px_rgba(245,158,11,0.3)]',
@@ -188,7 +193,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'foulabook',
     name: 'مكتبة فولة بوك',
     subtitle: 'أحدث الكتب والروايات الخيالية والعربية بروابط PDF فورية',
-    stats: 'أكثر من 1,100+ رواية وكتاب PDF',
+    stats: 'أكثر من 2,300+ رواية وكتاب PDF',
     artworkUrl: imgFoulaBook,
     frameStyle:
       'border-orange-400/75 border-b-[5px] border-b-orange-600 shadow-[0_14px_34px_rgba(249,115,22,0.28)]',
@@ -200,7 +205,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'hindawi_archive',
     name: 'مكتبة هنداوي الكلاسيكية',
     subtitle: 'إصدارات الأدب العربي الكلاسيكي والروايات الخالدة بصيغة PDF',
-    stats: 'أكثر من 1,000+ كتاب وأدب كلاسيكي PDF',
+    stats: 'أكثر من 2,200+ كتاب وأدب كلاسيكي PDF',
     artworkUrl: imgHindawi,
     frameStyle:
       'border-violet-400/75 border-b-[5px] border-b-violet-600 shadow-[0_14px_34px_rgba(139,92,246,0.28)]',
@@ -212,7 +217,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'archive_novels',
     name: 'أرشيف الروايات العربية',
     subtitle: 'مكتبة ضخمة للروايات الخيالية والقصص العربية الكاملة بصيغة PDF',
-    stats: 'أكثر من 5,000+ رواية عربية PDF',
+    stats: 'أكثر من 2,800+ رواية عربية PDF',
     artworkUrl: imgNovels,
     frameStyle:
       'border-rose-400/75 border-b-[5px] border-b-rose-600 shadow-[0_14px_34px_rgba(244,63,94,0.28)]',
@@ -224,7 +229,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'archive_books',
     name: 'المكتبة الرقمية الإلكترونية',
     subtitle: 'كتب الفكر والعلوم والفلسفة والتقنية من الأرشيف العالمي PDF',
-    stats: 'أكثر من 14,000+ كتاب علمي وفكري PDF',
+    stats: 'أكثر من 3,000+ كتاب علمي وفكري PDF',
     artworkUrl: imgEbooks,
     frameStyle:
       'border-cyan-400/75 border-b-[5px] border-b-cyan-600 shadow-[0_14px_34px_rgba(34,211,238,0.28)]',
@@ -490,22 +495,65 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
       }
       try {
         const requestPage = async (pg: number, lim: number) => {
-          const resp = await fetch('/api/libraries/catalog', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(40000),
-            body: JSON.stringify({
-              libraryId: libId,
-              query: q,
-              category: categorySlug,
-              page: pg,
-              limit: lim,
-            }),
+          const massiveSlice = getMassiveCatalogSlice({
+            libraryId: libId,
+            query: q,
+            category: categorySlug,
+            page: pg,
+            limit: lim,
           });
-          if (!resp.ok) throw new Error('تعذر جلب الكتب من المكتبة');
-          return (await resp.json()) as {
-            books?: ExternalBookSummary[];
-            thinkingNote?: string;
+          let liveBooks: ExternalBookSummary[] = [];
+          let apiNote: string | undefined;
+          try {
+            const resp = await fetch('/api/libraries/catalog', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: AbortSignal.timeout(8000),
+              body: JSON.stringify({
+                libraryId: libId,
+                query: q,
+                category: categorySlug,
+                page: pg,
+                limit: lim,
+              }),
+            });
+            if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
+              const json = (await resp.json()) as {
+                books?: ExternalBookSummary[];
+                thinkingNote?: string;
+              };
+              liveBooks = Array.isArray(json.books) ? json.books : [];
+              apiNote = json.thinkingNote;
+            }
+          } catch {}
+
+          if (liveBooks.length === 0 && pg <= 2) {
+            try {
+              liveBooks = await searchLibrariesCorsFallback({
+                libraryId: libId,
+                query: q || categorySlug || 'رواية عربية',
+                page: pg,
+                limit: Math.min(20, lim),
+              });
+            } catch {}
+          }
+
+          const seen = new Set<string>();
+          const merged: ExternalBookSummary[] = [];
+          for (const item of [...liveBooks, ...massiveSlice.books]) {
+            const k = normalizeKey(item);
+            if (!seen.has(k)) {
+              seen.add(k);
+              merged.push(item);
+            }
+            if (merged.length >= lim) break;
+          }
+
+          return {
+            books: merged,
+            thinkingNote:
+              apiNote ||
+              `المكتبة جاهزة بأكثر من ${massiveSlice.totalLibrary.toLocaleString('ar-EG')} كتاب ورواية (مطابق: ${massiveSlice.totalMatched.toLocaleString('ar-EG')}).`,
           };
         };
 
@@ -602,21 +650,33 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
         setThinkingNote('جارٍ البحث السريع وسحب +100 رواية خيالية ومتنوعة إلى المكتبة الأصلية...');
         try {
           const nextPg = originalsPageNum;
-          const resp = await fetch('/api/libraries/catalog', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal: AbortSignal.timeout(40000),
-            body: JSON.stringify({
-              libraryId: 'archive_novels',
-              query: '',
-              category: nextPg === 1 ? 'خيال-علمي-وفانتازيا' : '',
-              page: nextPg,
-              limit: 125,
-            }),
-          });
-          if (!resp.ok) throw new Error('تعذر جلب الروايات');
-          const data = (await resp.json()) as { books?: ExternalBookSummary[] };
-          const incoming = (Array.isArray(data.books) ? data.books : []).map((b) => ({
+          const massiveOriginals = getMassiveCatalogSlice({
+            libraryId: 'assem_originals',
+            category: nextPg === 1 ? 'فانتازيا' : '',
+            page: nextPg,
+            limit: 120,
+          }).books;
+          let rawBooks: ExternalBookSummary[] = [];
+          try {
+            const resp = await fetch('/api/libraries/catalog', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: AbortSignal.timeout(8000),
+              body: JSON.stringify({
+                libraryId: 'archive_novels',
+                query: '',
+                category: nextPg === 1 ? 'خيال-علمي-وفانتازيا' : '',
+                page: nextPg,
+                limit: 125,
+              }),
+            });
+            if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
+              const data = (await resp.json()) as { books?: ExternalBookSummary[] };
+              rawBooks = Array.isArray(data.books) ? data.books : [];
+            }
+          } catch {}
+          const combinedRaw = [...rawBooks, ...massiveOriginals];
+          const incoming = combinedRaw.map((b) => ({
             ...b,
             libraryId: 'assem_originals' as ExternalLibraryId,
           }));
@@ -688,24 +748,48 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
       }
 
       try {
-        const resp = await fetch('/api/libraries/catalog', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(35000),
-          body: JSON.stringify({
-            libraryId: 'kotobati',
-            query: cleanQ,
-            page: targetPage,
-            limit: prefs.batchLimit,
-            globalSearch: true,
-          }),
-        });
-        if (!resp.ok) throw new Error('تعذر جلب الكتب');
-        const data = (await resp.json()) as {
-          books?: ExternalBookSummary[];
-          thinkingNote?: string;
+        const localMatches = searchAllMassiveCatalogs(cleanQ, targetPage, prefs.batchLimit);
+        let liveIncoming: ExternalBookSummary[] = [];
+        let noteFromApi: string | undefined;
+        try {
+          const resp = await fetch('/api/libraries/catalog', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(8000),
+            body: JSON.stringify({
+              libraryId: 'kotobati',
+              query: cleanQ,
+              page: targetPage,
+              limit: prefs.batchLimit,
+              globalSearch: true,
+            }),
+          });
+          if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
+            const data = (await resp.json()) as {
+              books?: ExternalBookSummary[];
+              thinkingNote?: string;
+            };
+            liveIncoming = Array.isArray(data.books) ? data.books : [];
+            noteFromApi = data.thinkingNote;
+          }
+        } catch {}
+
+        const seenHub = new Set<string>();
+        const incoming: ExternalBookSummary[] = [];
+        for (const item of [...liveIncoming, ...localMatches.books]) {
+          const k = normalizeKey(item);
+          if (!seenHub.has(k)) {
+            seenHub.add(k);
+            incoming.push(item);
+          }
+          if (incoming.length >= prefs.batchLimit) break;
+        }
+        const data = {
+          books: incoming,
+          thinkingNote:
+            noteFromApi ||
+            `تم العثور على ${localMatches.totalMatched.toLocaleString('ar-EG')} نتيجة مطابقة عبر أكثر من 17,500 كتاب ورواية في جميع المكتبات.`,
         };
-        const incoming = Array.isArray(data.books) ? data.books : [];
 
         if (append) {
           const currentList = hubSearchResultsRef.current;

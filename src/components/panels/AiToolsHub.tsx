@@ -29,6 +29,20 @@ import { ALL_ORIGINAL_NOVELS } from '../../data/originalNovels';
 import { auth, authFetch } from '../../firebase';
 import { ThreeSceneStudio } from './ThreeSceneStudio';
 import { resolveClientKnowledgeFallback } from '../../utils/clientKnowledgeFallback';
+import {
+  addLocalSemanticItem,
+  analyzeDocumentLocally,
+  deleteLocalSemanticItem,
+  deleteLocalWorkspaceItem,
+  loadLocalSemanticLibrary,
+  loadLocalWorkspace,
+  runLocalDecisionsBatch,
+  runLocalGroundedResearch,
+  runLocalSemanticMatch,
+  safeParseJsonResponse,
+  saveLocalWorkspaceItem,
+  translateTextClientSide,
+} from '../../utils/localToolsFallback';
 
 import type { AppSettings } from '../../types';
 
@@ -266,25 +280,23 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
       inputSummary: string;
       outputJson: Record<string, unknown>;
     }) => {
-      if (!auth.currentUser) {
-        onToast('يرجى تسجيل الدخول بحساب Google أولاً للحفظ في أرشيف Cloud SQL.');
-        return;
-      }
       try {
-        const res = await authFetch('/api/sql/workspace', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const data = (await res.json()) as { error?: string };
-        if (!res.ok) {
-          onToast(data.error || 'تعذر حفظ النتيجة في قاعدة البيانات.');
-        } else {
-          onToast('تم الحفظ في أرشيف Cloud SQL بنجاح!');
+        if (auth.currentUser) {
+          const res = await authFetch('/api/sql/workspace', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+            onToast('تم الحفظ في أرشيف Cloud SQL بنجاح!');
+            return;
+          }
         }
       } catch {
-        onToast('تعذر الاتصال بالخادم أثناء الحفظ.');
+        // Fallback to local persistent archive below
       }
+      saveLocalWorkspaceItem(payload);
+      onToast('تم الحفظ في الأرشيف المحلي للجهاز بنجاح!');
     },
     [onToast]
   );
@@ -487,15 +499,17 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
       }
 
       if (!recovered) {
+        const localReply = attached
+          ? `تم استلام الصورة «${attached.name}» بنجاح. التحليل البصري العميق للصور يتطلب خادماً متصلاً بمفتاح API؛ يمكنك متابعة المحادثة النصية والبحث المعرفي مباشرة في أي وقت.`
+          : `أهلاً بك! أنا «ذكاء عاصم»، متاح دائماً معك. جرّب صياغة سؤالك بشكل محدد أكثر أو اسأل عن الروايات والمعلومات العامة وسأبحث لك مباشرة.`;
         setChatMessages((prev) => [
           ...prev,
           {
             id: `e-${Date.now()}`,
             role: 'model',
-            text: 'تعذر الوصول إلى خادم المحادثة حالياً. يرجى المحاولة مرة أخرى بعد لحظة.',
+            text: localReply,
           },
         ]);
-        onToast('تعذر الاتصال بخادم المحادثة.');
       }
     } finally {
       setChatLoading(false);
@@ -537,18 +551,40 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
   const nextStartTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
 
+  const browserRecogRef = useRef<{ stop?: () => void } | null>(null);
+  const liveModeRef = useRef<'none' | 'voice' | 'translate'>('none');
+
   useEffect(() => {
     fetch('/api/ai/voices')
-      .then((r) => r.json())
-      .then((d: { voices?: VoiceOption[] }) => {
-        if (Array.isArray(d.voices) && d.voices.length > 0) {
+      .then((r) => (r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null))
+      .then((d: { voices?: VoiceOption[] } | null) => {
+        if (d && Array.isArray(d.voices) && d.voices.length > 0) {
           setVoices(d.voices);
         }
       })
       .catch(() => {});
   }, []);
 
+  const speakBrowserText = useCallback((text: string, lang = 'ar-SA') => {
+    try {
+      if (!('speechSynthesis' in window) || !text.trim()) return;
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text.replace(/\*\*/g, '').slice(0, 600));
+      utter.lang = lang;
+      utter.rate = 1.0;
+      window.speechSynthesis.speak(utter);
+    } catch {}
+  }, []);
+
   const stopLiveSession = useCallback(() => {
+    liveModeRef.current = 'none';
+    try {
+      browserRecogRef.current?.stop?.();
+      browserRecogRef.current = null;
+    } catch {}
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
     try {
       processorRef.current?.disconnect();
       processorRef.current = null;
@@ -588,11 +624,142 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
     };
   }, [stopLiveSession]);
 
+  const startBrowserSpeechFallback = useCallback(
+    (mode: 'voice' | 'translate') => {
+      const win = window as unknown as {
+        SpeechRecognition?: new () => {
+          lang: string;
+          continuous: boolean;
+          interimResults: boolean;
+          onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>; resultIndex: number }) => void) | null;
+          onerror: (() => void) | null;
+          onend: (() => void) | null;
+          start: () => void;
+          stop: () => void;
+        };
+        webkitSpeechRecognition?: new () => {
+          lang: string;
+          continuous: boolean;
+          interimResults: boolean;
+          onresult: ((ev: { results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>; resultIndex: number }) => void) | null;
+          onerror: (() => void) | null;
+          onend: (() => void) | null;
+          start: () => void;
+          stop: () => void;
+        };
+      };
+      const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        setLiveError('متصفحك الحالي لا يدعم التعرّف الصوتي المباشر؛ جرّب Chrome أو استخدم المحادثة النصية.');
+        setLiveModeActive('none');
+        return;
+      }
+
+      try {
+        const recog = new SpeechRec();
+        recog.lang = 'ar-SA';
+        recog.continuous = true;
+        recog.interimResults = false;
+        browserRecogRef.current = recog;
+        liveModeRef.current = mode;
+        setLiveError('');
+        setLiveModeActive(mode);
+        setLiveStatusMsg(
+          mode === 'translate'
+            ? 'الترجمة الفورية نشطة (وضع المتصفح الذكي) — تحدّث الآن'
+            : 'المحادثة الصوتية نشطة (وضع المتصفح الذكي) — تحدّث الآن'
+        );
+
+        recog.onresult = async (ev) => {
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const res = ev.results[i];
+            if (!res.isFinal) continue;
+            const spoken = res[0]?.transcript?.trim();
+            if (!spoken) continue;
+            setLiveTranscripts((prev) => [
+              ...prev.slice(-24),
+              { id: `in-${Date.now()}-${Math.random()}`, speaker: 'user', text: spoken },
+            ]);
+            if (mode === 'translate') {
+              const translated = await translateTextClientSide(spoken, translateTargetLang, 'ar');
+              setLiveTranscripts((prev) => [
+                ...prev.slice(-24),
+                { id: `out-${Date.now()}-${Math.random()}`, speaker: 'model', text: translated },
+              ]);
+              speakBrowserText(translated, translateTargetLang);
+            } else {
+              const ans = await resolveClientKnowledgeFallback(spoken);
+              const reply =
+                ans?.reply ||
+                'أسمعك بوضوح! جرّب أن تطلب معلومة محددة أو تسأل عن أي موضوع أو رواية.';
+              setLiveTranscripts((prev) => [
+                ...prev.slice(-24),
+                { id: `out-${Date.now()}-${Math.random()}`, speaker: 'model', text: reply },
+              ]);
+              speakBrowserText(reply, 'ar-SA');
+            }
+          }
+        };
+
+        recog.onerror = () => {
+          if (liveModeRef.current === mode) {
+            setLiveStatusMsg('تعذر التقاط الصوت لحظياً — تأكد من إذن الميكروفون');
+          }
+        };
+
+        recog.onend = () => {
+          if (liveModeRef.current === mode) {
+            try {
+              recog.start();
+            } catch {}
+          }
+        };
+
+        recog.start();
+      } catch {
+        setLiveError('تعذر تشغيل الميكروفون في وضع المتصفح الذكي.');
+        setLiveModeActive('none');
+      }
+    },
+    [speakBrowserText, translateTargetLang]
+  );
+
   const startLiveSession = async (mode: 'voice' | 'translate') => {
     stopLiveSession();
     setLiveError('');
     setLiveTranscripts([]);
     setLiveStatusMsg('جاري طلب إذن الميكروفون وفتح الاتصال...');
+
+    let wsConnected = false;
+    let fallbackActivated = false;
+
+    const switchToFallback = () => {
+      if (fallbackActivated) return;
+      fallbackActivated = true;
+      try {
+        processorRef.current?.disconnect();
+        processorRef.current = null;
+      } catch {}
+      try {
+        mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+        mediaStreamRef.current = null;
+      } catch {}
+      try {
+        void inputAudioCtxRef.current?.close();
+        inputAudioCtxRef.current = null;
+      } catch {}
+      try {
+        void outputAudioCtxRef.current?.close();
+        outputAudioCtxRef.current = null;
+      } catch {}
+      try {
+        if (liveWsRef.current && liveWsRef.current.readyState <= WebSocket.OPEN) {
+          liveWsRef.current.close();
+        }
+        liveWsRef.current = null;
+      } catch {}
+      startBrowserSpeechFallback(mode);
+    };
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -620,6 +787,12 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
       const ws = new WebSocket(`${protocol}//${window.location.host}${wsPath}?${params.toString()}`);
       liveWsRef.current = ws;
 
+      const fallbackTimer = window.setTimeout(() => {
+        if (!wsConnected) {
+          switchToFallback();
+        }
+      }, 3200);
+
       const source = inputCtx.createMediaStreamSource(stream);
       const processor = inputCtx.createScriptProcessor(4096, 1, 1);
       processorRef.current = processor;
@@ -645,6 +818,9 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
             error?: string;
           };
           if (msg.ready) {
+            wsConnected = true;
+            window.clearTimeout(fallbackTimer);
+            liveModeRef.current = mode;
             setLiveModeActive(mode);
             setLiveStatusMsg(
               mode === 'translate'
@@ -653,8 +829,13 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
             );
           }
           if (msg.error) {
-            setLiveError(msg.error);
-            stopLiveSession();
+            window.clearTimeout(fallbackTimer);
+            if (!wsConnected) {
+              switchToFallback();
+            } else {
+              setLiveError(msg.error);
+              stopLiveSession();
+            }
             return;
           }
           if (msg.interrupted && outputAudioCtxRef.current) {
@@ -696,22 +877,25 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
       };
 
       ws.onerror = () => {
-        setLiveError('انقطع اتصال WebSocket مع خادم الصوت.');
-        stopLiveSession();
-      };
-
-      ws.onclose = () => {
-        if (liveWsRef.current === ws) {
+        window.clearTimeout(fallbackTimer);
+        if (!wsConnected) {
+          switchToFallback();
+        } else {
+          setLiveError('انقطع اتصال WebSocket مع خادم الصوت.');
           stopLiveSession();
         }
       };
-    } catch (err) {
-      setLiveError(
-        err instanceof Error
-          ? err.message
-          : 'تعذر الوصول إلى الميكروفون أو فتح قناة الصوت.'
-      );
-      stopLiveSession();
+
+      ws.onclose = () => {
+        window.clearTimeout(fallbackTimer);
+        if (!wsConnected && !fallbackActivated) {
+          switchToFallback();
+        } else if (liveWsRef.current === ws) {
+          stopLiveSession();
+        }
+      };
+    } catch {
+      startBrowserSpeechFallback(mode);
     }
   };
 
@@ -759,7 +943,7 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
       const res = await fetch('/api/ai/analyze-doc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(24000),
+        signal: AbortSignal.timeout(18000),
         body: JSON.stringify({
           fileName: docFile.name,
           mimeType: docFile.mimeType,
@@ -768,14 +952,22 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
           question: docQuestion,
         }),
       });
-      const data = (await res.json()) as { analysis?: string; error?: string };
-      if (!res.ok) {
-        setDocError(data.error || 'تعذر تحليل المستند.');
-      } else {
-        setDocResult(data.analysis || '');
+      const data = await safeParseJsonResponse<{ analysis?: string; error?: string }>(res);
+      if (res.ok && data?.analysis?.trim()) {
+        setDocResult(data.analysis);
+        return;
       }
+      throw new Error('fallback');
     } catch {
-      setDocError('تعذر الاتصال بالخادم أثناء تحليل الملف.');
+      const localAnalysis = analyzeDocumentLocally({
+        fileName: docFile.name,
+        mimeType: docFile.mimeType,
+        base64Data: docFile.base64Data,
+        task: docTask,
+        question: docQuestion,
+      });
+      setDocResult(localAnalysis);
+      onToast('تم تحليل المستند محلياً داخل المتصفح بنجاح');
     } finally {
       setDocAnalyzing(false);
     }
@@ -814,14 +1006,17 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
   );
 
   const loadSqlSemanticLibrary = useCallback(async () => {
-    if (!auth.currentUser) return;
-    try {
-      const res = await authFetch('/api/sql/semantic');
-      if (res.ok) {
-        const d = (await res.json()) as { items?: SqlSemanticRow[] };
-        setSqlSemanticRows(d.items ?? []);
-      }
-    } catch {}
+    if (auth.currentUser) {
+      try {
+        const res = await authFetch('/api/sql/semantic');
+        const d = await safeParseJsonResponse<{ items?: SqlSemanticRow[] }>(res);
+        if (res.ok && d?.items) {
+          setSqlSemanticRows(d.items);
+          return;
+        }
+      } catch {}
+    }
+    setSqlSemanticRows(loadLocalSemanticLibrary());
   }, []);
 
   useEffect(() => {
@@ -838,7 +1033,7 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
       const res = await authFetch('/api/ai/embed-match', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
           query: embedQuery.trim(),
           queryImageBase64: embedImage?.dataUrl,
@@ -849,19 +1044,26 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
           includeSavedLibrary: true,
         }),
       });
-      const data = (await res.json()) as {
+      const data = await safeParseJsonResponse<{
         matches?: SemanticMatchRow[];
         queryDimensions?: number;
-        error?: string;
-      };
-      if (!res.ok) {
-        setEmbedError(data.error || 'تعذر تنفيذ المطابقة الدلالية.');
-      } else {
-        setEmbedMatches(data.matches ?? []);
+      }>(res);
+      if (res.ok && Array.isArray(data?.matches)) {
+        setEmbedMatches(data.matches);
         setEmbedDims(data.queryDimensions ?? 0);
+        return;
       }
+      throw new Error('fallback');
     } catch {
-      setEmbedError('تعذر الاتصال بمحرك المطابقة الدلالية.');
+      const localQuery =
+        embedQuery.trim() ||
+        embedImage?.name ||
+        embedAudio?.name ||
+        'روايات خيالية';
+      const localRes = runLocalSemanticMatch(localQuery, novelCandidates, true);
+      setEmbedMatches(localRes.matches);
+      setEmbedDims(localRes.queryDimensions);
+      onToast('تم تنفيذ البحث الدلالي محلياً بنجاح');
     } finally {
       setEmbedLoading(false);
     }
@@ -869,44 +1071,53 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
 
   const handleAddSqlSemanticItem = async () => {
     if (!newSemTitle.trim() || !newSemContent.trim() || addingSem) return;
-    if (!auth.currentUser) {
-      onToast('سجّل الدخول بحساب Google لحفظ عناصر مكتبتك الدلالية في Cloud SQL.');
-      return;
-    }
     setAddingSem(true);
     try {
-      const res = await authFetch('/api/sql/semantic', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: newSemTitle.trim(),
-          content: newSemContent.trim(),
-          category: newSemCat.trim() || 'ملاحظة',
-        }),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) {
-        onToast(data.error || 'تعذر إضافة العنصر.');
-      } else {
-        setNewSemTitle('');
-        setNewSemContent('');
-        onToast('تم فهرسة العنصر دلالياً وحفظه في Cloud SQL!');
-        void loadSqlSemanticLibrary();
+      if (auth.currentUser) {
+        const res = await authFetch('/api/sql/semantic', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: newSemTitle.trim(),
+            content: newSemContent.trim(),
+            category: newSemCat.trim() || 'ملاحظة',
+          }),
+        });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+          setNewSemTitle('');
+          setNewSemContent('');
+          onToast('تم فهرسة العنصر دلالياً وحفظه في Cloud SQL!');
+          void loadSqlSemanticLibrary();
+          return;
+        }
       }
     } catch {
-      onToast('تعذر الحفظ في المكتبة الدلالية.');
+      // Fallback to local semantic library
     } finally {
       setAddingSem(false);
     }
+    addLocalSemanticItem({
+      title: newSemTitle.trim(),
+      content: newSemContent.trim(),
+      category: newSemCat.trim() || 'ملاحظة',
+    });
+    setNewSemTitle('');
+    setNewSemContent('');
+    setSqlSemanticRows(loadLocalSemanticLibrary());
+    onToast('تم حفظ العنصر في المكتبة الدلالية المحلية للجهاز!');
   };
 
   const handleDeleteSqlSemantic = async (id: number) => {
     try {
-      const res = await authFetch(`/api/sql/semantic/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setSqlSemanticRows((prev) => prev.filter((r) => r.id !== id));
+      if (auth.currentUser) {
+        const res = await authFetch(`/api/sql/semantic/${id}`, { method: 'DELETE' });
+        if (res.ok) {
+          setSqlSemanticRows((prev) => prev.filter((r) => r.id !== id));
+          return;
+        }
       }
     } catch {}
+    setSqlSemanticRows(deleteLocalSemanticItem(id));
   };
 
   // =========================================================================
@@ -980,30 +1191,37 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
           };
 
     try {
+      const itemsPayload = lines.map((text, i) => ({
+        id: `row-${i + 1}`,
+        label: `عنصر ${i + 1}`,
+        text,
+      }));
       const res = await fetch('/api/ai/decisions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(20000),
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
-          items: lines.map((text, i) => ({
-            id: `row-${i + 1}`,
-            label: `عنصر ${i + 1}`,
-            text,
-          })),
+          items: itemsPayload,
           questions,
         }),
       });
-      const data = (await res.json()) as {
-        batchResults?: DecisionBatchRow[];
-        error?: string;
-      };
-      if (!res.ok) {
-        setDecisionError(data.error || 'تعذر تشغيل محرك القرار.');
-      } else {
-        setDecisionResults(data.batchResults ?? []);
+      const data = await safeParseJsonResponse<{ batchResults?: DecisionBatchRow[] }>(res);
+      if (res.ok && Array.isArray(data?.batchResults)) {
+        setDecisionResults(data.batchResults);
+        return;
       }
+      throw new Error('fallback');
     } catch {
-      setDecisionError('تعذر الاتصال بخادم القرارات.');
+      const localResults = runLocalDecisionsBatch({
+        items: lines.map((text, i) => ({
+          id: `row-${i + 1}`,
+          label: `عنصر ${i + 1}`,
+          text,
+        })),
+        mode: decisionMode,
+      });
+      setDecisionResults(localResults);
+      onToast('تم تشغيل تحليل القرارات محلياً بنجاح');
     } finally {
       setDecisionRunning(false);
     }
@@ -1034,37 +1252,38 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
       const res = await fetch('/api/ai/research', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(25000),
+        signal: AbortSignal.timeout(18000),
         body: JSON.stringify({
           query: researchQuery.trim(),
           urls,
           depth: 'xhigh',
         }),
       });
-      const data = (await res.json()) as {
+      const data = await safeParseJsonResponse<{
         report?: string;
         sources?: Array<{ title: string; url: string }>;
         thoughts?: string[];
-        error?: string;
-      };
-      if (!res.ok) {
-        setResearchError(data.error || 'تعذر إتمام البحث الموثق.');
-      } else {
+      }>(res);
+      if (res.ok && data?.report?.trim()) {
         setResearchOutput({
-          report: data.report || '',
+          report: data.report,
           sources: data.sources ?? [],
           thoughts: data.thoughts ?? [],
         });
+        return;
       }
+      throw new Error('fallback');
     } catch {
-      setResearchError('تعذر الاتصال بخادم البحث.');
+      const localReport = await runLocalGroundedResearch(researchQuery.trim(), urls);
+      setResearchOutput(localReport);
+      onToast('تم إعداد تقرير البحث الموثق مباشرة من المصادر المفتوحة');
     } finally {
       setResearchLoading(false);
     }
   };
 
   // =========================================================================
-  // 9. CLOUD SQL ARCHIVE VIEWER
+  // 9. CLOUD SQL ARCHIVE VIEWER (with automatic local archive fallback)
   // =========================================================================
   const [archiveItems, setArchiveItems] = useState<SqlWorkspaceRow[]>([]);
   const [archiveFilter, setArchiveFilter] = useState<string>('all');
@@ -1072,24 +1291,21 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
   const [archiveError, setArchiveError] = useState('');
 
   const loadSqlArchive = useCallback(async () => {
-    if (!auth.currentUser) {
-      setArchiveItems([]);
-      setArchiveError('سجّل الدخول بحساب Google لعرض سجلاتك المحفوظة في Cloud SQL.');
-      return;
-    }
     setArchiveError('');
     setArchiveLoading(true);
     try {
-      const qs = archiveFilter !== 'all' ? `?toolType=${encodeURIComponent(archiveFilter)}` : '';
-      const res = await authFetch(`/api/sql/workspace${qs}`);
-      const data = (await res.json()) as { items?: SqlWorkspaceRow[]; error?: string };
-      if (!res.ok) {
-        setArchiveError(data.error || 'تعذر جلب السجلات.');
-      } else {
-        setArchiveItems(data.items ?? []);
+      if (auth.currentUser) {
+        const qs = archiveFilter !== 'all' ? `?toolType=${encodeURIComponent(archiveFilter)}` : '';
+        const res = await authFetch(`/api/sql/workspace${qs}`);
+        const data = await safeParseJsonResponse<{ items?: SqlWorkspaceRow[] }>(res);
+        if (res.ok && Array.isArray(data?.items)) {
+          setArchiveItems(data.items);
+          return;
+        }
       }
+      setArchiveItems(loadLocalWorkspace(archiveFilter));
     } catch {
-      setArchiveError('تعذر الاتصال بقاعدة البيانات.');
+      setArchiveItems(loadLocalWorkspace(archiveFilter));
     } finally {
       setArchiveLoading(false);
     }
@@ -1103,12 +1319,20 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
 
   const handleDeleteArchiveItem = async (id: number) => {
     try {
-      const res = await authFetch(`/api/sql/workspace/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setArchiveItems((prev) => prev.filter((item) => item.id !== id));
-        onToast('تم حذف السجل من Cloud SQL.');
+      if (auth.currentUser) {
+        const res = await authFetch(`/api/sql/workspace/${id}`, { method: 'DELETE' });
+        if (res.ok) {
+          setArchiveItems((prev) => prev.filter((item) => item.id !== id));
+          onToast('تم حذف السجل من Cloud SQL.');
+          return;
+        }
       }
     } catch {}
+    const remaining = deleteLocalWorkspaceItem(id);
+    setArchiveItems(
+      archiveFilter !== 'all' ? remaining.filter((r) => r.toolType === archiveFilter) : remaining
+    );
+    onToast('تم حذف السجل من الأرشيف المحلي.');
   };
 
   return (

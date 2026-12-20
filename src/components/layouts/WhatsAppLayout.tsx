@@ -638,6 +638,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
               onToggleFavoriteNovel={props.onToggleFavoriteNovel}
               onAttachMediaToPost={props.onAttachCreativeToPost}
               onAttachMediaToChat={props.onAttachCreativeToChat}
+              onSaveToVault={props.onUploadFile}
               onToast={props.onToast}
             />
           )}
