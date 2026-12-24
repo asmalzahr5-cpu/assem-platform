@@ -239,10 +239,10 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
     props.onUpdateSettings({ interfaceLayout: layout });
     props.onToast(
       layout === 'cosmic'
-        ? 'تم التحويل إلى الواجهة الكونية ثلاثية الأبعاد'
+        ? 'تم التحويل إلى واجهة عاصم رقم 1 (الكوني 3D)'
         : layout === 'facebook'
-        ? 'تم التحويل إلى واجهة فيسبوك'
-        : 'تم تفعيل واجهة واتساب'
+        ? 'تم التحويل إلى واجهة عاصم رقم 2'
+        : 'تم تفعيل واجهة عاصم رقم 3'
     );
   };
 
@@ -264,7 +264,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
           </button>
           <div className="min-w-0">
             <h1 className="font-display font-extrabold text-xs sm:text-base text-white truncate drop-shadow-[0_0_10px_rgba(34,211,238,0.4)]">
-              {props.settings.userName} · واتساب
+              {props.settings.userName} · واجهة عاصم 3
             </h1>
             <p className="text-[10.5px] text-cyan-200/80 truncate">
               {props.settings.onlineStatus}
@@ -284,9 +284,9 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
             <Layers className="w-3.5 h-3.5 text-[#00d4a8] mx-1.5" />
             {(
               [
-                ['whatsapp', 'واتساب'],
-                ['facebook', 'فيسبوك'],
-                ['cosmic', 'الكوني 3D'],
+                ['cosmic', 'عاصم 1'],
+                ['facebook', 'عاصم 2'],
+                ['whatsapp', 'عاصم 3'],
               ] as const
             ).map(([mode, label]) => (
               <button

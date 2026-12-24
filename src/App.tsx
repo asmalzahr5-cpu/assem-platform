@@ -67,6 +67,17 @@ import {
   flushOfflineSyncQueue,
   requestPersistentStorage,
 } from './utils/offlinePersistence';
+import {
+  applyCustomUiDesign,
+  loadCustomUiDesign,
+} from './utils/customThemeEngine';
+import {
+  fetchFreshRegisteredUsers,
+  getPresenceBadge,
+  loadAllKnownUsersForever,
+  mergeAndPersistKnownUsers,
+  syncRequestsFromChatThreads,
+} from './utils/presenceAndRequests';
 import { PUBLISHED_FANTASY_NOVELS } from './data/publishedFantasyNovels';
 import {
   ALL_ORIGINAL_NOVELS,
@@ -123,6 +134,11 @@ import {
 } from './components/panels/MediaShowcasePanels';
 import { WhatsAppLayout } from './components/layouts/WhatsAppLayout';
 import { FacebookLayout } from './components/layouts/FacebookLayout';
+import { MultiInterfaceLauncher } from './components/layouts/MultiInterfaceLauncher';
+import {
+  ALL_INTERFACE_LAYOUTS,
+  isLauncherLayout,
+} from './utils/interfaceOrganizer';
 import {
   deleteLocalMediaBlob,
   deleteLocalPdfBlob,
@@ -444,8 +460,11 @@ export default function App() {
       photoUrl: acc?.photoUrl ?? initial.settings.photoUrl,
     };
   });
-  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(
-    initialOfflineCache.registeredUsers
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUser[]>(() =>
+    mergeAndPersistKnownUsers(
+      initialOfflineCache.registeredUsers,
+      loadAllKnownUsersForever()
+    )
   );
   const [chatThreads, setChatThreads] = useState<DirectChatThread[]>(
     initialOfflineCache.chatThreads
@@ -583,6 +602,7 @@ export default function App() {
   // Online/Offline Connectivity Listener + Persistent Storage Guarantee + Auto-Sync Queue
   useEffect(() => {
     requestPersistentStorage();
+    applyCustomUiDesign(loadCustomUiDesign());
     const triggerSync = () => {
       void flushOfflineSyncQueue().then((count) => {
         if (count > 0) {
@@ -801,6 +821,37 @@ export default function App() {
         }
 
         setSettings((prev) => ({ ...prev, ...patch }));
+
+        // Always guarantee a public directory document exists for EVERY user who signs in
+        if (navigator.onLine) {
+          const safePhoto =
+            resolvedPhoto && resolvedPhoto.length <= 120000
+              ? resolvedPhoto
+              : undefined;
+          const pubUpsert: Record<string, unknown> = {
+            uid: fbUser.uid,
+            displayName: resolvedName.slice(0, 80),
+            bio: (patch.bio || 'عضو في منصة عاصم').slice(0, 240),
+            role: resolvedRole.slice(0, 60),
+            favoriteGenre: (patch.favoriteGenre || 'الخيال والفانتازيا').slice(0, 60),
+            showCrown: resolvedCrown,
+            onlineStatus: resolvedStatus.slice(0, 40),
+            isOnline: true,
+            discoverable: true,
+            allowIncomingCalls:
+              patch.allowIncomingCalls === 'none' ||
+              patch.allowIncomingCalls === 'chats'
+                ? patch.allowIncomingCalls
+                : 'all',
+            readReceiptsEnabled: patch.readReceiptsEnabled !== false,
+            lastSeenAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (safePhoto) pubUpsert.photoDataUrl = safePhoto;
+          void setDoc(doc(db, 'users', fbUser.uid), pubUpsert, { merge: true }).catch(
+            () => {}
+          );
+        }
       } catch {
         setSettings((prev) => ({
           ...prev,
@@ -873,14 +924,26 @@ export default function App() {
     };
   }, [activeAuthUid, accountEpoch, settings.showOnlineStatus]);
 
-  // 3. Real-time Registered Users Directory
+  // 3. Real-time Registered Users Directory (Permanent Merge — NO user ever disappears!)
   useEffect(() => {
     if (!activeAuthUid) {
-      if (!hasAuthUser) setRegisteredUsers([]);
       return;
     }
+    let cancelled = false;
+    // Eagerly discover ALL old/existing users (including offline members & legacy post/novel authors)
+    void fetchFreshRegisteredUsers()
+      .then((fresh) => {
+        if (cancelled || fresh.length === 0) return;
+        setRegisteredUsers((prev) => {
+          const merged = mergeAndPersistKnownUsers(prev, fresh);
+          saveOfflineSlotCache(activeSlotId, { registeredUsers: merged });
+          return merged;
+        });
+      })
+      .catch(() => {});
+
     const unsub = onSnapshot(
-      query(collection(db, 'users'), limit(60)),
+      query(collection(db, 'users'), limit(500)),
       (snap) => {
         const list: RegisteredUser[] = snap.docs
           .map((d) => {
@@ -898,7 +961,7 @@ export default function App() {
               showCrown: data.showCrown !== false,
               onlineStatus: String(data.onlineStatus || 'متصل الآن'),
               isOnline: Boolean(data.isOnline),
-              discoverable: data.discoverable !== false,
+              discoverable: true,
               allowIncomingCalls:
                 data.allowIncomingCalls === 'none' ||
                 data.allowIncomingCalls === 'chats'
@@ -909,15 +972,22 @@ export default function App() {
             };
           })
           .filter((u) => Boolean(u.uid));
-        setRegisteredUsers(list);
-        saveOfflineSlotCache(activeSlotId, { registeredUsers: list });
+
+        setRegisteredUsers((prev) => {
+          const merged = mergeAndPersistKnownUsers(prev, list);
+          saveOfflineSlotCache(activeSlotId, { registeredUsers: merged });
+          return merged;
+        });
       },
       () => {
-        // Ignore transient permission errors
+        // Keep permanent cached directory visible on transient network errors
       }
     );
-    return () => unsub();
-  }, [activeAuthUid, hasAuthUser, accountEpoch, activeSlotId]);
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [activeAuthUid, accountEpoch, activeSlotId]);
 
   // 4. Real-time Direct Chats + Automatic 'delivered' Delivery Tracking
   useEffect(() => {
@@ -931,6 +1001,23 @@ export default function App() {
 
     const parseThread = (d: { id: string; data: () => Record<string, unknown> }): DirectChatThread => {
       const data = d.data();
+      const rawFriendStatus = data.friendRequestStatus;
+      const friendRequestStatus =
+        rawFriendStatus === 'pending' ||
+        rawFriendStatus === 'accepted' ||
+        rawFriendStatus === 'rejected' ||
+        rawFriendStatus === 'none'
+          ? rawFriendStatus
+          : undefined;
+      const rawMsgStatus = data.messageRequestStatus;
+      const messageRequestStatus =
+        rawMsgStatus === 'pending' ||
+        rawMsgStatus === 'accepted' ||
+        rawMsgStatus === 'rejected' ||
+        rawMsgStatus === 'none'
+          ? rawMsgStatus
+          : undefined;
+
       return {
         chatId: String(data.chatId || d.id),
         userA: String(data.userA || ''),
@@ -948,6 +1035,16 @@ export default function App() {
         unreadForA: Number(data.unreadForA ?? 0),
         unreadForB: Number(data.unreadForB ?? 0),
         updatedAtMs: toMs(data.updatedAt),
+        friendRequestStatus,
+        friendRequestSenderId:
+          typeof data.friendRequestSenderId === 'string'
+            ? data.friendRequestSenderId
+            : undefined,
+        messageRequestStatus,
+        messageRequestSenderId:
+          typeof data.messageRequestSenderId === 'string'
+            ? data.messageRequestSenderId
+            : undefined,
       };
     };
 
@@ -961,6 +1058,7 @@ export default function App() {
       );
       setChatThreads(sorted);
       saveOfflineSlotCache(activeSlotId, { chatThreads: sorted });
+      syncRequestsFromChatThreads(uid, sorted);
 
       // Total unread direct messages alert
       const totalUnread = sorted.reduce((acc, t) => {
@@ -984,6 +1082,8 @@ export default function App() {
         if (
           t.lastMessageSenderId !== uid &&
           t.lastMessageStatus === 'sent' &&
+          t.messageRequestStatus !== 'pending' &&
+          t.lastMessageText !== 'طلب مراسلة جديد بانتظار موافقتك' &&
           !ackThreadInFlightRef.current.has(t.chatId)
         ) {
           ackThreadInFlightRef.current.add(t.chatId);
@@ -1749,7 +1849,12 @@ export default function App() {
         'phoenix-ch-1'
     );
     setChatThreads(targetCache.chatThreads);
-    setRegisteredUsers(targetCache.registeredUsers);
+    setRegisteredUsers((prev) =>
+      mergeAndPersistKnownUsers(
+        [...prev, ...targetCache.registeredUsers],
+        loadAllKnownUsersForever()
+      )
+    );
     setSelectedChatPeerId(null);
 
     const targetMeta = savedAccounts.find((a) => a.slotId === targetSlotId);
@@ -3378,7 +3483,7 @@ export default function App() {
 
     if (searchScope === 'all' || searchScope === 'users') {
       registeredUsers
-        .filter((u) => u.uid !== authUser?.uid && u.discoverable !== false)
+        .filter((u) => u.uid !== authUser?.uid)
         .forEach((u) => {
           if (
             u.displayName.toLowerCase().includes(q) ||
@@ -3696,7 +3801,7 @@ export default function App() {
       {!isOnline && settings.isAuthenticated && isCosmicMode && (
         <div
           dir="rtl"
-          className="fixed bottom-3 right-3 z-[65] px-3 py-1.5 rounded-full bg-amber-950/90 border border-amber-400/60 text-amber-200 text-[11px] font-bold flex items-center gap-1.5 shadow-[0_0_20px_rgba(245,158,11,0.35)]"
+          className="fixed bottom-16 sm:bottom-3 right-3 z-[65] pointer-events-none px-3 py-1.5 rounded-full bg-amber-950/90 border border-amber-400/60 text-amber-200 text-[11px] font-bold flex items-center gap-1.5 shadow-[0_0_20px_rgba(245,158,11,0.35)]"
         >
           <WifiOff className="w-3.5 h-3.5 text-amber-300" />
           <span>وضع عدم الاتصال — رواياتك وملفاتك المحفوظة متاحة</span>
@@ -3967,6 +4072,38 @@ export default function App() {
               onOpenCommandPalette={() => setCommandPaletteOpen(true)}
             />
           </motion.div>
+        ) : isLauncherLayout(settings.interfaceLayout) ? (
+          <motion.div
+            key={`launcher-${settings.interfaceLayout}`}
+            initial={{ opacity: 0, scale: 0.98 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.35 }}
+            className="relative z-10 h-[100lvh] w-screen overflow-hidden"
+          >
+            <MultiInterfaceLauncher
+              layout={settings.interfaceLayout}
+              settings={settings}
+              unreadNotifs={unreadNotifs}
+              unreadDirectCount={unreadDirectCount}
+              unreadMessagesCount={messages.filter((m) => m.unread).length}
+              novelsCount={allReadableNovels.length}
+              postsCount={displayedPosts.length}
+              registeredUsersCount={
+                registeredUsers.filter((u) => u.uid !== activeAuthUid).length
+              }
+              onlineUsersCount={
+                registeredUsers.filter(
+                  (u) => u.uid !== activeAuthUid && getPresenceBadge(u).active
+                ).length
+              }
+              onOpenPanel={(panelId, sourceEl) => openFlyingPanel(panelId, sourceEl)}
+              onSelectLayout={(next) => handleUpdateSettings({ interfaceLayout: next })}
+              onLockApp={handleLockAppNow}
+              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+              onToast={showToast}
+            />
+          </motion.div>
         ) : (
           <motion.div
             key="main-platform"
@@ -4200,7 +4337,7 @@ export default function App() {
                     type="button"
                     onClick={() => setLayoutMenuOpen((v) => !v)}
                     aria-label="تغيير تصميم الواجهة"
-                    title="تبديل الواجهة (الأصلي / واتساب / فيسبوك)"
+                    title="تبديل الواجهة (عاصم 1 / عاصم 2 / عاصم 3)"
                     className="btn-3d-cyan w-10 h-10 rounded-full bg-slate-950/90 border-2 border-cyan-400/80 hover:border-amber-300 flex items-center justify-center text-cyan-300 cursor-pointer transition-transform hover:scale-105"
                   >
                     <Layers className="w-4 h-4" />
@@ -4209,33 +4346,27 @@ export default function App() {
                   {layoutMenuOpen && (
                     <div
                       dir="rtl"
-                      className="absolute right-0 top-12 z-50 w-52 cosmic-panel cosmic-panel-cyan rounded-2xl p-2 space-y-1 shadow-2xl"
+                      className="absolute right-0 top-12 z-50 w-64 max-h-[70vh] overflow-y-auto cosmic-scroll cosmic-panel cosmic-panel-cyan rounded-2xl p-2 space-y-1 shadow-2xl"
                     >
                       <p className="px-2 py-1 text-[10px] font-bold text-cyan-200 border-b border-white/10">
-                        تغيير نمط الواجهة
+                        تغيير نمط الواجهة (14 واجهة)
                       </p>
-                      {(
-                        [
-                          ['cosmic', 'الخيار الأصلي (الكوني 3D)'],
-                          ['whatsapp', 'واجهة واتساب'],
-                          ['facebook', 'واجهة فيسبوك'],
-                        ] as [InterfaceLayout, string][]
-                      ).map(([mode, label]) => (
+                      {ALL_INTERFACE_LAYOUTS.map((l) => (
                         <button
-                          key={mode}
+                          key={l.id}
                           type="button"
                           onClick={() => {
                             setLayoutMenuOpen(false);
-                            handleUpdateSettings({ interfaceLayout: mode });
-                            showToast(`تم التحويل إلى ${label}`);
+                            handleUpdateSettings({ interfaceLayout: l.id });
+                            showToast(`تم التحويل إلى ${l.name}`);
                           }}
                           className={`w-full text-right px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                            settings.interfaceLayout === mode
+                            settings.interfaceLayout === l.id
                               ? 'bg-cyan-500/30 text-white'
                               : 'text-slate-200 hover:bg-white/10'
                           }`}
                         >
-                          {label}
+                          {l.name}
                         </button>
                       ))}
                     </div>
@@ -4965,10 +5096,13 @@ export default function App() {
         onClose={() => setCommandPaletteOpen(false)}
         novels={allReadableNovels}
         onNavigatePanel={(pid) => {
-          if (settings.interfaceLayout === 'cosmic') {
+          if (
+            settings.interfaceLayout === 'cosmic' ||
+            isLauncherLayout(settings.interfaceLayout)
+          ) {
             openFlyingPanel(pid);
           } else {
-            showToast('يرجى استخدام شريط التنقل للتبديل أو التحويل للواجهة الكونية');
+            showToast('يرجى استخدام شريط التنقل للتبديل أو التحويل إلى إحدى الواجهات الحرة');
           }
         }}
         onOpenNovel={(id) => {

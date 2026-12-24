@@ -21,7 +21,21 @@ export type PanelId =
 
 export type PostPrivacy = 'public' | 'friends' | 'only_me';
 
-export type InterfaceLayout = 'cosmic' | 'whatsapp' | 'facebook';
+export type InterfaceLayout =
+  | 'cosmic'
+  | 'facebook'
+  | 'whatsapp'
+  | 'hex_float'
+  | 'orbit_solar'
+  | 'bubble_cloud'
+  | 'bento_glass'
+  | 'radial_fan'
+  | 'metro_tiles'
+  | 'pyramid_3d'
+  | 'cyber_grid'
+  | 'wave_ribbon'
+  | 'cards_fan'
+  | 'spiral_galaxy';
 
 export type NotificationSoundId =
   | 'cosmic-chime'
@@ -248,6 +262,10 @@ export interface DirectChatThread {
   unreadForA: number;
   unreadForB: number;
   updatedAtMs: number;
+  friendRequestStatus?: 'none' | 'pending' | 'accepted' | 'rejected';
+  friendRequestSenderId?: string;
+  messageRequestStatus?: 'none' | 'pending' | 'accepted' | 'rejected';
+  messageRequestSenderId?: string;
 }
 
 export type ChatMessageType = 'text' | 'image' | 'audio' | 'video';

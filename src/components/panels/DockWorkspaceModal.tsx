@@ -99,7 +99,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
   const peers = useMemo(
     () =>
       registeredUsers
-        .filter((u) => u.uid !== currentUid && u.discoverable !== false)
+        .filter((u) => u.uid !== currentUid)
         .sort((a, b) => Number(b.isOnline) - Number(a.isOnline)),
     [registeredUsers, currentUid]
   );

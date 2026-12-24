@@ -42,6 +42,9 @@ import {
 } from 'lucide-react';
 import { auth, testConnection } from '../../firebase';
 import { DEFAULT_SETTINGS } from '../../data/initialData';
+import { InterfaceDesignerStudio } from './InterfaceDesignerStudio';
+import { InterfaceOrganizerSettings } from './InterfaceOrganizerSettings';
+import { ALL_INTERFACE_LAYOUTS } from '../../utils/interfaceOrganizer';
 import {
   averageFaceDescriptors,
   clearAppLockAuditLog,
@@ -582,7 +585,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     icon: React.FC<{ className?: string }>;
   }[] = [
     { id: 'account', label: 'الحساب والملف الشخصي', keywords: 'حساب ملف صورة اسم سيرة تبديل', icon: User },
-    { id: 'appearance', label: 'الواجهة والسمات 3D والألوان', keywords: 'واجهة الوان نجوم سطوع شفافية كوني واتساب فيسبوك', icon: Palette },
+    { id: 'appearance', label: 'مصمم الواجهة والسمات والألوان', keywords: 'واجهة الوان نجوم سطوع شفافية كوني عاصم 2 عاصم 3 تصميم خطوط خلفية', icon: Palette },
     { id: 'ai_studio', label: 'الذكاء الاصطناعي و3D والاستوديو', keywords: 'ذكاء نموذج صوت ترجمة تفكير مشهد ثلاثي sql', icon: Bot },
     { id: 'reader', label: 'الروايات والمكتبة والقراءة', keywords: 'قارئ خط ثيم مسطرة تمرير هدف قراءة حفظ', icon: BookOpen },
     { id: 'media_storage', label: 'الوسائط والتخزين والتحميلات', keywords: 'تخزين مساحة ضغط صور فيديو خزنة كاش', icon: HardDrive },
@@ -689,12 +692,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 w-full sm:w-auto">
+          <div className="flex flex-wrap gap-1.5 w-full sm:w-auto sm:max-w-[520px] justify-end">
             {(
               [
-                { id: 'cosmic', label: 'الأصلي 3D', accent: 'border-cyan-400 bg-cyan-500/25 text-white' },
-                { id: 'whatsapp', label: 'واجهة واتساب', accent: 'border-emerald-400 bg-emerald-500/25 text-white' },
-                { id: 'facebook', label: 'واجهة فيسبوك', accent: 'border-blue-400 bg-blue-500/25 text-white' },
+                { id: 'cosmic', label: 'عاصم 1', accent: 'border-cyan-400 bg-cyan-500/25 text-white' },
+                { id: 'facebook', label: 'عاصم 2', accent: 'border-blue-400 bg-blue-500/25 text-white' },
+                { id: 'whatsapp', label: 'عاصم 3', accent: 'border-emerald-400 bg-emerald-500/25 text-white' },
+                { id: 'hex_float', label: 'السداسيات ⬡', accent: 'border-sky-400 bg-sky-500/25 text-white' },
+                { id: 'orbit_solar', label: 'المدار', accent: 'border-amber-400 bg-amber-500/25 text-white' },
+                { id: 'bubble_cloud', label: 'الفقاعات', accent: 'border-purple-400 bg-purple-500/25 text-white' },
               ] as const
             ).map((mode) => (
               <button
@@ -2486,7 +2492,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <div className="rounded-xl bg-slate-900/80 border border-cyan-400/30 p-3.5 flex items-center gap-3">
                 <Users className="w-5 h-5 text-cyan-300 shrink-0" />
                 <p className="text-xs text-slate-200 leading-relaxed">
-                  تظهر طلبات الصداقة والرسائل موحدة في جميع واجهات التطبيق: نافذة الدردشة الأصلية، واجهة واتساب، وواجهة فيسبوك، ويمكنك قبولها أو رفضها بضغطة زر واحدة.
+                  تظهر طلبات الصداقة والرسائل موحدة في جميع واجهات التطبيق: واجهة عاصم رقم 1، واجهة عاصم رقم 2، وواجهة عاصم رقم 3، ويمكنك قبولها أو رفضها بضغطة زر واحدة.
                 </p>
               </div>
             </div>
@@ -3710,41 +3716,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 الواجهة وتفضيلات العرض والقراءة
               </h3>
 
-              {/* Full Interface Mode Selector */}
+              {/* FULL 14-INTERFACE ORGANIZER & DEEP PER-LAYOUT SETTINGS */}
+              <InterfaceOrganizerSettings
+                currentLayout={settings.interfaceLayout}
+                onSelectLayout={(next) =>
+                  onUpdateSettings({ interfaceLayout: next })
+                }
+                onToast={onToast}
+              />
+
+              {/* Compact Quick Grid Summary of All 14 Layouts */}
               <div className="space-y-2">
                 <span className="text-xs text-sky-200 block font-bold">
-                  اختيار شكل وتصميم الواجهة الكاملة
+                  التبديل المباشر بين جميع الواجهات ({ALL_INTERFACE_LAYOUTS.length} واجهة)
                 </span>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  {(
-                    [
-                      {
-                        id: 'cosmic',
-                        title: 'الخيار الأصلي (الكوني 3D)',
-                        desc: 'خلفية فضائية ثلاثية الأبعاد، قوائم مضيئة طائرة وقوائم الصور والفيديو المحلقة',
-                        icon: Sparkles,
-                        activeCls: 'border-cyan-400 bg-cyan-500/20 shadow-[0_0_20px_rgba(34,211,238,0.25)]',
-                        iconCls: 'text-cyan-300',
-                      },
-                      {
-                        id: 'whatsapp',
-                        title: 'نفس واجهة واتساب',
-                        desc: 'تصميم واتساب ويب الأخضر الداكن مع شريط الدردشات والحالات والمكالمات',
-                        icon: MessageCircle,
-                        activeCls: 'border-emerald-400 bg-emerald-500/20 shadow-[0_0_20px_rgba(16,185,129,0.25)]',
-                        iconCls: 'text-emerald-400',
-                      },
-                      {
-                        id: 'facebook',
-                        title: 'نفس واجهة فيسبوك',
-                        desc: 'تصميم فيسبوك الأزرق بثلاثة أعمدة، قصص الروايات، منشورات الصور والفيديو',
-                        icon: Users,
-                        activeCls: 'border-blue-400 bg-blue-500/20 shadow-[0_0_20px_rgba(59,130,246,0.25)]',
-                        iconCls: 'text-blue-400',
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const OptIcon = opt.icon;
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                  {ALL_INTERFACE_LAYOUTS.map((opt) => {
                     const active = settings.interfaceLayout === opt.id;
                     return (
                       <button
@@ -3752,31 +3739,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         type="button"
                         onClick={() => {
                           onUpdateSettings({ interfaceLayout: opt.id });
-                          onToast(`تم تغيير الواجهة إلى: ${opt.title}`);
+                          onToast(`تم تغيير الواجهة إلى: ${opt.name}`);
                         }}
-                        className={`p-3 rounded-xl border-2 text-right space-y-1.5 cursor-pointer transition-all ${
+                        className={`p-2.5 rounded-xl border text-right space-y-1 cursor-pointer transition-all ${
                           active
-                            ? opt.activeCls
-                            : 'bg-slate-900/80 border-white/10 hover:border-white/30'
+                            ? 'border-amber-300 bg-slate-900 shadow-[0_0_16px_rgba(251,191,36,0.25)]'
+                            : 'bg-slate-900/70 border-white/10 hover:border-white/30'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <OptIcon className={`w-4 h-4 ${opt.iconCls}`} />
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: opt.accent }}
+                          />
                           {active && (
-                            <CheckCircle2 className="w-4 h-4 text-amber-300" />
+                            <CheckCircle2 className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                           )}
                         </div>
-                        <p className="font-display font-extrabold text-xs text-white">
-                          {opt.title}
-                        </p>
-                        <p className="text-[10.5px] text-slate-300 leading-relaxed">
-                          {opt.desc}
+                        <p className="font-display font-extrabold text-[11px] text-white truncate">
+                          {opt.name}
                         </p>
                       </button>
                     );
                   })}
                 </div>
               </div>
+
+              {/* FULL LIVE CUSTOM INTERFACE DESIGNER STUDIO */}
+              <InterfaceDesignerStudio onToast={onToast} />
 
               <div className="space-y-2">
                 <span className="text-xs text-sky-200 block">

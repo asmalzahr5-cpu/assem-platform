@@ -21,6 +21,7 @@ import {
   Pencil,
   Phone,
   Play,
+  RefreshCw,
   Search,
   Send,
   Settings,
@@ -28,12 +29,20 @@ import {
   Sparkles,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
   Video,
   Wand2,
   WifiOff,
   X,
 } from 'lucide-react';
+import { InviteFriendsModal } from '../InviteFriendsModal';
+import {
+  fetchFreshRegisteredUsers,
+  getPresenceBadge,
+  loadAllKnownUsersForever,
+  mergeAllKnownUsers,
+} from '../../utils/presenceAndRequests';
 import type {
   AppMessage,
   AppNotification,
@@ -331,10 +340,10 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
     props.onUpdateSettings({ interfaceLayout: layout });
     props.onToast(
       layout === 'cosmic'
-        ? 'تم التحويل إلى الواجهة الكونية ثلاثية الأبعاد'
+        ? 'تم التحويل إلى واجهة عاصم رقم 1 (الكوني 3D)'
         : layout === 'whatsapp'
-        ? 'تم التحويل إلى واجهة واتساب'
-        : 'تم تفعيل واجهة فيسبوك'
+        ? 'تم التحويل إلى واجهة عاصم رقم 3'
+        : 'تم تفعيل واجهة عاصم رقم 2'
     );
   };
 
@@ -378,9 +387,39 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
   const favTotal =
     (props.favoritePosts?.length ?? 0) + (props.favoriteNovels?.length ?? 0);
 
-  const contacts = props.registeredUsers
-    .filter((u) => u.uid !== myUid && u.discoverable !== false)
-    .sort((a, b) => Number(b.isOnline) - Number(a.isOnline));
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [refreshingUsers, setRefreshingUsers] = useState(false);
+  const [extraUsers, setExtraUsers] = useState<RegisteredUser[]>([]);
+
+  const contacts = useMemo(() => {
+    const merged = mergeAllKnownUsers(
+      [...loadAllKnownUsersForever(), ...props.registeredUsers, ...extraUsers],
+      props.chatThreads,
+      myUid
+    );
+    return merged.sort(
+      (a, b) =>
+        Number(getPresenceBadge(b).active) - Number(getPresenceBadge(a).active)
+    );
+  }, [props.registeredUsers, extraUsers, props.chatThreads, myUid]);
+
+  const handleRefreshContacts = async () => {
+    setRefreshingUsers(true);
+    try {
+      const fresh = await fetchFreshRegisteredUsers();
+      if (fresh.length > 0) setExtraUsers(fresh);
+      const onlineCount = fresh.filter((u) => getPresenceBadge(u).active).length;
+      props.onToast(
+        fresh.length > 0
+          ? `تم تحديث المستخدمين: ${onlineCount} متصل الآن`
+          : 'تم التحقق من قائمة المستخدمين'
+      );
+    } catch {
+      props.onToast('تعذر التحديث الآن — القائمة المحفوظة معروضة');
+    } finally {
+      setRefreshingUsers(false);
+    }
+  };
 
   return (
     <div
@@ -507,9 +546,9 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             <Layers className="w-3.5 h-3.5 text-cyan-300 mx-1.5" />
             {(
               [
-                ['facebook', 'فيسبوك'],
-                ['whatsapp', 'واتساب'],
-                ['cosmic', 'الكوني 3D'],
+                ['cosmic', 'عاصم 1'],
+                ['facebook', 'عاصم 2'],
+                ['whatsapp', 'عاصم 3'],
               ] as const
             ).map(([mode, label]) => (
               <button
@@ -1287,22 +1326,53 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
             {/* Left Sidebar: Live Contacts for Messenger & WebRTC Calls */}
             <aside className="hidden lg:flex lg:col-span-3 flex-col gap-3 sticky top-0">
               <div className="rounded-2xl fb-luminous-card p-3.5 space-y-3">
-                <div className="flex items-center justify-between border-b border-cyan-400/25 pb-2">
+                <div className="flex items-center justify-between gap-2 border-b border-cyan-400/25 pb-2">
                   <span className="font-display font-bold text-sm text-[#e4e6eb]">
-                    جهات الاتصال
+                    المستخدمون وجهات الاتصال
                   </span>
-                  <span className="text-[11px] text-[#45bd62] font-bold tabular-nums">
-                    {contacts.filter((c) => c.isOnline).length} متصل
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10.5px] text-emerald-300 font-bold tabular-nums">
+                      {contacts.filter((c) => getPresenceBadge(c).active).length} متصل
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshContacts()}
+                      disabled={refreshingUsers}
+                      title="تحديث المستخدمين"
+                      className="w-7 h-7 rounded-full bg-[#3a3b3c] hover:bg-cyan-500/30 text-cyan-200 flex items-center justify-center cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${refreshingUsers ? 'animate-spin' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInviteOpen(true)}
+                      title="دعوة صديق عبر SMS"
+                      className="w-7 h-7 rounded-full bg-emerald-500/25 hover:bg-emerald-500/45 text-emerald-200 flex items-center justify-center cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 {contacts.length === 0 ? (
-                  <p className="text-xs text-[#b0b3b8] py-4 text-center">
-                    سيظهر الأعضاء المسجلون هنا فور انضمامهم للمنصة.
-                  </p>
+                  <div className="py-4 text-center space-y-2.5">
+                    <p className="text-xs text-[#b0b3b8]">
+                      لم يسجل أصدقاء بعد — ادعُ أصدقاءك الآن برسالة نصية!
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setInviteOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/50 text-emerald-100 text-xs font-bold cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>دعوة صديق</span>
+                    </button>
+                  </div>
                 ) : (
                   <div className="space-y-1.5 max-h-[65vh] overflow-y-auto cosmic-scroll">
-                    {contacts.map((peer) => (
+                    {contacts.map((peer) => {
+                      const presence = getPresenceBadge(peer);
+                      return (
                       <div
                         key={peer.uid}
                         className="flex items-center justify-between gap-2 p-2 rounded-xl hover:bg-[#3a3b3c] transition-colors"
@@ -1322,14 +1392,17 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                               photoUrl={peer.photoDataUrl}
                             />
                             <span
-                              className={`absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full border border-[#242526] ${
-                                peer.isOnline ? 'bg-[#45bd62]' : 'bg-slate-500'
-                              }`}
+                              className={`absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full border border-[#242526] ${presence.dotClass}`}
                             />
                           </div>
-                          <span className="text-xs font-bold text-[#e4e6eb] truncate">
-                            {peer.displayName}
-                          </span>
+                          <div className="min-w-0">
+                            <span className="block text-xs font-bold text-[#e4e6eb] truncate">
+                              {peer.displayName}
+                            </span>
+                            <span className={`block text-[10px] truncate ${presence.textClass}`}>
+                              {presence.label}
+                            </span>
+                          </div>
                         </button>
 
                         <div className="flex items-center gap-1 shrink-0">
@@ -1359,10 +1432,17 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                           </button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
+              <InviteFriendsModal
+                isOpen={inviteOpen}
+                onClose={() => setInviteOpen(false)}
+                onToast={props.onToast}
+                userName={props.settings.userName}
+              />
             </aside>
           </div>
         )}

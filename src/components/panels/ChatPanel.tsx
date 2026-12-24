@@ -16,9 +16,11 @@ import {
   ArrowRight,
   Check,
   CheckCheck,
+  Clock,
   Copy,
   Download,
   Image as ImageIcon,
+  Lock,
   MessageCircle,
   Mic,
   Phone,
@@ -32,6 +34,8 @@ import {
   Square,
   Trash2,
   UserCheck,
+  UserMinus,
+  UserPlus,
   Users,
   Video,
   Wand2,
@@ -39,6 +43,20 @@ import {
 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from '../../firebase';
 import { QuickWhatsAppModal } from '../QuickWhatsAppModal';
+import { InviteFriendsModal } from '../InviteFriendsModal';
+import {
+  fetchFreshRegisteredUsers,
+  getPresenceBadge,
+  getRequestRecordForPeer,
+  loadAllKnownUsersForever,
+  loadSocialRequestsMap,
+  mergeAllKnownUsers,
+  mergeAndPersistKnownUsers,
+  resolvePeerChatGate,
+  syncRequestsFromChatThreads,
+  updateCrossUserRequest,
+  type SocialRequestRecord,
+} from '../../utils/presenceAndRequests';
 import type {
   AppSettings,
   CallType,
@@ -217,22 +235,172 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const cancelRecordRef = useRef<boolean>(false);
 
   const myUid = auth.currentUser?.uid ?? currentUser?.uid ?? '';
+  const [directoryTab, setDirectoryTab] = useState<'all' | 'friends' | 'requests'>('all');
+  const [presenceFilter, setPresenceFilter] = useState<'all' | 'online' | 'offline'>('all');
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [refreshingUsers, setRefreshingUsers] = useState(false);
+  const [refreshedUsers, setRefreshedUsers] = useState<RegisteredUser[]>([]);
+  const [socialRequests, setSocialRequests] = useState<
+    Record<string, SocialRequestRecord>
+  >(() => loadSocialRequestsMap());
 
-  // Other registered users (excluding self, respecting discoverable preference)
+  // Keep friend/message requests 100% synced from real-time Firestore chatThreads
+  useEffect(() => {
+    if (!myUid) return;
+    setSocialRequests(syncRequestsFromChatThreads(myUid, chatThreads));
+  }, [myUid, chatThreads]);
+
+  // Automatically discover ALL existing/old registered users (even offline) on mount for new users
+  useEffect(() => {
+    if (!myUid || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+    let active = true;
+    void fetchFreshRegisteredUsers()
+      .then((fresh) => {
+        if (!active || fresh.length === 0) return;
+        const persisted = mergeAndPersistKnownUsers(
+          [...loadAllKnownUsersForever(), ...registeredUsers],
+          fresh
+        );
+        setRefreshedUsers(persisted);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myUid]);
+
+  // All registered users EVER seen (NEVER hidden! Logged-out/inactive users stay visible forever)
+  const allKnownUsers = useMemo(() => {
+    return mergeAllKnownUsers(
+      [...loadAllKnownUsersForever(), ...registeredUsers, ...refreshedUsers],
+      chatThreads,
+      myUid
+    ).sort(
+      (a, b) =>
+        Number(getPresenceBadge(b).active) - Number(getPresenceBadge(a).active)
+    );
+  }, [registeredUsers, refreshedUsers, chatThreads, myUid]);
+
+  // Dedicated mutually accepted Friends List
+  const friendsList = useMemo(() => {
+    return allKnownUsers.filter(
+      (u) => getRequestRecordForPeer(socialRequests, u.uid).friendStatus === 'friends'
+    );
+  }, [allKnownUsers, socialRequests]);
+
+  // Incoming Friend & Message Requests waiting for MY decision
+  const incomingRequests = useMemo(() => {
+    const items: Array<{
+      user: RegisteredUser;
+      friendPending: boolean;
+      messagePending: boolean;
+    }> = [];
+    for (const u of allKnownUsers) {
+      const rec = getRequestRecordForPeer(socialRequests, u.uid);
+      const friendPending = rec.friendStatus === 'received';
+      const messagePending = rec.messageReqStatus === 'received';
+      if (friendPending || messagePending) {
+        items.push({ user: u, friendPending, messagePending });
+      }
+    }
+    return items;
+  }, [allKnownUsers, socialRequests]);
+
+  const incomingRequestsCount = useMemo(
+    () =>
+      incomingRequests.reduce(
+        (acc, it) => acc + (it.friendPending ? 1 : 0) + (it.messagePending ? 1 : 0),
+        0
+      ),
+    [incomingRequests]
+  );
+
+  // Filtered directory users for search & presence filter
   const visibleUsers = useMemo(() => {
     const q = directorySearch.trim().toLowerCase();
-    return registeredUsers
-      .filter((u) => u.uid !== myUid && u.discoverable !== false)
-      .filter((u) => {
-        if (!q) return true;
-        return (
-          u.displayName.toLowerCase().includes(q) ||
-          (u.role ?? '').toLowerCase().includes(q) ||
-          (u.bio ?? '').toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => Number(b.isOnline) - Number(a.isOnline));
-  }, [registeredUsers, myUid, directorySearch]);
+    let base = directoryTab === 'friends' ? friendsList : allKnownUsers;
+    if (directoryTab === 'all' && presenceFilter !== 'all') {
+      base = base.filter((u) =>
+        presenceFilter === 'online'
+          ? getPresenceBadge(u).active
+          : !getPresenceBadge(u).active
+      );
+    }
+    if (!q) return base;
+    return base.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(q) ||
+        (u.role ?? '').toLowerCase().includes(q) ||
+        (u.bio ?? '').toLowerCase().includes(q)
+    );
+  }, [allKnownUsers, friendsList, directoryTab, directorySearch, presenceFilter]);
+
+  const handleRefreshUsersDirectory = async () => {
+    setRefreshingUsers(true);
+    try {
+      const fresh = await fetchFreshRegisteredUsers();
+      if (fresh.length > 0) {
+        const persisted = mergeAndPersistKnownUsers(registeredUsers, fresh);
+        setRefreshedUsers(persisted);
+      }
+      const merged = mergeAllKnownUsers(
+        [...loadAllKnownUsersForever(), ...registeredUsers, ...fresh],
+        chatThreads,
+        myUid
+      );
+      const activeCount = merged.filter((u) => getPresenceBadge(u).active).length;
+      const inactiveCount = merged.length - activeCount;
+      onToast(
+        `تم تحديث المستخدمين: ${activeCount} متصل الآن • ${inactiveCount} غير نشط`
+      );
+    } catch {
+      onToast('تعذر الاتصال للتحديث — القائمة المحفوظة معروضة بالكامل');
+    } finally {
+      setRefreshingUsers(false);
+    }
+  };
+
+  const handleToggleSocialRequest = async (
+    peer: RegisteredUser,
+    kind: 'friend' | 'message',
+    action: 'send' | 'accept' | 'reject' | 'cancel'
+  ) => {
+    const updated = await updateCrossUserRequest({
+      myUid: myUid || `offline_${settings.userName || 'user'}`,
+      myName: currentUser?.displayName || settings.userName || 'عضو عاصم',
+      myPhoto: currentUser?.photoUrl || settings.photoUrl,
+      peer,
+      kind,
+      action,
+    });
+    setSocialRequests((prev) => ({ ...prev, [peer.uid]: updated }));
+    if (kind === 'friend') {
+      onToast(
+        action === 'send'
+          ? `تم إرسال طلب صداقة إلى ${peer.displayName} — سيظهر في قائمة الأصدقاء بعد موافقته`
+          : action === 'accept'
+          ? `أصبحتما أصدقاء الآن! تمت إضافة ${peer.displayName} إلى قائمة الأصدقاء`
+          : action === 'reject'
+          ? `تم رفض طلب الصداقة من ${peer.displayName}`
+          : 'تم إلغاء طلب الصداقة'
+      );
+    } else {
+      onToast(
+        action === 'send'
+          ? `تم إرسال طلب مراسلة إلى ${peer.displayName} — لن تُرسل أي رسالة حتى يوافق`
+          : action === 'accept'
+          ? `تم قبول طلب المراسلة مع ${peer.displayName} — يمكنك الآن المراسلة بحرية`
+          : action === 'reject'
+          ? `تم رفض طلب المراسلة من ${peer.displayName}`
+          : 'تم إلغاء طلب المراسلة'
+      );
+      // Only auto-open the chat freely once accepted (never bypass pending approval!)
+      if (action === 'accept') {
+        onSelectPeer(peer.uid);
+      }
+    }
+  };
 
   // Unread threads for current user (shown at top of LEFT sidebar)
   const unreadThreads = useMemo(() => {
@@ -258,6 +426,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const selectedPeer = useMemo(() => {
     if (!selectedPeerId) return null;
+    const fromKnown = allKnownUsers.find((u) => u.uid === selectedPeerId);
+    if (fromKnown) return fromKnown;
     const fromDir = registeredUsers.find((u) => u.uid === selectedPeerId);
     if (fromDir) return fromDir;
     const thread = chatThreads.find(
@@ -279,7 +449,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       allowIncomingCalls: 'all' as const,
       readReceiptsEnabled: true,
     };
-  }, [selectedPeerId, registeredUsers, chatThreads]);
+  }, [selectedPeerId, allKnownUsers, registeredUsers, chatThreads]);
 
   const activeChatId = useMemo(() => {
     if (!myUid || !selectedPeerId || myUid === selectedPeerId) return null;
@@ -290,6 +460,29 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     if (!activeChatId) return null;
     return chatThreads.find((t) => t.chatId === activeChatId) ?? null;
   }, [chatThreads, activeChatId]);
+
+  const selectedPeerReq = useMemo(
+    () =>
+      selectedPeer
+        ? getRequestRecordForPeer(socialRequests, selectedPeer.uid)
+        : getRequestRecordForPeer({}, ''),
+    [selectedPeer, socialRequests]
+  );
+
+  // Strict real-time approval gate before ANY message can be sent
+  const chatGate = useMemo(
+    () =>
+      selectedPeer
+        ? resolvePeerChatGate(
+            myUid,
+            selectedPeer.uid,
+            activeThread,
+            selectedPeerReq,
+            messages.length
+          )
+        : { canSend: false, status: 'none' as const },
+    [myUid, selectedPeer, activeThread, selectedPeerReq, messages.length]
+  );
 
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
@@ -585,6 +778,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     audioDurationSec?: number;
   }) => {
     if (!selectedPeer || !myUid) return false;
+    // STRICT GATE: Block ALL outgoing messages until the OTHER party accepts the message request
+    if (!chatGate.canSend) {
+      onToast(
+        chatGate.status === 'sent_pending'
+          ? `لا يمكن الإرسال حتى يوافق ${selectedPeer.displayName} على طلب المراسلة`
+          : chatGate.status === 'received_pending'
+          ? 'يرجى قبول طلب المراسلة أولاً لبدء المحادثة'
+          : 'أرسل طلب مراسلة أولاً وانتظر موافقة الطرف الآخر'
+      );
+      return false;
+    }
 
     const activeUid = auth.currentUser?.uid || myUid;
     const chatId = buildChatId(activeUid, selectedPeer.uid);
@@ -806,6 +1010,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
   const startVoiceRecording = async () => {
     if (!selectedPeer || !myUid || isRecording || sending) return;
+    if (!chatGate.canSend) {
+      onToast('لا يمكن إرسال رسائل صوتية حتى تتم الموافقة على طلب المراسلة');
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       onToast('المتصفح الحالي لا يدعم تسجيل المقاطع الصوتية');
       return;
@@ -1275,15 +1483,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   : 'cosmic-panel cosmic-panel-cyan rounded-2xl p-4 flex-1 min-h-[260px] flex flex-col gap-3'
               }
             >
-              <div
-                className={`flex items-center justify-between pb-2.5 shrink-0 border-b ${
-                  isWA
-                    ? 'border-[#2a3942]'
-                    : isFB
-                    ? 'border-[#3e4042]'
-                    : 'border-cyan-400/25'
-                }`}
-              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 shrink-0 border-b border-cyan-400/25">
                 <div className="flex items-center gap-2">
                   <Users
                     className={`w-4 h-4 ${
@@ -1296,33 +1496,270 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   />
                   <div>
                     <h3 className="font-display font-extrabold text-sm sm:text-base text-white">
-                      المستخدمون المسجلون
+                      {directoryTab === 'friends'
+                        ? `قائمة الأصدقاء (${friendsList.length})`
+                        : directoryTab === 'requests'
+                        ? `الطلبات الواردة (${incomingRequestsCount})`
+                        : `جميع المستخدمين المسجلين (${allKnownUsers.length})`}
                     </h3>
                     <p className="text-[11px] text-slate-400">
-                      اضغط على اسم أي مستخدم لفتح نافذة محادثة خاصة وسرية معه
+                      لا يختفي أي مستخدم أبداً — المراسلة لأول مرة تتطلب موافقة الطرف الآخر
                     </p>
                   </div>
                 </div>
-                <span
-                  className={`text-xs font-bold tabular-nums px-2.5 py-1 rounded-full ${
-                    isWA
-                      ? 'bg-[#00a884]/15 text-[#00a884]'
-                      : isFB
-                      ? 'bg-[#45bd62]/15 text-[#45bd62]'
-                      : 'bg-emerald-500/15 text-emerald-300 border border-emerald-400/30'
-                  }`}
-                >
-                  {visibleUsers.filter((u) => u.isOnline).length} متصل
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-bold tabular-nums px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/35">
+                    ● {allKnownUsers.filter((u) => getPresenceBadge(u).active).length} متصل
+                  </span>
+                  <span className="text-[11px] font-bold tabular-nums px-2 py-1 rounded-full bg-rose-500/15 text-rose-300 border border-rose-400/35">
+                    ● {allKnownUsers.filter((u) => !getPresenceBadge(u).active).length} غير نشط
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshUsersDirectory()}
+                    disabled={refreshingUsers}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-[11px] font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingUsers ? 'animate-spin' : ''}`} />
+                    <span>تحديث المستخدمين</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInviteOpen(true)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/45 border border-emerald-400/55 text-emerald-100 text-[11px] font-bold cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>دعوة صديق</span>
+                  </button>
+                </div>
               </div>
 
+              {/* 3 Dedicated Directory Tabs: All Users / Friends List / Incoming Requests */}
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setDirectoryTab('all')}
+                  className={`flex-1 min-w-[95px] py-2 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                    directoryTab === 'all'
+                      ? 'bg-cyan-500/25 border-cyan-300 text-white shadow-[0_0_12px_rgba(34,211,238,0.3)]'
+                      : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-cyan-400/40'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  <span>الكل ({allKnownUsers.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDirectoryTab('friends')}
+                  className={`flex-1 min-w-[110px] py-2 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                    directoryTab === 'friends'
+                      ? 'bg-emerald-500/25 border-emerald-300 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.3)]'
+                      : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-emerald-400/40'
+                  }`}
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>الأصدقاء ({friendsList.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDirectoryTab('requests')}
+                  className={`flex-1 min-w-[125px] py-2 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                    directoryTab === 'requests'
+                      ? 'bg-amber-500/25 border-amber-300 text-amber-100 shadow-[0_0_12px_rgba(245,158,11,0.35)]'
+                      : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-amber-400/40'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>الطلبات الواردة</span>
+                  {incomingRequestsCount > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                      {incomingRequestsCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              {/* Presence filter chips inside the All Users tab (easily inspect offline/old members) */}
+              {directoryTab === 'all' && (
+                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                  {([
+                    {
+                      id: 'all' as const,
+                      label: `الكل (${allKnownUsers.length})`,
+                      activeCls: 'bg-cyan-500/20 border-cyan-300/70 text-cyan-100',
+                    },
+                    {
+                      id: 'online' as const,
+                      label: `● متصل الآن (${allKnownUsers.filter((u) => getPresenceBadge(u).active).length})`,
+                      activeCls: 'bg-emerald-500/20 border-emerald-400/70 text-emerald-200',
+                    },
+                    {
+                      id: 'offline' as const,
+                      label: `● غير متصل (${allKnownUsers.filter((u) => !getPresenceBadge(u).active).length})`,
+                      activeCls: 'bg-rose-500/20 border-rose-400/70 text-rose-200',
+                    },
+                  ]).map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setPresenceFilter(chip.id)}
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-bold transition-all cursor-pointer ${
+                        presenceFilter === chip.id
+                          ? chip.activeCls
+                          : 'bg-slate-950/50 border-white/10 text-slate-400 hover:text-white hover:border-white/25'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <div className="flex-1 overflow-y-auto cosmic-scroll pr-0.5">
-                {visibleUsers.length === 0 ? (
-                  <div className="text-center py-10 space-y-2">
-                    <UserCheck className="w-10 h-10 text-cyan-400/60 mx-auto" />
-                    <p className="text-xs sm:text-sm text-slate-300">
-                      لا يوجد مستخدمون آخرون مطابقون حالياً. عند تسجيل أعضاء جدد سيظهرون هنا فوراً.
+                {directoryTab === 'requests' ? (
+                  incomingRequests.length === 0 ? (
+                    <div className="text-center py-10 px-4 space-y-2">
+                      <Clock className="w-10 h-10 text-amber-300/60 mx-auto" />
+                      <p className="text-sm font-bold text-white">
+                        لا توجد طلبات واردة حالياً
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        عندما يرسل لك أي عضو طلب صداقة أو طلب مراسلة سيظهر هنا فوراً للموافقة أو الرفض.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {incomingRequests.map(({ user, friendPending, messagePending }) => {
+                        const presence = getPresenceBadge(user);
+                        return (
+                          <div
+                            key={user.uid}
+                            className="w-full flex flex-col gap-3 p-3.5 rounded-2xl border-2 border-amber-400/45 bg-slate-950/85 text-right"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="relative shrink-0">
+                                <UserAvatar
+                                  size="md"
+                                  withCrown={user.showCrown}
+                                  photoUrl={user.photoDataUrl}
+                                />
+                                <span
+                                  className={`absolute -bottom-0.5 -left-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-950 ${presence.dotClass}`}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-display font-bold text-sm text-white truncate">
+                                  {user.displayName}
+                                </p>
+                                <p className={`text-[11px] truncate ${presence.textClass}`}>
+                                  {presence.active ? '● متصل الآن' : '● غير نشط'}
+                                </p>
+                              </div>
+                            </div>
+
+                            {messagePending && (
+                              <div className="rounded-xl bg-cyan-950/60 border border-cyan-400/35 p-2.5 space-y-2">
+                                <p className="text-[11px] font-bold text-cyan-200">
+                                  طلب مراسلة جديد — لن يتمكن من إرسال أي رسالة حتى توافق
+                                </p>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleToggleSocialRequest(user, 'message', 'accept')
+                                    }
+                                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold cursor-pointer"
+                                  >
+                                    قبول المراسلة
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleToggleSocialRequest(user, 'message', 'reject')
+                                    }
+                                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 text-[11px] font-bold cursor-pointer"
+                                  >
+                                    رفض
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {friendPending && (
+                              <div className="rounded-xl bg-purple-950/60 border border-purple-400/35 p-2.5 space-y-2">
+                                <p className="text-[11px] font-bold text-purple-200">
+                                  طلب صداقة جديد
+                                </p>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleToggleSocialRequest(user, 'friend', 'accept')
+                                    }
+                                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold cursor-pointer"
+                                  >
+                                    قبول الصداقة
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleToggleSocialRequest(user, 'friend', 'reject')
+                                    }
+                                    className="flex-1 py-1.5 px-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 text-[11px] font-bold cursor-pointer"
+                                  >
+                                    رفض
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : visibleUsers.length === 0 ? (
+                  <div className="text-center py-10 px-4 space-y-3">
+                    <UserCheck className="w-11 h-11 text-cyan-400/70 mx-auto" />
+                    <p className="text-sm font-bold text-white">
+                      {directoryTab === 'friends'
+                        ? 'قائمة الأصدقاء فارغة حالياً'
+                        : 'لا يوجد مستخدمون مسجلون غيرك حالياً'}
                     </p>
+                    <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
+                      {directoryTab === 'friends'
+                        ? 'عندما يوافق أي شخص على طلب الصداقة (أو توافق أنت على طلبه) سيظهر اسمه هنا في قائمة أصدقائك الدائمة.'
+                        : 'اضغط على «دعوة صديق» لعرض جميع الأرقام المسجلة في هاتفك، وعند الضغط على أي رقم سينقلك مباشرة إلى الرسائل النصية لإرسال دعوة فورية.'}
+                    </p>
+                    {directoryTab === 'friends' ? (
+                      <button
+                        type="button"
+                        onClick={() => setDirectoryTab('all')}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-500/25 border border-cyan-300/60 text-cyan-100 text-xs font-extrabold cursor-pointer"
+                      >
+                        <Users className="w-4 h-4" />
+                        <span>تصفح جميع المستخدمين</span>
+                      </button>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setInviteOpen(true)}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-l from-emerald-500 to-teal-400 text-slate-950 text-xs font-extrabold cursor-pointer shadow-lg"
+                        >
+                          <UserPlus className="w-4 h-4" />
+                          <span>دعوة صديق من أرقام الهاتف</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRefreshUsersDirectory()}
+                          disabled={refreshingUsers}
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-400/50 text-cyan-100 text-xs font-bold cursor-pointer"
+                        >
+                          <RefreshCw className={`w-4 h-4 ${refreshingUsers ? 'animate-spin' : ''}`} />
+                          <span>تحديث المستخدمين</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1334,82 +1771,212 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                           ? thread.unreadForA
                           : thread.unreadForB
                         : 0;
+                      const presence = getPresenceBadge(user);
+                      const req = getRequestRecordForPeer(socialRequests, user.uid);
+                      const gate = resolvePeerChatGate(
+                        myUid,
+                        user.uid,
+                        thread,
+                        req,
+                        thread &&
+                          thread.lastMessageText &&
+                          thread.lastMessageText !== 'طلب مراسلة جديد بانتظار موافقتك' &&
+                          thread.lastMessageText !== 'طلب مراسلة جديد'
+                          ? 1
+                          : 0
+                      );
 
                       return (
-                        <button
+                        <div
                           key={user.uid}
-                          type="button"
-                          onClick={() => onSelectPeer(user.uid)}
-                          className={`w-full flex items-center justify-between gap-2.5 p-3 rounded-2xl border-2 text-right transition-all cursor-pointer group ${
+                          className={`w-full flex flex-col gap-2.5 p-3 rounded-2xl border-2 text-right transition-all ${
                             isWA
                               ? 'bg-[#202c33] border-[#2a3942] hover:border-[#00a884]'
                               : isFB
                               ? 'bg-[#3a3b3c]/75 border-[#4e4f50] hover:border-[#1877f2]'
-                              : 'bg-slate-950/75 border-cyan-400/25 hover:border-cyan-300/75 hover:bg-slate-900/95'
+                              : 'bg-slate-950/80 border-cyan-400/25 hover:border-cyan-300/75'
                           }`}
                         >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className="relative shrink-0">
-                              <UserAvatar
-                                size="md"
-                                withCrown={user.showCrown}
-                                photoUrl={user.photoDataUrl}
-                              />
-                              <span
-                                className={`absolute -bottom-0.5 -left-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-950 ${
-                                  user.isOnline
-                                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
-                                    : 'bg-slate-500'
-                                }`}
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="font-display font-bold text-sm text-white truncate">
-                                {user.displayName}
-                              </p>
-                              <p className="text-[11px] truncate">
-                                {user.isOnline ? (
-                                  <span className="text-emerald-300 font-semibold">
-                                    {user.onlineStatus || 'متصل الآن'}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-400">
-                                    {user.role || 'عضو مسجل'} • غير متصل
-                                  </span>
-                                )}
-                              </p>
-                              {thread?.lastMessageText && (
-                                <p className="text-[10.5px] text-slate-400 truncate mt-0.5">
-                                  {thread.lastMessageText}
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => onSelectPeer(user.uid)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                onSelectPeer(user.uid);
+                              }
+                            }}
+                            className="flex items-center justify-between gap-2.5 cursor-pointer"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="relative shrink-0">
+                                <UserAvatar
+                                  size="md"
+                                  withCrown={user.showCrown}
+                                  photoUrl={user.photoDataUrl}
+                                />
+                                <span
+                                  title={presence.label}
+                                  className={`absolute -bottom-0.5 -left-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-950 ${presence.dotClass}`}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-display font-bold text-sm text-white truncate">
+                                  {user.displayName}
                                 </p>
-                              )}
+                                <p className={`text-[11px] truncate ${presence.textClass}`}>
+                                  {presence.active ? '● متصل الآن' : '● غير نشط'}
+                                  {!presence.active && user.lastSeenMs
+                                    ? ` • ${formatArabicTime(user.lastSeenMs)}`
+                                    : ''}
+                                </p>
+                                {thread?.lastMessageText && (
+                                  <p className="text-[10.5px] text-slate-400 truncate mt-0.5">
+                                    {thread.lastMessageText}
+                                  </p>
+                                )}
+                              </div>
                             </div>
-                          </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
                             {unreadForMe > 0 && (
-                              <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+                              <span className="min-w-[22px] h-[22px] px-1.5 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shrink-0">
                                 {unreadForMe}
                               </span>
                             )}
-                            <span
-                              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold transition-colors ${
-                                isWA
-                                  ? 'bg-[#00a884]/20 text-[#00a884] group-hover:bg-[#00a884] group-hover:text-[#111b21]'
-                                  : isFB
-                                  ? 'bg-[#1877f2]/20 text-[#8bb9fe] group-hover:bg-[#1877f2] group-hover:text-white'
-                                  : 'bg-cyan-500/15 text-cyan-200 border border-cyan-400/35 group-hover:bg-cyan-500/30'
-                              }`}
-                            >
-                              مراسلة
-                            </span>
                           </div>
-                        </button>
+
+                          {/* Strict Message Request & Friend Request actions (sender can NEVER self-accept!) */}
+                          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/10">
+                            {gate.canSend ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectPeer(user.uid)}
+                                className="flex-1 min-w-[96px] py-1.5 px-2.5 rounded-xl text-[11px] font-extrabold border bg-cyan-500/25 hover:bg-cyan-500/40 border-cyan-300 text-white cursor-pointer transition-colors"
+                              >
+                                فتح المحادثة
+                              </button>
+                            ) : gate.status === 'sent_pending' ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleToggleSocialRequest(user, 'message', 'cancel')
+                                }
+                                title="اضغط لإلغاء الطلب المعلق"
+                                className="flex-1 min-w-[110px] py-1.5 px-2.5 rounded-xl text-[11px] font-bold border bg-amber-500/15 hover:bg-rose-500/20 border-amber-400/50 text-amber-200 cursor-pointer transition-colors inline-flex items-center justify-center gap-1"
+                              >
+                                <Clock className="w-3 h-3" />
+                                <span>بانتظار الموافقة</span>
+                              </button>
+                            ) : gate.status === 'received_pending' ? (
+                              <div className="flex-1 min-w-[140px] flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleToggleSocialRequest(user, 'message', 'accept')
+                                  }
+                                  className="flex-1 py-1.5 px-2 rounded-xl text-[11px] font-extrabold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer"
+                                >
+                                  قبول المراسلة
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleToggleSocialRequest(user, 'message', 'reject')
+                                  }
+                                  className="py-1.5 px-2 rounded-xl text-[11px] font-bold bg-rose-500/20 border border-rose-400/40 text-rose-200 cursor-pointer"
+                                >
+                                  رفض
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleToggleSocialRequest(user, 'message', 'send')
+                                }
+                                className="flex-1 min-w-[96px] py-1.5 px-2.5 rounded-xl text-[11px] font-bold border bg-cyan-500/15 hover:bg-cyan-500/30 border-cyan-400/40 text-cyan-200 cursor-pointer transition-colors"
+                              >
+                                {gate.status === 'rejected'
+                                  ? 'إعادة طلب مراسلة'
+                                  : 'طلب مراسلة'}
+                              </button>
+                            )}
+
+                            {req.friendStatus === 'friends' ? (
+                              <div className="flex-1 min-w-[96px] flex items-center gap-1">
+                                <span className="flex-1 py-1.5 px-2 rounded-xl text-[11px] font-extrabold border bg-emerald-500/20 border-emerald-400/60 text-emerald-200 text-center">
+                                  صديق ✓
+                                </span>
+                                {directoryTab === 'friends' && (
+                                  <button
+                                    type="button"
+                                    title="إلغاء الصداقة"
+                                    onClick={() =>
+                                      void handleToggleSocialRequest(user, 'friend', 'cancel')
+                                    }
+                                    className="p-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 cursor-pointer"
+                                  >
+                                    <UserMinus className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            ) : req.friendStatus === 'received' ? (
+                              <div className="flex-1 min-w-[130px] flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleToggleSocialRequest(user, 'friend', 'accept')
+                                  }
+                                  className="flex-1 py-1.5 px-2 rounded-xl text-[11px] font-extrabold bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer"
+                                >
+                                  قبول الصداقة
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleToggleSocialRequest(user, 'friend', 'reject')
+                                  }
+                                  className="py-1.5 px-2 rounded-xl text-[11px] font-bold bg-rose-500/20 border border-rose-400/40 text-rose-200 cursor-pointer"
+                                >
+                                  رفض
+                                </button>
+                              </div>
+                            ) : req.friendStatus === 'sent' ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleToggleSocialRequest(user, 'friend', 'cancel')
+                                }
+                                title="اضغط لإلغاء طلب الصداقة"
+                                className="flex-1 min-w-[96px] py-1.5 px-2.5 rounded-xl text-[11px] font-bold border bg-amber-500/20 hover:bg-rose-500/20 border-amber-400/60 text-amber-100 cursor-pointer transition-colors"
+                              >
+                                تم طلب الصداقة
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleToggleSocialRequest(user, 'friend', 'send')
+                                }
+                                className="flex-1 min-w-[96px] py-1.5 px-2.5 rounded-xl text-[11px] font-bold border bg-purple-500/15 hover:bg-purple-500/30 border-purple-400/40 text-purple-200 cursor-pointer transition-colors"
+                              >
+                                طلب صداقة
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       );
                     })}
                   </div>
                 )}
               </div>
+              <InviteFriendsModal
+                isOpen={inviteOpen}
+                onClose={() => setInviteOpen(false)}
+                onToast={onToast}
+                userName={currentUser?.displayName || settings.userName}
+              />
             </div>
           </div>
         ) : (
@@ -1459,29 +2026,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                     photoUrl={selectedPeer.photoDataUrl}
                   />
                   <span
-                    className={`absolute -bottom-0.5 -left-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-950 ${
-                      selectedPeer.isOnline
-                        ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
-                        : 'bg-slate-500'
-                    }`}
+                    className={`absolute -bottom-0.5 -left-0.5 w-3.5 h-3.5 rounded-full border-2 border-slate-950 ${getPresenceBadge(selectedPeer).dotClass}`}
                   />
                 </div>
                 <div className="min-w-0">
                   <h3 className="font-display font-extrabold text-sm sm:text-base text-white truncate">
                     {selectedPeer.displayName}
                   </h3>
-                  <p className="text-xs truncate">
-                    {selectedPeer.isOnline ? (
-                      <span className="text-emerald-300 font-semibold">
-                        {selectedPeer.onlineStatus || 'متصل الآن'}
-                      </span>
-                    ) : (
-                      <span className="text-slate-400">
-                        {selectedPeer.lastSeenMs
-                          ? `آخر ظهور ${formatArabicTime(selectedPeer.lastSeenMs)}`
-                          : 'غير متصل حالياً'}
-                      </span>
-                    )}
+                  <p className={`text-xs truncate ${getPresenceBadge(selectedPeer).textClass}`}>
+                    {getPresenceBadge(selectedPeer).active
+                      ? `● ${getPresenceBadge(selectedPeer).label}`
+                      : selectedPeer.lastSeenMs
+                      ? `● غير نشط • آخر ظهور ${formatArabicTime(selectedPeer.lastSeenMs)}`
+                      : '● غير نشط'}
                   </p>
                 </div>
               </div>
@@ -1741,7 +2298,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Composer Area + Floating Popovers */}
+              {/* Composer Area (STRICTLY LOCKED until Message Request is accepted by the other party!) */}
               <div
                 ref={composerWrapperRef}
                 className={`relative border-t shrink-0 ${
@@ -1752,6 +2309,102 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                     : 'border-purple-400/25 bg-slate-950/85 rounded-b-2xl'
                 }`}
               >
+                {!chatGate.canSend ? (
+                  <div className="p-4 sm:p-5 text-center space-y-3">
+                    {chatGate.status === 'sent_pending' ? (
+                      <>
+                        <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex items-center justify-center mx-auto">
+                          <Clock className="w-5 h-5 text-amber-300" />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="font-display font-extrabold text-sm text-amber-200">
+                            بانتظار موافقة {selectedPeer.displayName} على طلب المراسلة
+                          </p>
+                          <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
+                            لا يمكن إرسال أي رسالة نصية أو صورة أو فيديو أو تسجيل صوتي حتى يضغط الطرف الآخر على «قبول طلب المراسلة». بعد القبول يمكنك المراسلة في أي وقت بشكل طبيعي.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleToggleSocialRequest(selectedPeer, 'message', 'cancel')
+                          }
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/50 text-rose-200 text-xs font-bold cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>إلغاء طلب المراسلة</span>
+                        </button>
+                      </>
+                    ) : chatGate.status === 'received_pending' ? (
+                      <>
+                        <div className="w-11 h-11 rounded-2xl bg-cyan-500/15 border border-cyan-400/50 flex items-center justify-center mx-auto">
+                          <ShieldAlert className="w-5 h-5 text-cyan-300" />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="font-display font-extrabold text-sm text-cyan-100">
+                            أرسل لك {selectedPeer.displayName} طلب مراسلة
+                          </p>
+                          <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
+                            الرسائل مقفلة حالياً لحماية خصوصيتك. اضغط «قبول طلب المراسلة» للسماح بالتراسل الحر بينكما في أي وقت.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleToggleSocialRequest(selectedPeer, 'message', 'accept')
+                            }
+                            className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-l from-emerald-500 to-teal-400 text-slate-950 text-xs font-extrabold cursor-pointer shadow-lg"
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>قبول طلب المراسلة</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleToggleSocialRequest(selectedPeer, 'message', 'reject')
+                            }
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-200 text-xs font-bold cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                            <span>رفض</span>
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="w-11 h-11 rounded-2xl bg-purple-500/15 border border-purple-400/50 flex items-center justify-center mx-auto">
+                          <Lock className="w-5 h-5 text-purple-300" />
+                        </div>
+                        <div className="space-y-1">
+                          <p className="font-display font-extrabold text-sm text-white">
+                            {chatGate.status === 'rejected'
+                              ? 'تم رفض طلب المراسلة السابق'
+                              : 'المراسلة تتطلب موافقة الطرف الآخر أولاً'}
+                          </p>
+                          <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
+                            عند مراسلة {selectedPeer.displayName} لأول مرة يجب إرسال طلب مراسلة أولاً، ولن يُسمح بإرسال أي رسائل حتى يوافق عليها.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleToggleSocialRequest(selectedPeer, 'message', 'send')
+                          }
+                          className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-gradient-to-l from-cyan-500 to-sky-400 text-slate-950 text-xs font-extrabold cursor-pointer shadow-lg"
+                        >
+                          <Send className="w-4 h-4" />
+                          <span>
+                            {chatGate.status === 'rejected'
+                              ? 'إعادة إرسال طلب مراسلة'
+                              : 'إرسال طلب مراسلة الآن'}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  <>
                 {/* Emoji Picker Popover */}
                 <EmojiPickerPopover
                   isOpen={emojiOpen}
@@ -2078,6 +2731,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                       </button>
                     </div>
                   </form>
+                )}
+                  </>
                 )}
               </div>
           </section>
