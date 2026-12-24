@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.vercel.assem_platform_mlkq.twa",
+        "sha256_cert_fingerprints": ["F2:C4:D5:94:D4:03:2C:B9:5C:A8:45:79:45:ED:E9:19:D4:6F:12:A9:FB:59:67:AB:C6:5B:40:0A:7B:AB:E1:8A"]
+      }
+    }]
