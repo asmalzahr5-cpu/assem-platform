@@ -30,6 +30,7 @@ import type {
 import { BookCoverArt, UserAvatar } from '../Artwork';
 import { loadLocalPdfUrl } from '../../utils/mediaStorage';
 import { PdfDocumentCanvas } from './PdfDocumentCanvas';
+import { ReaderAudioAndHighlights } from './ReaderAudioAndHighlights';
 import { ALL_ORIGINAL_NOVELS, mergeNovelsCatalog } from '../../data/originalNovels';
 import { createDoubleActionProps } from '../../utils/doubleTap';
 
@@ -95,6 +96,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   const [showPublishComposer, setShowPublishComposer] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [publishing, setPublishing] = useState(false);
+  const [spokenParaIdx, setSpokenParaIdx] = useState<number | null>(null);
 
   // Publish Novel Form State
   const [pubTitle, setPubTitle] = useState('');
@@ -1027,6 +1029,16 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                         </h3>
                       </div>
 
+                      <ReaderAudioAndHighlights
+                        novelId={novel.id}
+                        novelTitle={novel.title}
+                        chaptersCount={chapters.length}
+                        chapterId={activeChapter.id}
+                        chapterTitle={activeChapter.title}
+                        paragraphs={activeChapter.content}
+                        onActiveParagraphChange={setSpokenParaIdx}
+                      />
+
                       <div
                         className="space-y-5"
                         style={{
@@ -1038,11 +1050,13 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                         {activeChapter.content.map((para, idx) => (
                           <p
                             key={idx}
-                            className={
-                              settings.readerFocusGuide
-                                ? 'px-3 py-1.5 rounded-xl transition-colors hover:bg-amber-400/15 hover:ring-1 hover:ring-amber-300/35'
+                            className={`transition-all rounded-xl ${
+                              spokenParaIdx === idx
+                                ? 'px-3 py-2 bg-cyan-400/20 ring-1 ring-cyan-300/60'
+                                : settings.readerFocusGuide
+                                ? 'px-3 py-1.5 hover:bg-amber-400/15 hover:ring-1 hover:ring-amber-300/35'
                                 : ''
-                            }
+                            }`}
                           >
                             {para}
                           </p>

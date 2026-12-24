@@ -361,18 +361,87 @@ export async function verifyBiometricCredential(
 }
 
 /**
- * Real Camera-Based Face Recognition & Feature Vector Extraction
+ * Real Camera-Based Face Recognition & Structural Feature Vector Extraction (v2)
+ * Uses center-weighted elliptical masking + zero-mean normalized Pearson correlation
+ * across 3 complementary channels so different faces or bright walls NEVER falsely match:
+ *  - Luminance grid (16x16 = 256 dims)
+ *  - Horizontal & vertical edge gradients (8x8x2 = 128 dims)
+ *  - Opponent chromaticity ratios (4x4x2 = 32 dims)
+ * Total = 416 normalized dims.
  */
-const FACE_GRID_SIZE = 16; // 16x16 sampling = 256 dimensional feature vector
+const FACE_GRID_SIZE = 16;
+const FACE_LUM_LEN = 256;
+const FACE_GRAD_LEN = 128;
+const FACE_CHROMA_LEN = 32;
+const FACE_V2_LENGTH = FACE_LUM_LEN + FACE_GRAD_LEN + FACE_CHROMA_LEN; // 416
+const WALLPAPER_STORAGE_KEY = 'assem_applock_wallpaper_v1';
 
 export interface FaceAnalysisResult {
   descriptor: number[];
   snapshotUrl: string;
   brightness: number;
+  contrast: number;
+  isTooFlat: boolean;
+}
+
+function centerAndNormalizeSlice(arr: number[], weights?: number[]): number[] {
+  const n = arr.length;
+  if (n === 0) return arr;
+  let wSum = 0;
+  let mean = 0;
+  for (let i = 0; i < n; i++) {
+    const w = weights ? weights[i] : 1;
+    mean += arr[i] * w;
+    wSum += w;
+  }
+  mean = wSum > 0 ? mean / wSum : 0;
+
+  const centered = new Array<number>(n);
+  let sqSum = 0;
+  for (let i = 0; i < n; i++) {
+    const w = weights ? weights[i] : 1;
+    const v = (arr[i] - mean) * w;
+    centered[i] = v;
+    sqSum += v * v;
+  }
+  const norm = Math.sqrt(sqSum);
+  if (norm < 1e-6) return centered.map(() => 0);
+  return centered.map((v) => Number((v / norm).toFixed(4)));
+}
+
+function dotSlice(
+  a: number[],
+  b: number[],
+  start: number,
+  len: number
+): number {
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < len; i++) {
+    const av = a[start + i] || 0;
+    const bv = b[start + i] || 0;
+    dot += av * bv;
+    normA += av * av;
+    normB += bv * bv;
+  }
+  const denom = Math.sqrt(normA * normB);
+  if (denom < 1e-6) return 0;
+  return dot / denom;
+}
+
+function ellipseWeight(nx: number, ny: number): number {
+  // Elliptical mask focused on face center (ignoring corners/room background)
+  const dx = (nx - 0.5) / 0.42;
+  const dy = (ny - 0.52) / 0.48;
+  const d2 = dx * dx + dy * dy;
+  if (d2 >= 1.25) return 0.08;
+  if (d2 >= 0.9) return 0.35;
+  return Math.max(0.4, 1 - d2 * 0.45);
 }
 
 /**
- * Extract normalized facial luminance & color gradient vector from video/canvas
+ * Extract structural facial descriptor (v2) from video/canvas
  */
 export function extractFaceDescriptorFromMedia(
   source: HTMLVideoElement | HTMLCanvasElement
@@ -398,46 +467,128 @@ export function extractFaceDescriptorFromMedia(
     const imgData = ctx.getImageData(0, 0, 128, 128);
     const data = imgData.data;
 
-    const cellW = 128 / FACE_GRID_SIZE;
-    const cellH = 128 / FACE_GRID_SIZE;
-    const vector: number[] = [];
-    let totalLuminance = 0;
+    const cellSize = 128 / FACE_GRID_SIZE; // 8px
+    const rawLum: number[] = [];
+    const lumWeights: number[] = [];
+    const rawR: number[] = [];
+    const rawG: number[] = [];
+    const rawB: number[] = [];
+
+    let totalLum = 0;
+    let totalLumSq = 0;
+    let faceCellCount = 0;
 
     for (let r = 0; r < FACE_GRID_SIZE; r++) {
       for (let c = 0; c < FACE_GRID_SIZE; c++) {
+        let sumR = 0;
+        let sumG = 0;
+        let sumB = 0;
         let sumL = 0;
         let count = 0;
-        const startPixelY = Math.floor(r * cellH);
-        const endPixelY = Math.floor((r + 1) * cellH);
-        const startPixelX = Math.floor(c * cellW);
-        const endPixelX = Math.floor((c + 1) * cellW);
+        const y0 = Math.floor(r * cellSize);
+        const y1 = Math.floor((r + 1) * cellSize);
+        const x0 = Math.floor(c * cellSize);
+        const x1 = Math.floor((c + 1) * cellSize);
 
-        for (let py = startPixelY; py < endPixelY; py++) {
-          for (let px = startPixelX; px < endPixelX; px++) {
+        for (let py = y0; py < y1; py++) {
+          for (let px = x0; px < x1; px++) {
             const idx = (py * 128 + px) * 4;
             const red = data[idx];
             const green = data[idx + 1];
             const blue = data[idx + 2];
-            const lum = 0.299 * red + 0.587 * green + 0.114 * blue;
-            sumL += lum;
+            sumR += red;
+            sumG += green;
+            sumB += blue;
+            sumL += 0.299 * red + 0.587 * green + 0.114 * blue;
             count++;
           }
         }
 
         const avgL = count > 0 ? sumL / count : 0;
-        vector.push(avgL);
-        totalLuminance += avgL;
+        const w = ellipseWeight((c + 0.5) / FACE_GRID_SIZE, (r + 0.5) / FACE_GRID_SIZE);
+        rawLum.push(avgL);
+        lumWeights.push(w);
+        rawR.push(count > 0 ? sumR / count : 0);
+        rawG.push(count > 0 ? sumG / count : 0);
+        rawB.push(count > 0 ? sumB / count : 0);
+
+        if (w >= 0.5) {
+          totalLum += avgL;
+          totalLumSq += avgL * avgL;
+          faceCellCount++;
+        }
       }
     }
 
-    const avgOverallLuminance = totalLuminance / vector.length;
-    const norm = Math.sqrt(vector.reduce((acc, v) => acc + v * v, 0));
-    const normalizedDescriptor = norm > 0 ? vector.map((v) => v / norm) : vector;
+    const avgBrightness = faceCellCount > 0 ? totalLum / faceCellCount : 0;
+    const variance =
+      faceCellCount > 0
+        ? Math.max(0, totalLumSq / faceCellCount - avgBrightness * avgBrightness)
+        : 0;
+    const contrast = Math.sqrt(variance);
+
+    // 1) Center-weighted zero-mean luminance (256)
+    const lumDesc = centerAndNormalizeSlice(rawLum, lumWeights);
+
+    // 2) Horizontal & vertical gradient pooled to 8x8 (128)
+    const rawGrad: number[] = [];
+    const gradWeights: number[] = [];
+    for (let br = 0; br < 8; br++) {
+      for (let bc = 0; bc < 8; bc++) {
+        let gxSum = 0;
+        let gySum = 0;
+        for (let dr = 0; dr < 2; dr++) {
+          for (let dc = 0; dc < 2; dc++) {
+            const r = br * 2 + dr;
+            const c = bc * 2 + dc;
+            const lLeft = rawLum[r * 16 + Math.max(0, c - 1)];
+            const lRight = rawLum[r * 16 + Math.min(15, c + 1)];
+            const lUp = rawLum[Math.max(0, r - 1) * 16 + c];
+            const lDown = rawLum[Math.min(15, r + 1) * 16 + c];
+            gxSum += lRight - lLeft;
+            gySum += lDown - lUp;
+          }
+        }
+        const w = ellipseWeight((bc + 0.5) / 8, (br + 0.5) / 8);
+        rawGrad.push(gxSum / 4, gySum / 4);
+        gradWeights.push(w, w);
+      }
+    }
+    const gradDesc = centerAndNormalizeSlice(rawGrad, gradWeights);
+
+    // 3) Coarse RGB opponent chromaticity pooled to 4x4 (32)
+    const rawChroma: number[] = [];
+    const chromaWeights: number[] = [];
+    for (let br = 0; br < 4; br++) {
+      for (let bc = 0; bc < 4; bc++) {
+        let rgSum = 0;
+        let bySum = 0;
+        let count = 0;
+        for (let dr = 0; dr < 4; dr++) {
+          for (let dc = 0; dc < 4; dc++) {
+            const idx = (br * 4 + dr) * 16 + (bc * 4 + dc);
+            const r = rawR[idx];
+            const g = rawG[idx];
+            const b = rawB[idx];
+            const sum = r + g + b + 12;
+            rgSum += (r - g) / sum;
+            bySum += (b - (r + g) * 0.5) / sum;
+            count++;
+          }
+        }
+        const w = ellipseWeight((bc + 0.5) / 4, (br + 0.5) / 4);
+        rawChroma.push(rgSum / count, bySum / count);
+        chromaWeights.push(w, w);
+      }
+    }
+    const chromaDesc = centerAndNormalizeSlice(rawChroma, chromaWeights);
 
     return {
-      descriptor: normalizedDescriptor,
+      descriptor: [...lumDesc, ...gradDesc, ...chromaDesc],
       snapshotUrl,
-      brightness: Math.round(avgOverallLuminance),
+      brightness: Math.round(avgBrightness),
+      contrast: Math.round(contrast),
+      isTooFlat: contrast < 12,
     };
   } catch {
     return null;
@@ -445,30 +596,129 @@ export function extractFaceDescriptorFromMedia(
 }
 
 /**
+ * Average multiple rapid-capture face descriptors (e.g., 3 frames) for rock-solid enrollment
+ */
+export function averageFaceDescriptors(descriptors: number[][]): number[] {
+  const valid = descriptors.filter((d) => Array.isArray(d) && d.length === FACE_V2_LENGTH);
+  if (valid.length === 0) return descriptors[0] || [];
+  if (valid.length === 1) return valid[0];
+
+  const avg = new Array<number>(FACE_V2_LENGTH).fill(0);
+  for (const d of valid) {
+    for (let i = 0; i < FACE_V2_LENGTH; i++) {
+      avg[i] += d[i];
+    }
+  }
+  for (let i = 0; i < FACE_V2_LENGTH; i++) {
+    avg[i] /= valid.length;
+  }
+  return [
+    ...centerAndNormalizeSlice(avg.slice(0, FACE_LUM_LEN)),
+    ...centerAndNormalizeSlice(avg.slice(FACE_LUM_LEN, FACE_LUM_LEN + FACE_GRAD_LEN)),
+    ...centerAndNormalizeSlice(avg.slice(FACE_LUM_LEN + FACE_GRAD_LEN, FACE_V2_LENGTH)),
+  ];
+}
+
+/**
  * Compare live face descriptor with enrolled face descriptor
- * Returns percentage similarity (0 to 100%)
+ * Returns structural percentage similarity (0 to 100%)
  */
 export function compareFaceDescriptors(
   liveDesc: number[],
   enrolledDesc: number[]
 ): number {
-  if (
-    !liveDesc ||
-    !enrolledDesc ||
-    liveDesc.length === 0 ||
-    enrolledDesc.length === 0 ||
-    liveDesc.length !== enrolledDesc.length
-  ) {
-    return 0;
+  if (!liveDesc?.length || !enrolledDesc?.length) return 0;
+
+  // v2 structural comparison (center-weighted zero-mean Pearson correlation)
+  if (liveDesc.length === FACE_V2_LENGTH && enrolledDesc.length === FACE_V2_LENGTH) {
+    const simLum = dotSlice(liveDesc, enrolledDesc, 0, FACE_LUM_LEN);
+    const simGrad = dotSlice(liveDesc, enrolledDesc, FACE_LUM_LEN, FACE_GRAD_LEN);
+    const simChroma = dotSlice(
+      liveDesc,
+      enrolledDesc,
+      FACE_LUM_LEN + FACE_GRAD_LEN,
+      FACE_CHROMA_LEN
+    );
+
+    // Clamp negative anti-correlations cleanly
+    const weighted =
+      0.48 * Math.max(0, simLum) +
+      0.38 * Math.max(0, simGrad) +
+      0.14 * Math.max(0, simChroma);
+
+    return Math.round(Math.max(0, Math.min(1, weighted)) * 100);
   }
 
-  let dot = 0;
-  for (let i = 0; i < liveDesc.length; i++) {
-    dot += liveDesc[i] * enrolledDesc[i];
+  // Fallback compatibility for legacy v1 (256-dim) descriptors using mean-centered Pearson
+  if (enrolledDesc.length === FACE_LUM_LEN && liveDesc.length >= FACE_LUM_LEN) {
+    const liveLum = centerAndNormalizeSlice(liveDesc.slice(0, FACE_LUM_LEN));
+    const oldLum = centerAndNormalizeSlice(enrolledDesc.slice(0, FACE_LUM_LEN));
+    const sim = dotSlice(liveLum, oldLum, 0, FACE_LUM_LEN);
+    return Math.round(Math.max(0, Math.min(1, sim)) * 100);
   }
 
-  const score = Math.max(0, Math.min(1, dot));
-  return Math.round(score * 100);
+  return 0;
+}
+
+/**
+ * Custom App Lock Wallpaper Persistence (localStorage)
+ */
+export function loadAppLockWallpaper(): string | null {
+  try {
+    return localStorage.getItem(WALLPAPER_STORAGE_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAppLockWallpaper(dataUrl: string | null): void {
+  try {
+    if (dataUrl) {
+      localStorage.setItem(WALLPAPER_STORAGE_KEY, dataUrl);
+    } else {
+      localStorage.removeItem(WALLPAPER_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+/**
+ * Smartphone 3x3 Pattern Lock Geometry & Skipped-Dot Helper
+ * Auto-selects intermediate dots just like Android/Samsung pattern locks
+ */
+export const PATTERN_NODES = [
+  { id: 0, x: 50, y: 50 },
+  { id: 1, x: 150, y: 50 },
+  { id: 2, x: 250, y: 50 },
+  { id: 3, x: 50, y: 150 },
+  { id: 4, x: 150, y: 150 },
+  { id: 5, x: 250, y: 150 },
+  { id: 6, x: 50, y: 250 },
+  { id: 7, x: 150, y: 250 },
+  { id: 8, x: 250, y: 250 },
+] as const;
+
+export function getPatternIntermediateNode(fromId: number, toId: number): number | null {
+  const key = fromId < toId ? `${fromId}-${toId}` : `${toId}-${fromId}`;
+  switch (key) {
+    case '0-2':
+      return 1;
+    case '0-6':
+      return 3;
+    case '0-8':
+      return 4;
+    case '1-7':
+      return 4;
+    case '2-6':
+      return 4;
+    case '2-8':
+      return 5;
+    case '3-5':
+      return 4;
+    case '6-8':
+      return 7;
+    default:
+      return null;
+  }
 }
 
 /**

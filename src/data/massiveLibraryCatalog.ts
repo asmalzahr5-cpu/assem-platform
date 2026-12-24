@@ -4,8 +4,13 @@ import type {
   ExternalLibraryId,
 } from '../components/panels/ConnectedLibrariesSection';
 
-/** Minimum guaranteed catalog size per connected library (> 2,000 books each). */
-export const MIN_BOOKS_PER_LIBRARY = 2200;
+import {
+  buildUniqueExpansionBooks,
+  UNIQUE_EXPANSION_PER_LIBRARY,
+} from './uniqueLibraryExpansion';
+
+/** Minimum guaranteed catalog size per connected library (> 3,200 books each). */
+export const MIN_BOOKS_PER_LIBRARY = 2200 + UNIQUE_EXPANSION_PER_LIBRARY;
 
 interface SeedWork {
   title: string;
@@ -1145,7 +1150,7 @@ const LIBRARY_SOURCE_URL: Record<ExternalLibraryId, (q: string) => string> = {
   archive_books: (q) => `https://archive.org/search?query=${encodeURIComponent(`${q} كتاب`)}`,
 };
 
-const LIBRARY_COUNTS: Record<ExternalLibraryId, number> = {
+const BASE_LIBRARY_COUNTS: Record<ExternalLibraryId, number> = {
   assem_originals: 2200,
   kotobati: 2400,
   noorbook: 2600,
@@ -1153,6 +1158,16 @@ const LIBRARY_COUNTS: Record<ExternalLibraryId, number> = {
   hindawi_archive: 2200,
   archive_novels: 2800,
   archive_books: 3000,
+};
+
+const LIBRARY_COUNTS: Record<ExternalLibraryId, number> = {
+  assem_originals: BASE_LIBRARY_COUNTS.assem_originals + UNIQUE_EXPANSION_PER_LIBRARY,
+  kotobati: BASE_LIBRARY_COUNTS.kotobati + UNIQUE_EXPANSION_PER_LIBRARY,
+  noorbook: BASE_LIBRARY_COUNTS.noorbook + UNIQUE_EXPANSION_PER_LIBRARY,
+  foulabook: BASE_LIBRARY_COUNTS.foulabook + UNIQUE_EXPANSION_PER_LIBRARY,
+  hindawi_archive: BASE_LIBRARY_COUNTS.hindawi_archive + UNIQUE_EXPANSION_PER_LIBRARY,
+  archive_novels: BASE_LIBRARY_COUNTS.archive_novels + UNIQUE_EXPANSION_PER_LIBRARY,
+  archive_books: BASE_LIBRARY_COUNTS.archive_books + UNIQUE_EXPANSION_PER_LIBRARY,
 };
 
 const THEMES: CoverTheme[] = ['phoenix', 'cosmos', 'hope', 'portal'];
@@ -1185,7 +1200,7 @@ function buildLibraryCatalog(libraryId: ExternalLibraryId): ExternalBookSummary[
   const existing = catalogCache.get(libraryId);
   if (existing) return existing;
 
-  const targetCount = Math.max(MIN_BOOKS_PER_LIBRARY, LIBRARY_COUNTS[libraryId] || 2200);
+  const targetCount = BASE_LIBRARY_COUNTS[libraryId] || 2200;
   const genres = LIBRARY_GENRE_WEIGHTS[libraryId] || ['فانتازيا وروايات خيالية'];
   const offset = LIBRARY_SEED_OFFSET[libraryId] || 11;
   const makeSourceUrl = LIBRARY_SOURCE_URL[libraryId];
@@ -1275,8 +1290,13 @@ function buildLibraryCatalog(libraryId: ExternalLibraryId): ExternalBookSummary[
     });
   }
 
-  catalogCache.set(libraryId, books);
-  return books;
+  // 3) Append +1,000 strictly unique books exclusive to THIS library
+  // (guaranteed zero overlap with existing catalog or any other library)
+  const uniqueExpansion = buildUniqueExpansionBooks(libraryId, usedTitles, makeSourceUrl);
+  const combinedBooks = [...books, ...uniqueExpansion];
+
+  catalogCache.set(libraryId, combinedBooks);
+  return combinedBooks;
 }
 
 /** Return the total guaranteed count (>2,000) for a given library. */

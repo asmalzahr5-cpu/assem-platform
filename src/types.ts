@@ -435,13 +435,34 @@ export interface AppSettings {
   appLockSecurityQuestion?: string;
   appLockSecurityAnswer?: string;
   // Enhanced App Lock Features & Customization
-  appLockTheme?: 'aurora' | 'obsidian' | 'royal-gold' | 'emerald' | 'crimson';
+  appLockTheme?:
+    | 'aurora'
+    | 'obsidian'
+    | 'royal-gold'
+    | 'emerald'
+    | 'crimson'
+    | 'midnight-glass'
+    | 'cyber-2050';
   appLockGreetingText?: string;
   appLockCustomQuote?: string;
+  appLockOwnerNote?: string;
   appLockShowClock?: boolean;
+  appLockShowSeconds?: boolean;
+  appLockShowDate?: boolean;
+  appLockClockStyle?: 'classic' | 'stacked' | 'minimal';
+  appLockShowBattery?: boolean;
+  appLockHideNotifications?: boolean;
   appLockAutoPromptBiometric?: boolean;
   appLockScrambleKeypad?: boolean;
+  appLockShowKeypadLetters?: boolean;
+  appLockPinShowDigits?: boolean;
   appLockInvisiblePattern?: boolean;
+  appLockPatternArrows?: boolean;
+  appLockPatternAutoVerify?: boolean;
+  appLockFaceMirror?: boolean;
+  appLockAllowSwitchMethod?: boolean;
+  appLockWallpaperDim?: number;
+  appLockWallpaperBlur?: number;
   appLockSoundEnabled?: boolean;
   appLockHapticEnabled?: boolean;
   appLockMaxAttempts?: number;

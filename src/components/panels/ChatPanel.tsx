@@ -38,6 +38,7 @@ import {
   X,
 } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from '../../firebase';
+import { QuickWhatsAppModal } from '../QuickWhatsAppModal';
 import type {
   AppSettings,
   CallType,
@@ -188,6 +189,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const [replyingTo, setReplyingTo] = useState<DirectChatReplyRef | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
+  const [waShareText, setWaShareText] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{
     src: string;
     name?: string;
@@ -1624,6 +1626,18 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
                               <button
                                 type="button"
+                                onClick={() =>
+                                  setWaShareText(msg.text.trim() || describeMessagePreview(msg))
+                                }
+                                title="إرسال إلى واتساب"
+                                aria-label="إرسال إلى واتساب"
+                                className="opacity-65 group-hover:opacity-100 hover:text-emerald-300 text-slate-200 transition-opacity cursor-pointer"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
                                 onClick={() => setPendingDeleteMsg(msg)}
                                 title="حذف الرسالة"
                                 aria-label="حذف الرسالة"
@@ -1983,6 +1997,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           </section>
         )}
       </div>
+      <QuickWhatsAppModal
+        open={waShareText !== null}
+        initialMessage={waShareText || ''}
+        title="إرسال الرسالة إلى واتساب"
+        onClose={() => setWaShareText(null)}
+      />
     </div>
   );
 };

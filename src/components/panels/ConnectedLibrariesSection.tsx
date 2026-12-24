@@ -157,7 +157,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'assem_originals',
     name: 'مكتبة الروايات الأصلية (عاصم)',
     subtitle: 'أرض زيكولا، وسام الأصفاني، زوجتي من الجن، محكمة الجن، وريث العنقاء، وبساتين عربستان',
-    stats: '31+ رواية أصلية كاملة + 2,200+ كتاب ورواية',
+    stats: '31+ رواية أصلية كاملة + 3,200+ كتاب ورواية فريدة',
     artworkUrl: imgNovels,
     frameStyle:
       'border-amber-300/85 border-b-[5px] border-b-amber-500 shadow-[0_14px_34px_rgba(251,191,36,0.34)]',
@@ -169,7 +169,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'kotobati',
     name: 'مكتبة كتوباتي',
     subtitle: 'روايات خيالية وعربية وعالمية مترجمة مسحوبة مباشرة بصيغة PDF',
-    stats: 'أكثر من 2,400+ رواية وكتاب PDF',
+    stats: 'أكثر من 3,400+ رواية وكتاب PDF فريد',
     artworkUrl: imgKotobati,
     frameStyle:
       'border-emerald-400/75 border-b-[5px] border-b-emerald-600 shadow-[0_14px_34px_rgba(16,185,129,0.28)]',
@@ -181,7 +181,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'noorbook',
     name: 'مكتبة نور',
     subtitle: 'آلاف الروايات والكتب العربية، الفانتازيا، التاريخ، والعلوم بصيغة PDF',
-    stats: 'أكثر من 2,600+ كتاب ورواية PDF',
+    stats: 'أكثر من 3,600+ كتاب ورواية PDF فريد',
     artworkUrl: imgNoorBook,
     frameStyle:
       'border-amber-400/75 border-b-[5px] border-b-amber-600 shadow-[0_14px_34px_rgba(245,158,11,0.3)]',
@@ -193,7 +193,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'foulabook',
     name: 'مكتبة فولة بوك',
     subtitle: 'أحدث الكتب والروايات الخيالية والعربية بروابط PDF فورية',
-    stats: 'أكثر من 2,300+ رواية وكتاب PDF',
+    stats: 'أكثر من 3,300+ رواية وكتاب PDF فريد',
     artworkUrl: imgFoulaBook,
     frameStyle:
       'border-orange-400/75 border-b-[5px] border-b-orange-600 shadow-[0_14px_34px_rgba(249,115,22,0.28)]',
@@ -205,7 +205,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'hindawi_archive',
     name: 'مكتبة هنداوي الكلاسيكية',
     subtitle: 'إصدارات الأدب العربي الكلاسيكي والروايات الخالدة بصيغة PDF',
-    stats: 'أكثر من 2,200+ كتاب وأدب كلاسيكي PDF',
+    stats: 'أكثر من 3,200+ كتاب وأدب كلاسيكي PDF فريد',
     artworkUrl: imgHindawi,
     frameStyle:
       'border-violet-400/75 border-b-[5px] border-b-violet-600 shadow-[0_14px_34px_rgba(139,92,246,0.28)]',
@@ -217,7 +217,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'archive_novels',
     name: 'أرشيف الروايات العربية',
     subtitle: 'مكتبة ضخمة للروايات الخيالية والقصص العربية الكاملة بصيغة PDF',
-    stats: 'أكثر من 2,800+ رواية عربية PDF',
+    stats: 'أكثر من 3,800+ رواية عربية PDF فريدة',
     artworkUrl: imgNovels,
     frameStyle:
       'border-rose-400/75 border-b-[5px] border-b-rose-600 shadow-[0_14px_34px_rgba(244,63,94,0.28)]',
@@ -229,7 +229,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'archive_books',
     name: 'المكتبة الرقمية الإلكترونية',
     subtitle: 'كتب الفكر والعلوم والفلسفة والتقنية من الأرشيف العالمي PDF',
-    stats: 'أكثر من 3,000+ كتاب علمي وفكري PDF',
+    stats: 'أكثر من 4,000+ كتاب علمي وفكري وتقني PDF فريد',
     artworkUrl: imgEbooks,
     frameStyle:
       'border-cyan-400/75 border-b-[5px] border-b-cyan-600 shadow-[0_14px_34px_rgba(34,211,238,0.28)]',

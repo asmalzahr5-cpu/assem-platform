@@ -35,6 +35,7 @@ import { PostMediaBlock } from './PostMediaBlock';
 import { WritingSuggestionsModal } from './WritingSuggestionsModal';
 import { FavoritesWorkspace } from './FavoritesWorkspace';
 import { StoriesBar } from './StoriesBar';
+import { QuickWhatsAppModal } from '../QuickWhatsAppModal';
 import { createDoubleActionProps } from '../../utils/doubleTap';
 
 const PRIVACY_META: Record<
@@ -125,6 +126,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   const [editCategory, setEditCategory] = useState('عام');
   const [editPrivacy, setEditPrivacy] = useState<PostPrivacy>('public');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [waShareText, setWaShareText] = useState<string | null>(null);
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -1105,6 +1107,20 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                           </span>
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setWaShareText(
+                            `${post.content || ''}\n— ${post.author} (منصة عاصم)`
+                          )
+                        }
+                        className="flex items-center gap-1.5 text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                        title="إرسال المنشور إلى واتساب"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>واتساب</span>
+                      </button>
                     </div>
 
                     <span className="flex items-center gap-1 text-xs text-slate-400">
@@ -1177,6 +1193,12 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           </div>
         </>
       )}
+      <QuickWhatsAppModal
+        open={waShareText !== null}
+        initialMessage={waShareText || ''}
+        title="إرسال المنشور إلى واتساب"
+        onClose={() => setWaShareText(null)}
+      />
     </div>
   );
 };

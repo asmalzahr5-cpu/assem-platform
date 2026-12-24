@@ -43,16 +43,20 @@ import {
 import { auth, testConnection } from '../../firebase';
 import { DEFAULT_SETTINGS } from '../../data/initialData';
 import {
+  averageFaceDescriptors,
   clearAppLockAuditLog,
   extractFaceDescriptorFromMedia,
   loadAppLockAuditLog,
+  loadAppLockWallpaper,
   loadStoredBiometricCredentials,
   registerBiometricCredential,
+  saveAppLockWallpaper,
   saveStoredBiometricCredentials,
   saveStoredFaceEnrollment,
   verifyBiometricCredential,
   type AppLockAuditEntry,
 } from '../../utils/biometrics';
+import { PatternLockPad } from '../PatternLockPad';
 import type {
   AppSettings,
   CallRingtoneId,
@@ -152,12 +156,130 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [auditLog, setAuditLog] = useState<AppLockAuditEntry[]>(() => loadAppLockAuditLog());
   const [showAuditModal, setShowAuditModal] = useState(false);
 
+  // Smartphone Pattern Recorder Modal State
+  const [patternModalOpen, setPatternModalOpen] = useState(false);
+  const [patternStep, setPatternStep] = useState<'draw' | 'confirm'>('draw');
+  const [firstDrawnPattern, setFirstDrawnPattern] = useState<number[]>([]);
+  const [recorderPattern, setRecorderPattern] = useState<number[]>([]);
+  const [recorderStatus, setRecorderStatus] = useState<'idle' | 'error' | 'success'>('idle');
+  const [recorderHint, setRecorderHint] = useState('ارسم النمط الجديد (3 نقاط على الأقل)');
+
+  // Inline PIN Editor Modal State (replaces window.prompt)
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinLengthChoice, setPinLengthChoice] = useState<4 | 6 | 8>(4);
+  const [pinStep, setPinStep] = useState<'enter' | 'confirm'>('enter');
+  const [pinFirst, setPinFirst] = useState('');
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinError, setPinError] = useState('');
+
+  // Custom Lock Screen Wallpaper State
+  const [lockWallpaper, setLockWallpaper] = useState<string | null>(() => loadAppLockWallpaper());
+  const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
+
+  const openPatternRecorder = () => {
+    setPatternStep('draw');
+    setFirstDrawnPattern([]);
+    setRecorderPattern([]);
+    setRecorderStatus('idle');
+    setRecorderHint('ارسم النمط الجديد (اسحب إصبعك بين 3 نقاط على الأقل)');
+    setPatternModalOpen(true);
+  };
+
+  const handleRecorderComplete = (drawn: number[]) => {
+    if (drawn.length < 3) {
+      setRecorderStatus('error');
+      setRecorderHint('النمط قصير جداً — اربط 3 نقاط على الأقل');
+      window.setTimeout(() => {
+        setRecorderPattern([]);
+        setRecorderStatus('idle');
+      }, 520);
+      return;
+    }
+    if (patternStep === 'draw') {
+      setFirstDrawnPattern(drawn);
+      setRecorderStatus('success');
+      setRecorderHint('ممتاز! أعد رسم نفس النمط للتأكيد');
+      window.setTimeout(() => {
+        setRecorderPattern([]);
+        setRecorderStatus('idle');
+        setPatternStep('confirm');
+      }, 420);
+    } else {
+      const matches =
+        drawn.length === firstDrawnPattern.length &&
+        drawn.every((v, idx) => v === firstDrawnPattern[idx]);
+      if (matches) {
+        onUpdateSettings({ appLockPattern: drawn });
+        setRecorderStatus('success');
+        setRecorderHint('تم حفظ النمط الجديد بنجاح!');
+        onToast('تم تحديث نمط قفل التطبيق بنجاح');
+        window.setTimeout(() => setPatternModalOpen(false), 480);
+      } else {
+        setRecorderStatus('error');
+        setRecorderHint('النمط غير متطابق — أعد رسم النمط للتأكيد');
+        window.setTimeout(() => {
+          setRecorderPattern([]);
+          setRecorderStatus('idle');
+        }, 550);
+      }
+    }
+  };
+
+  const openPinEditor = () => {
+    const curLen = (settings.appLockPin || '1234').length;
+    setPinLengthChoice(curLen === 8 ? 8 : curLen === 6 ? 6 : 4);
+    setPinStep('enter');
+    setPinFirst('');
+    setPinDraft('');
+    setPinError('');
+    setPinModalOpen(true);
+  };
+
+  const handlePinEditorSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = pinDraft.replace(/\D/g, '');
+    if (cleaned.length !== pinLengthChoice) {
+      setPinError(`أدخل ${pinLengthChoice} أرقام بالضبط`);
+      return;
+    }
+    if (pinStep === 'enter') {
+      setPinFirst(cleaned);
+      setPinDraft('');
+      setPinError('');
+      setPinStep('confirm');
+    } else {
+      if (cleaned !== pinFirst) {
+        setPinError('الرمزان غير متطابقين — أعد الإدخال للتأكيد');
+        setPinDraft('');
+        return;
+      }
+      onUpdateSettings({ appLockPin: cleaned });
+      setPinModalOpen(false);
+      onToast(`تم تحديث رمز المرور (${pinLengthChoice} أرقام) بنجاح`);
+    }
+  };
+
+  const handleWallpaperUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      saveAppLockWallpaper(dataUrl);
+      setLockWallpaper(dataUrl);
+      onToast('تم تعيين خلفية شاشة القفل المخصصة بنجاح');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
   const startFaceCaptureModal = async () => {
     setFaceEnrollModalOpen(true);
     setIsFaceCapturing(false);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 360 }, height: { ideal: 360 } },
+        video: { facingMode: 'user', width: { ideal: 420 }, height: { ideal: 420 } },
       });
       faceStreamRef.current = stream;
       if (faceVideoRef.current) {
@@ -178,33 +300,52 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     setFaceEnrollModalOpen(false);
   };
 
-  const handleCaptureAndSaveFace = () => {
+  const handleCaptureAndSaveFace = async () => {
     if (!faceVideoRef.current || faceVideoRef.current.readyState < 2) {
       onToast('يرجى الانتظار حتى تظهر الكاميرا بوضوح');
       return;
     }
     setIsFaceCapturing(true);
-    const analysis = extractFaceDescriptorFromMedia(faceVideoRef.current);
-    if (!analysis || analysis.brightness < 18) {
-      onToast('الإضاءة خافتة، يُرجى التوجه نحو مصدر ضوء مناسب');
+    try {
+      const samples: number[][] = [];
+      let snapshotUrl = '';
+      for (let i = 0; i < 3; i++) {
+        if (!faceVideoRef.current || faceVideoRef.current.readyState < 2) break;
+        const analysis = extractFaceDescriptorFromMedia(faceVideoRef.current);
+        if (!analysis || analysis.brightness < 28) {
+          onToast('الإضاءة خافتة، يُرجى التوجه نحو مصدر ضوء مناسب');
+          setIsFaceCapturing(false);
+          return;
+        }
+        if (analysis.isTooFlat) {
+          onToast('لم يتم رصد ملامح واضحة داخل الإطار، وجّه وجهك للكاميرا');
+          setIsFaceCapturing(false);
+          return;
+        }
+        samples.push(analysis.descriptor);
+        snapshotUrl = analysis.snapshotUrl;
+        if (i < 2) await new Promise((r) => window.setTimeout(r, 170));
+      }
+
+      if (samples.length === 0) return;
+      const averaged = averageFaceDescriptors(samples);
+
+      onUpdateSettings({
+        appLockFaceEnrolled: true,
+        appLockFaceSnapshot: snapshotUrl,
+        appLockFaceDescriptor: averaged,
+      });
+      saveStoredFaceEnrollment({
+        enrolled: true,
+        snapshot: snapshotUrl,
+        descriptor: averaged,
+      });
+
+      closeFaceCaptureModal();
+      onToast('تم تسجيل وحفظ بصمة وجهك الدقيقة (3 إطارات مدمجة) بنجاح!');
+    } finally {
       setIsFaceCapturing(false);
-      return;
     }
-
-    onUpdateSettings({
-      appLockFaceEnrolled: true,
-      appLockFaceSnapshot: analysis.snapshotUrl,
-      appLockFaceDescriptor: analysis.descriptor,
-    });
-    saveStoredFaceEnrollment({
-      enrolled: true,
-      snapshot: analysis.snapshotUrl,
-      descriptor: analysis.descriptor,
-    });
-
-    setIsFaceCapturing(false);
-    closeFaceCaptureModal();
-    onToast('تم تسجيل وحفظ بصمة وجهك الحقيقية بنجاح!');
   };
 
   const loadDevices = async () => {
@@ -1183,9 +1324,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <div className="grid grid-cols-3 gap-2">
                     {(
                       [
-                        ['balanced', 'متوازن (78%)'],
-                        ['high', 'دقيق ومشدد (85%)'],
-                        ['ultra', 'فائق الدقة (90%)'],
+                        ['balanced', 'متوازن (72%)'],
+                        ['high', 'دقيق ومشدد (80%)'],
+                        ['ultra', 'فائق الدقة (88%)'],
                       ] as const
                     ).map(([sensVal, sensLabel]) => (
                       <button
@@ -1204,6 +1345,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         {sensLabel}
                       </button>
                     ))}
+                  </div>
+                  <div className="pt-1">
+                    <ToggleRow
+                      title="عكس معاينة الكاميرا الأمامية (وضع المرآة)"
+                      desc="يعرض وجهك كما تراه في المرآة الطبيعية أثناء المسح"
+                      checked={settings.appLockFaceMirror !== false}
+                      onChange={(v) => onUpdateSettings({ appLockFaceMirror: v })}
+                    />
                   </div>
                 </div>
 
@@ -1300,28 +1449,75 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </div>
               </div>
 
-              {/* 4. PIN Code Setting Card */}
-              <div className="p-3.5 rounded-xl bg-slate-900/80 border border-white/10 space-y-2">
-                <div className="flex items-center justify-between">
+              {/* 4. PIN Code & Interactive Pattern Lock Card */}
+              <div className="p-4 rounded-2xl bg-slate-900/90 border border-cyan-400/35 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div>
-                    <p className="font-display font-bold text-xs text-white">رمز المرور الرقمي (PIN)</p>
-                    <p className="text-[11px] text-slate-400">الرمز الحالي: {settings.appLockPin || '1234'}</p>
+                    <p className="font-display font-bold text-xs sm:text-sm text-white">
+                      رمز المرور الرقمي (PIN) — 4 / 6 / 8 أرقام
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      الطول الحالي: {(settings.appLockPin || '1234').length} أرقام • مشفّر داخل القفل
+                    </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      const newPin = window.prompt('أدخل رمز PIN الجديد (من 4 إلى 6 أرقام):', settings.appLockPin || '1234');
-                      if (newPin && /^\d{4,6}$/.test(newPin.trim())) {
-                        onUpdateSettings({ appLockPin: newPin.trim() });
-                        onToast('تم تحديث رمز المرور بنجاح');
-                      } else if (newPin !== null) {
-                        onToast('يرجى إدخال من 4 إلى 6 أرقام فقط');
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-xs font-bold hover:bg-cyan-500/35 cursor-pointer"
+                    onClick={openPinEditor}
+                    className="px-3.5 py-2 rounded-xl bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-xs font-bold hover:bg-cyan-500/35 cursor-pointer"
                   >
                     تغيير الرمز
                   </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-2.5 border-t border-white/10">
+                  <div>
+                    <p className="font-display font-bold text-xs sm:text-sm text-white">
+                      قفل النمط التفاعلي (بالسحب تماماً مثل الهاتف)
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      النمط المحفوظ حالياً يتكون من {(settings.appLockPattern || [0, 1, 2, 4, 6, 7, 8]).length} نقاط متصلة
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openPatternRecorder}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-500/25 border border-indigo-400/55 text-indigo-100 text-xs font-bold hover:bg-indigo-500/40 cursor-pointer"
+                  >
+                    رسم وتغيير النمط
+                  </button>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  <ToggleRow
+                    title="التحقق التلقائي من النمط فور رفع الإصبع"
+                    desc="يُفتح التطبيق مباشرة لحظة انتهاء رسم النمط تماماً مثل أندرويد"
+                    checked={settings.appLockPatternAutoVerify !== false}
+                    onChange={(v) => onUpdateSettings({ appLockPatternAutoVerify: v })}
+                  />
+                  <ToggleRow
+                    title="إظهار أسهم اتجاه رسم النمط"
+                    desc="يعرض أسهم اتجاه صغيرة على الخطوط أثناء السحب"
+                    checked={settings.appLockPatternArrows !== false}
+                    onChange={(v) => onUpdateSettings({ appLockPatternArrows: v })}
+                  />
+                  <ToggleRow
+                    title="إظهار الحروف أسفل أرقام لوحة الهاتف (ABC / DEF)"
+                    desc="مظهر لوحة مفاتيح الهاتف الكلاسيكية الحديثة"
+                    checked={settings.appLockShowKeypadLetters !== false}
+                    onChange={(v) => onUpdateSettings({ appLockShowKeypadLetters: v })}
+                  />
+                  <ToggleRow
+                    title="عرض آخر رقم لحظياً قبل إخفائه"
+                    desc="يعرض الرقم للحظة قصيرة ثم يتحول لنقطة للتأكد من الضغط الصحيح"
+                    checked={settings.appLockPinShowDigits === true}
+                    onChange={(v) => onUpdateSettings({ appLockPinShowDigits: v })}
+                  />
+                  <ToggleRow
+                    title="السماح بالتبديل بين طرق القفل من الشاشة"
+                    desc="إظهار شريط التبديل بين البصمة والوجه والرمز والنمط"
+                    checked={settings.appLockAllowSwitchMethod !== false}
+                    onChange={(v) => onUpdateSettings({ appLockAllowSwitchMethod: v })}
+                  />
                 </div>
               </div>
 
@@ -1501,14 +1697,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 )}
               </div>
 
-              {/* 7. Beautiful Lock Screen Themes & Personalization */}
+              {/* 7. Beautiful Lock Screen Themes, Custom Wallpaper & Smartphone Clock */}
               <div className="p-4 rounded-2xl bg-slate-900/90 border border-cyan-400/35 space-y-3">
                 <p className="font-display font-bold text-xs sm:text-sm text-cyan-200 flex items-center gap-1.5">
                   <Palette className="w-4 h-4" />
-                  <span>تصميم ومظهر شاشة القفل</span>
+                  <span>تصميم ومظهر وخلفية شاشة القفل (مثل الهاتف تماماً)</span>
                 </p>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {(
                     [
                       ['aurora', 'الشفق الكوني'],
@@ -1516,6 +1712,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                       ['royal-gold', 'الذهب الملكي'],
                       ['emerald', 'الزمرد'],
                       ['crimson', 'الياقوت'],
+                      ['midnight-glass', 'زجاج الليل'],
+                      ['cyber-2050', 'سايبر 2050'],
                     ] as const
                   ).map(([themeId, label]) => (
                     <button
@@ -1536,6 +1734,123 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   ))}
                 </div>
 
+                {/* Custom Wallpaper Uploader */}
+                <div className="p-3 rounded-xl bg-slate-950/75 border border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2.5">
+                      {lockWallpaper ? (
+                        <img
+                          src={lockWallpaper}
+                          alt="خلفية القفل"
+                          className="w-11 h-11 rounded-lg object-cover border border-cyan-400/60"
+                        />
+                      ) : (
+                        <div className="w-11 h-11 rounded-lg bg-slate-900 border border-dashed border-white/25 flex items-center justify-center text-slate-400 text-[10px]">
+                          لا صورة
+                        </div>
+                      )}
+                      <div>
+                        <p className="text-xs font-bold text-white">صورة خلفية شاشة القفل المخصصة</p>
+                        <p className="text-[10.5px] text-slate-400">تُحفظ محلياً داخل جهازك دون إنترنت</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        ref={wallpaperInputRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={handleWallpaperUpload}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => wallpaperInputRef.current?.click()}
+                        className="px-3 py-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-200 text-xs font-bold cursor-pointer hover:bg-cyan-500/35"
+                      >
+                        اختيار صورة
+                      </button>
+                      {lockWallpaper && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            saveAppLockWallpaper(null);
+                            setLockWallpaper(null);
+                            onToast('تمت إزالة خلفية شاشة القفل');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 text-xs font-bold cursor-pointer"
+                        >
+                          إزالة
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {lockWallpaper && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                      <label className="space-y-1 block">
+                        <span className="text-[11px] text-slate-300">
+                          ضبابية الخلفية: {settings.appLockWallpaperBlur ?? 8}px
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={24}
+                          value={settings.appLockWallpaperBlur ?? 8}
+                          onChange={(e) =>
+                            onUpdateSettings({ appLockWallpaperBlur: Number(e.target.value) })
+                          }
+                          className="w-full accent-cyan-400"
+                        />
+                      </label>
+                      <label className="space-y-1 block">
+                        <span className="text-[11px] text-slate-300">
+                          تعتيم الخلفية: {settings.appLockWallpaperDim ?? 45}%
+                        </span>
+                        <input
+                          type="range"
+                          min={15}
+                          max={85}
+                          value={settings.appLockWallpaperDim ?? 45}
+                          onChange={(e) =>
+                            onUpdateSettings({ appLockWallpaperDim: Number(e.target.value) })
+                          }
+                          className="w-full accent-cyan-400"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                {/* Clock Style Selector */}
+                <div className="space-y-1.5">
+                  <span className="text-[11px] font-bold text-slate-300 block">
+                    نمط ساعة شاشة القفل:
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        ['classic', 'كلاسيكي أفقي'],
+                        ['stacked', 'رأسي ضخم (هاتف حديث)'],
+                        ['minimal', 'بسيط ومصغر'],
+                      ] as const
+                    ).map(([styleId, label]) => (
+                      <button
+                        key={styleId}
+                        type="button"
+                        onClick={() => onUpdateSettings({ appLockClockStyle: styleId })}
+                        className={`p-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-all ${
+                          (settings.appLockClockStyle || 'classic') === styleId
+                            ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                            : 'bg-slate-950 border-white/10 text-slate-300'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="space-y-1 block">
                     <span className="text-[11px] text-slate-300">رسالة الترحيب على شاشة القفل:</span>
@@ -1548,23 +1863,62 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     />
                   </label>
                   <label className="space-y-1 block">
-                    <span className="text-[11px] text-slate-300">اقتباس أو عبارة ملهمة أسفل الساعة:</span>
+                    <span className="text-[11px] text-slate-300">اقتباس أو عبارة ملهمة أسفل الترحيب:</span>
                     <input
                       type="text"
                       value={settings.appLockCustomQuote ?? ''}
                       onChange={(e) => onUpdateSettings({ appLockCustomQuote: e.target.value })}
-                      placeholder="الأدب ليس شيء يُقال..."
+                      placeholder="الأدب شعلة تُسلّم من جيل إلى جيل..."
                       className="w-full bg-slate-950 border border-white/15 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
                     />
                   </label>
                 </div>
 
-                <ToggleRow
-                  title="إظهار الساعة الرقمية والتاريخ الهجري/الميلادي"
-                  desc="عرض الساعة الحية بتصميم أنيق أعلى شاشة القفل"
-                  checked={settings.appLockShowClock !== false}
-                  onChange={(v) => onUpdateSettings({ appLockShowClock: v })}
-                />
+                <label className="space-y-1 block">
+                  <span className="text-[11px] text-slate-300">
+                    معلومات المالك / ملاحظة الطوارئ أسفل شاشة القفل:
+                  </span>
+                  <input
+                    type="text"
+                    value={settings.appLockOwnerNote ?? ''}
+                    onChange={(e) => onUpdateSettings({ appLockOwnerNote: e.target.value })}
+                    placeholder="مثال: هاتف عاصم — في حال العثور عليه تواصل عبر..."
+                    className="w-full bg-slate-950 border border-white/15 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
+                  />
+                </label>
+
+                <div className="space-y-2">
+                  <ToggleRow
+                    title="إظهار الساعة الرقمية"
+                    desc="عرض الساعة الحية أعلى شاشة القفل"
+                    checked={settings.appLockShowClock !== false}
+                    onChange={(v) => onUpdateSettings({ appLockShowClock: v })}
+                  />
+                  <ToggleRow
+                    title="إظهار الثواني مع الساعة"
+                    desc="يعرض عدّاد الثواني بشكل مستمر"
+                    checked={settings.appLockShowSeconds === true}
+                    onChange={(v) => onUpdateSettings({ appLockShowSeconds: v })}
+                  />
+                  <ToggleRow
+                    title="إظهار التاريخ أسفل الساعة"
+                    desc="عرض اليوم والتاريخ أسفل الوقت"
+                    checked={settings.appLockShowDate !== false}
+                    onChange={(v) => onUpdateSettings({ appLockShowDate: v })}
+                  />
+                  <ToggleRow
+                    title="إظهار نسبة البطارية أعلى الشاشة"
+                    desc="عرض شريط البطارية وحالة الشحن عند دعم المتصفح"
+                    checked={settings.appLockShowBattery !== false}
+                    onChange={(v) => onUpdateSettings({ appLockShowBattery: v })}
+                  />
+                  <ToggleRow
+                    title="إخفاء محتوى الإشعارات على شاشة القفل"
+                    desc="يعرض شارة الخصوصية لإخفاء تفاصيل الرسائل حتى يتم فتح القفل"
+                    checked={settings.appLockHideNotifications === true}
+                    onChange={(v) => onUpdateSettings({ appLockHideNotifications: v })}
+                  />
+                </div>
               </div>
 
               {/* 8. Advanced Anti-Spying, Lockout & Intruder Selfie */}
@@ -1599,12 +1953,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   onChange={(v) => onUpdateSettings({ appLockIntruderSelfieEnabled: v })}
                 />
                 <ToggleRow
-                  title="أصوات واهتزازات الأمان التفاعلية"
-                  desc="تشغيل نغمات واهتزاز لطيف عند لمس البصمة أو فتح القفل"
+                  title="أصوات القفل ولوحة المفاتيح"
+                  desc="تشغيل نغمات خفيفة عند اللمس أو النجاح أو الخطأ"
                   checked={settings.appLockSoundEnabled !== false}
-                  onChange={(v) =>
-                    onUpdateSettings({ appLockSoundEnabled: v, appLockHapticEnabled: v })
-                  }
+                  onChange={(v) => onUpdateSettings({ appLockSoundEnabled: v })}
+                />
+                <ToggleRow
+                  title="الاهتزاز اللمسي التفاعلي (Haptic)"
+                  desc="اهتزاز خفيف عند رسم كل نقطة أو لمس البصمة"
+                  checked={settings.appLockHapticEnabled !== false}
+                  onChange={(v) => onUpdateSettings({ appLockHapticEnabled: v })}
                 />
 
                 <div className="grid grid-cols-2 gap-2.5 pt-1">
@@ -3857,14 +4215,195 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleCaptureAndSaveFace}
+                onClick={() => void handleCaptureAndSaveFace()}
                 disabled={isFaceCapturing}
                 className="flex-1 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-fuchsia-500 text-white text-xs font-black hover:brightness-110 cursor-pointer shadow-md disabled:opacity-50"
               >
-                {isFaceCapturing ? 'جاري التحليل...' : 'التقاط وحفظ الوجه'}
+                {isFaceCapturing ? 'جاري التقاط 3 إطارات...' : 'التقاط وحفظ الوجه'}
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Interactive Smartphone Pattern Recorder Modal */}
+      {patternModalOpen && (
+        <div
+          dir="rtl"
+          onClick={() => setPatternModalOpen(false)}
+          className="fixed inset-0 z-[270] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-slate-950 border-2 border-indigo-400 p-5 flex flex-col items-center gap-3.5 shadow-[0_0_40px_rgba(99,102,241,0.4)]"
+          >
+            <div className="w-full flex items-center justify-between border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2 text-indigo-200 font-display font-bold text-sm">
+                <Grid3X3 className="w-5 h-5 text-indigo-300" />
+                <span>
+                  {patternStep === 'draw' ? 'رسم النمط الجديد' : 'تأكيد النمط الجديد'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPatternModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-900 border border-white/20 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p
+              className={`text-xs font-bold text-center ${
+                recorderStatus === 'error'
+                  ? 'text-rose-300'
+                  : recorderStatus === 'success'
+                  ? 'text-emerald-300'
+                  : 'text-sky-200'
+              }`}
+            >
+              {recorderHint}
+            </p>
+
+            <PatternLockPad
+              size={252}
+              status={recorderStatus}
+              showArrows={settings.appLockPatternArrows !== false}
+              controlledPattern={recorderPattern}
+              onChange={(next) => {
+                if (recorderStatus === 'idle') setRecorderPattern(next);
+              }}
+              onComplete={handleRecorderComplete}
+            />
+
+            <div className="flex items-center gap-2 w-full">
+              <button
+                type="button"
+                onClick={() => {
+                  setPatternStep('draw');
+                  setFirstDrawnPattern([]);
+                  setRecorderPattern([]);
+                  setRecorderStatus('idle');
+                  setRecorderHint('ارسم النمط الجديد (اسحب إصبعك بين 3 نقاط على الأقل)');
+                }}
+                className="flex-1 py-2 rounded-xl bg-slate-900 border border-white/20 text-slate-300 text-xs font-bold hover:bg-slate-800 cursor-pointer"
+              >
+                إعادة البدء
+              </button>
+              <button
+                type="button"
+                onClick={() => setPatternModalOpen(false)}
+                className="flex-1 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold hover:bg-slate-700 cursor-pointer"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Inline PIN Editor Modal (4 / 6 / 8 Digits — No window.prompt) */}
+      {pinModalOpen && (
+        <div
+          dir="rtl"
+          onClick={() => setPinModalOpen(false)}
+          className="fixed inset-0 z-[270] bg-black/85 backdrop-blur-md flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handlePinEditorSubmit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-slate-950 border-2 border-cyan-400 p-5 flex flex-col gap-3.5 shadow-[0_0_40px_rgba(34,211,238,0.35)]"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+              <div className="flex items-center gap-2 text-cyan-200 font-display font-bold text-sm">
+                <KeyRound className="w-5 h-5 text-cyan-300" />
+                <span>
+                  {pinStep === 'enter' ? 'تعيين رمز مرور جديد' : 'تأكيد رمز المرور'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPinModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-900 border border-white/20 text-slate-300 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {pinStep === 'enter' && (
+              <div className="space-y-1.5">
+                <span className="text-[11px] font-bold text-slate-300 block">طول الرمز:</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {([4, 6, 8] as const).map((len) => (
+                    <button
+                      key={len}
+                      type="button"
+                      onClick={() => {
+                        setPinLengthChoice(len);
+                        setPinDraft((p) => p.slice(0, len));
+                        setPinError('');
+                      }}
+                      className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                        pinLengthChoice === len
+                          ? 'bg-cyan-500/25 border-cyan-400 text-white'
+                          : 'bg-slate-900 border-white/10 text-slate-300'
+                      }`}
+                    >
+                      {len} أرقام
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <label className="space-y-1.5 block">
+              <span className="text-[11px] text-slate-300 block">
+                {pinStep === 'enter'
+                  ? `أدخل ${pinLengthChoice} أرقام للرمز الجديد:`
+                  : `أعد إدخال الـ ${pinLengthChoice} أرقام للتأكيد:`}
+              </span>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={pinLengthChoice}
+                autoFocus
+                value={pinDraft}
+                onChange={(e) => {
+                  setPinDraft(e.target.value.replace(/\D/g, '').slice(0, pinLengthChoice));
+                  setPinError('');
+                }}
+                placeholder={'•'.repeat(pinLengthChoice)}
+                className="w-full text-center tracking-[0.45em] font-display font-black text-xl bg-slate-900 border border-white/20 focus:border-cyan-400 rounded-2xl px-4 py-3 text-white outline-none"
+                dir="ltr"
+              />
+            </label>
+
+            {pinError && <p className="text-xs font-bold text-rose-300 text-center">{pinError}</p>}
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (pinStep === 'confirm') {
+                    setPinStep('enter');
+                    setPinDraft('');
+                    setPinError('');
+                  } else {
+                    setPinModalOpen(false);
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-900 border border-white/20 text-slate-300 text-xs font-bold cursor-pointer"
+              >
+                {pinStep === 'confirm' ? 'رجوع' : 'إلغاء'}
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-indigo-400 text-slate-950 text-xs font-black hover:brightness-110 cursor-pointer"
+              >
+                {pinStep === 'enter' ? 'التالي' : 'حفظ الرمز'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

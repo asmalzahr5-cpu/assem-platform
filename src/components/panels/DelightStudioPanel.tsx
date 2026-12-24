@@ -5,25 +5,30 @@ import {
   Bookmark,
   BookOpen,
   CheckCircle2,
-  Cloud,
-  Download,
+  CloudOff,
   Feather,
-  FolderPlus,
   Headphones,
-  MessageCircle,
+  Highlighter,
+  Lock,
   Pause,
   Play,
   RotateCcw,
   Share2,
   Sparkles,
   Timer,
+  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { auth, authFetch } from '../../firebase';
 import type { MediaFileItem, Novel, SocialPost } from '../../types';
 import { playNotificationSound } from '../../utils/soundEngine';
-import { saveLocalWorkspaceItem } from '../../utils/localToolsFallback';
+import { QuoteStudio2050 } from './QuoteStudio2050';
+import {
+  HighlightsVaultTab,
+  ReadingStreakSection,
+  SecretNotebookTab,
+  TravelAndBackupTab,
+} from './PlatformPlusTabs';
 
 interface DelightStudioPanelProps {
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
@@ -41,85 +46,6 @@ interface DelightStudioPanelProps {
   onOpenAiHub?: () => void;
   onToast: (msg: string) => void;
 }
-
-type QuoteThemeId = 'cosmic' | 'parchment' | 'obsidian' | 'emerald' | 'phoenix';
-
-interface QuoteThemeConfig {
-  id: QuoteThemeId;
-  label: string;
-  bgStops: [string, string, string];
-  textColor: string;
-  accentColor: string;
-  metaColor: string;
-  borderColor: string;
-}
-
-const QUOTE_THEMES: QuoteThemeConfig[] = [
-  {
-    id: 'cosmic',
-    label: 'السديم الكوني',
-    bgStops: ['#08102e', '#1a1149', '#05081d'],
-    textColor: '#f8fafc',
-    accentColor: '#38bdf8',
-    metaColor: '#fde047',
-    borderColor: '#22d3ee',
-  },
-  {
-    id: 'parchment',
-    label: 'الرق الملكي',
-    bgStops: ['#fdf6e3', '#f5e6c4', '#ebd3a0'],
-    textColor: '#2c1810',
-    accentColor: '#b45309',
-    metaColor: '#78350f',
-    borderColor: '#d97706',
-  },
-  {
-    id: 'obsidian',
-    label: 'ليل الأوبسيديان',
-    bgStops: ['#090d16', '#111827', '#030712'],
-    textColor: '#f1f5f9',
-    accentColor: '#a855f7',
-    metaColor: '#e9d5ff',
-    borderColor: '#c084fc',
-  },
-  {
-    id: 'emerald',
-    label: 'زمرد الواحة',
-    bgStops: ['#042f2e', '#064e3b', '#022c22'],
-    textColor: '#ecfdf5',
-    accentColor: '#34d399',
-    metaColor: '#fde68a',
-    borderColor: '#10b981',
-  },
-  {
-    id: 'phoenix',
-    label: 'شفق العنقاء',
-    bgStops: ['#3b0712', '#5b1320', '#18050d'],
-    textColor: '#fff1f2',
-    accentColor: '#fb923c',
-    metaColor: '#fde047',
-    borderColor: '#f97316',
-  },
-];
-
-const QUICK_QUOTES = [
-  {
-    quote: 'الأدب ليس شيء يُقال ليُنسى، بل شعلة تُسلَّم من جيلٍ إلى جيل حين تنطفئ المصابيح.',
-    source: 'وريث العنقاء — عاصم زاهر',
-  },
-  {
-    quote: 'حين تتأمل السماء تكتشف أن الصمت الكوني ليس فراغاً؛ إنه موسيقى هادئة من الإشارات الضوئية.',
-    source: 'أسرار الكون — عاصم زاهر',
-  },
-  {
-    quote: 'كل شجرة عظيمة بدأت ببذرة صغيرة وثقت بالضوء رغم ظلمة التراب.',
-    source: 'رحلة الأمل — عاصم زاهر',
-  },
-  {
-    quote: 'الكلمة الصادقة أقوى من أي درع معدني، وبها يبدأ كل فجر جديد.',
-    source: 'منصة عاصم الأدبية',
-  },
-];
 
 interface FocusStats {
   completedSessions: number;
@@ -146,30 +72,6 @@ function loadFocusStats(): FocusStats {
   return { completedSessions: 0, totalMinutes: 0, lastSessionDate: '' };
 }
 
-function wrapCanvasLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number
-): string[] {
-  const paragraphs = text.split(/\n+/);
-  const lines: string[] = [];
-  for (const para of paragraphs) {
-    const words = para.trim().split(/\s+/);
-    let current = '';
-    for (const word of words) {
-      const test = current ? `${current} ${word}` : word;
-      if (ctx.measureText(test).width > maxWidth && current) {
-        lines.push(current);
-        current = word;
-      } else {
-        current = test;
-      }
-    }
-    if (current) lines.push(current);
-  }
-  return lines;
-}
-
 export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
   variant = 'cosmic',
   userName,
@@ -186,19 +88,11 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
   onOpenAiHub,
   onToast,
 }) => {
-  const [section, setSection] = useState<'quotes' | 'focus' | 'activity'>('quotes');
-
-  // -------------------------------------------------------------------------
-  // 1. QUOTE CARD STUDIO STATE
-  // -------------------------------------------------------------------------
-  const [quoteText, setQuoteText] = useState(QUICK_QUOTES[0].quote);
-  const [quoteAuthor, setQuoteAuthor] = useState(QUICK_QUOTES[0].source);
-  const [quoteSignature, setQuoteSignature] = useState(`انتقاء: ${userName}`);
-  const [quoteTheme, setQuoteTheme] = useState<QuoteThemeId>('cosmic');
-  const [quoteFont, setQuoteFont] = useState<'Amiri' | 'Cairo' | 'Tajawal'>('Amiri');
-  const [showOrnament, setShowOrnament] = useState(true);
-  const [savingSql, setSavingSql] = useState(false);
-  const quoteCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [section, setSection] = useState<
+    'quotes' | 'focus' | 'highlights' | 'vault' | 'travel' | 'activity'
+  >('quotes');
+  const [groupRoomTitle, setGroupRoomTitle] = useState('غرفة القراءة الهادئة المسائية');
+  const [groupRoomJoined, setGroupRoomJoined] = useState(false);
 
   const isWA = variant === 'whatsapp';
   const isFB = variant === 'facebook';
@@ -220,155 +114,6 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
     : isFB
     ? 'bg-[#1877f2] hover:bg-[#166fe5] text-white'
     : 'bg-gradient-to-r from-amber-400 via-yellow-300 to-cyan-400 text-slate-950';
-
-  // Render Quote Card Canvas live
-  useEffect(() => {
-    if (section !== 'quotes') return;
-    const canvas = quoteCanvasRef.current;
-    if (!canvas) return;
-    const W = 1080;
-    const H = 1080;
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const theme = QUOTE_THEMES.find((t) => t.id === quoteTheme) ?? QUOTE_THEMES[0];
-
-    // Background Gradient
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, theme.bgStops[0]);
-    grad.addColorStop(0.5, theme.bgStops[1]);
-    grad.addColorStop(1, theme.bgStops[2]);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Subtle Nebula / Glow Circles
-    const glow1 = ctx.createRadialGradient(220, 220, 20, 220, 220, 420);
-    glow1.addColorStop(0, `${theme.accentColor}2e`);
-    glow1.addColorStop(1, 'transparent');
-    ctx.fillStyle = glow1;
-    ctx.fillRect(0, 0, W, H);
-
-    const glow2 = ctx.createRadialGradient(860, 860, 20, 860, 860, 440);
-    glow2.addColorStop(0, `${theme.metaColor}22`);
-    glow2.addColorStop(1, 'transparent');
-    ctx.fillStyle = glow2;
-    ctx.fillRect(0, 0, W, H);
-
-    // Ornamental Frames
-    ctx.strokeStyle = `${theme.borderColor}aa`;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(48, 48, W - 96, H - 96);
-
-    if (showOrnament) {
-      ctx.strokeStyle = `${theme.metaColor}66`;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(68, 68, W - 136, H - 136);
-
-      // Decorative Top Emblem
-      ctx.fillStyle = theme.metaColor;
-      ctx.beginPath();
-      ctx.arc(W / 2, 136, 26, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = theme.bgStops[0];
-      ctx.font = `bold 34px "${quoteFont}", Cairo, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('❝', W / 2, 139);
-    }
-
-    // Main Quote Typography
-    ctx.direction = 'rtl';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = theme.textColor;
-
-    const cleanQuote = quoteText.trim() || 'اكتب اقتباسك الملهم هنا ليظهر بتصميم فني راقٍ...';
-    const fontSize = cleanQuote.length > 180 ? 40 : cleanQuote.length > 90 ? 48 : 56;
-    ctx.font = `700 ${fontSize}px "${quoteFont}", Cairo, Tajawal, sans-serif`;
-
-    const lines = wrapCanvasLines(ctx, `« ${cleanQuote} »`, W - 220);
-    const lineHeight = Math.round(fontSize * 1.65);
-    const totalH = lines.length * lineHeight;
-    let startY = H / 2 - totalH / 2 + lineHeight / 2 - 20;
-
-    for (const line of lines) {
-      ctx.fillText(line, W / 2, startY);
-      startY += lineHeight;
-    }
-
-    // Divider line
-    const divY = Math.min(H - 250, Math.max(H / 2 + totalH / 2 + 30, 740));
-    ctx.strokeStyle = `${theme.accentColor}88`;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(W / 2 - 140, divY);
-    ctx.lineTo(W / 2 + 140, divY);
-    ctx.stroke();
-
-    // Author / Source
-    ctx.fillStyle = theme.metaColor;
-    ctx.font = `800 32px "Cairo", "${quoteFont}", sans-serif`;
-    ctx.fillText(quoteAuthor.trim() || 'منصة عاصم الأدبية', W / 2, divY + 58);
-
-    // Signature & Branding
-    ctx.fillStyle = `${theme.textColor}aa`;
-    ctx.font = `600 24px "Tajawal", Cairo, sans-serif`;
-    ctx.fillText(
-      `${quoteSignature.trim() || userName}  •  عاصم — لعالم مزدهر واسع`,
-      W / 2,
-      H - 108
-    );
-  }, [section, quoteText, quoteAuthor, quoteSignature, quoteTheme, quoteFont, showOrnament, userName]);
-
-  const exportQuoteFile = useCallback(async (): Promise<{ dataUrl: string; file: File } | null> => {
-    const canvas = quoteCanvasRef.current;
-    if (!canvas) return null;
-    const dataUrl = canvas.toDataURL('image/png');
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), 'image/png')
-    );
-    if (!blob) return null;
-    const file = new File([blob], `assem-quote-${Date.now()}.png`, { type: 'image/png' });
-    return { dataUrl, file };
-  }, []);
-
-  const handleSaveQuoteToSql = async () => {
-    const payload = {
-      toolType: 'quote_note',
-      title: quoteAuthor.trim() || 'بطاقة اقتباس أدبي',
-      inputSummary: quoteText.slice(0, 120),
-      outputJson: {
-        quote: quoteText,
-        author: quoteAuthor,
-        signature: quoteSignature,
-        theme: quoteTheme,
-        font: quoteFont,
-      },
-    };
-    setSavingSql(true);
-    try {
-      if (auth.currentUser) {
-        const res = await authFetch('/api/sql/workspace', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
-          onToast('تم حفظ الاقتباس في أرشيف Cloud SQL بنجاح!');
-          return;
-        }
-      }
-      saveLocalWorkspaceItem(payload);
-      onToast('تم حفظ الاقتباس في الأرشيف المحلي للجهاز بنجاح!');
-    } catch {
-      saveLocalWorkspaceItem(payload);
-      onToast('تم حفظ الاقتباس في الأرشيف المحلي للجهاز بنجاح!');
-    } finally {
-      setSavingSql(false);
-    }
-  };
 
   // -------------------------------------------------------------------------
   // 2. POMODORO FOCUS TIMER & WEB AUDIO SOUNDSCAPE MIXER
@@ -585,9 +330,12 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
 
         <div className={`inline-flex flex-wrap rounded-xl border p-1 gap-1 ${innerSurface}`}>
           {[
-            { id: 'quotes' as const, label: 'مصمم بطاقات الاقتباسات', Icon: Feather },
-            { id: 'focus' as const, label: 'مؤقت التركيز والأجواء الصوتية', Icon: Headphones },
-            { id: 'activity' as const, label: 'إنجازاتي وإحصائياتي', Icon: Activity },
+            { id: 'quotes' as const, label: 'استوديو الاقتباسات 2050', Icon: Feather },
+            { id: 'focus' as const, label: 'غرفة القراءة والتركيز', Icon: Headphones },
+            { id: 'highlights' as const, label: 'خزنة التظليلات', Icon: Highlighter },
+            { id: 'vault' as const, label: 'الدفتر السري', Icon: Lock },
+            { id: 'travel' as const, label: 'السفر والنسخ الاحتياطي', Icon: CloudOff },
+            { id: 'activity' as const, label: 'إنجازاتي وسلسلتي', Icon: Activity },
           ].map((tab) => {
             const Icon = tab.Icon;
             const active = section === tab.id;
@@ -608,209 +356,66 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
         </div>
       </div>
 
-      {/* SECTION 1: QUOTE CARD STUDIO */}
+      {/* SECTION 1: QUOTE CARD STUDIO 2050 (56 OFFLINE ARABIC FONTS & 56 PALETTES) */}
       {section === 'quotes' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <div className={`lg:col-span-5 rounded-2xl border p-4 sm:p-5 space-y-4 ${cardSurface}`}>
-            <div className="space-y-2">
-              <label className="text-xs font-extrabold text-amber-200 block">
-                نص الاقتباس أو الحكمة الأدبية
-              </label>
-              <textarea
-                rows={4}
-                value={quoteText}
-                onChange={(e) => setQuoteText(e.target.value)}
-                placeholder="اكتب اقتباساً أو عبارة ملهمة..."
-                className={`w-full rounded-xl border p-3 text-xs sm:text-sm text-white outline-none focus:border-cyan-400 resize-y ${innerSurface}`}
-              />
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_QUOTES.map((item, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => {
-                      setQuoteText(item.quote);
-                      setQuoteAuthor(item.source);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg border text-[10.5px] cursor-pointer truncate max-w-[200px] ${innerSurface} text-cyan-100 hover:border-amber-300/70`}
-                  >
-                    {item.source}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="space-y-1 block">
-                <span className="text-xs text-sky-200">المصدر أو المؤلف</span>
-                <input
-                  type="text"
-                  value={quoteAuthor}
-                  onChange={(e) => setQuoteAuthor(e.target.value)}
-                  className={`w-full rounded-xl border px-3 py-2 text-xs text-white outline-none focus:border-cyan-400 ${innerSurface}`}
-                />
-              </label>
-              <label className="space-y-1 block">
-                <span className="text-xs text-sky-200">توقيعك على البطاقة</span>
-                <input
-                  type="text"
-                  value={quoteSignature}
-                  onChange={(e) => setQuoteSignature(e.target.value)}
-                  className={`w-full rounded-xl border px-3 py-2 text-xs text-white outline-none focus:border-cyan-400 ${innerSurface}`}
-                />
-              </label>
-            </div>
-
-            <div className="space-y-2">
-              <span className="text-xs font-extrabold text-cyan-200 block">
-                لوحة ألوان البطاقة وخلفية الخط
-              </span>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {QUOTE_THEMES.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setQuoteTheme(t.id)}
-                    className={`p-2 rounded-xl border text-right flex items-center gap-2 cursor-pointer ${
-                      quoteTheme === t.id
-                        ? 'border-amber-300 bg-amber-500/20 text-white'
-                        : `${innerSurface} text-slate-300`
-                    }`}
-                  >
-                    <span
-                      className="w-4 h-4 rounded-md border border-white/30 shrink-0"
-                      style={{
-                        background: `linear-gradient(135deg, ${t.bgStops[0]}, ${t.accentColor})`,
-                      }}
-                    />
-                    <span className="text-[11px] font-bold truncate">{t.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {(['Amiri', 'Cairo', 'Tajawal'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  onClick={() => setQuoteFont(f)}
-                  className={`py-2 rounded-xl border text-xs font-bold cursor-pointer ${
-                    quoteFont === f
-                      ? 'bg-cyan-500/25 border-cyan-400 text-white'
-                      : `${innerSurface} text-slate-300`
-                  }`}
-                >
-                  {f === 'Amiri' ? 'أميري الأدبي' : f}
-                </button>
-              ))}
-            </div>
-
-            <label className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer ${innerSurface}`}>
-              <span className="text-xs font-bold text-slate-200">
-                إظهار الإطار الذهبي وزخرفة الاقتباس
-              </span>
-              <input
-                type="checkbox"
-                checked={showOrnament}
-                onChange={(e) => setShowOrnament(e.target.checked)}
-                className="w-4 h-4 accent-amber-400"
-              />
-            </label>
-          </div>
-
-          {/* Live Quote Canvas Preview & Export */}
-          <div className={`lg:col-span-7 rounded-2xl border p-4 sm:p-5 space-y-4 ${cardSurface}`}>
-            <div className="flex items-center justify-between">
-              <h3 className="font-display font-bold text-sm text-white">
-                معاينة بطاقة الاقتباس بدقة عالية (1080×1080)
-              </h3>
-              <span className="text-[11px] text-amber-300 font-bold">PNG جاهزة للمشاركة</span>
-            </div>
-
-            <div className={`rounded-2xl border p-3 flex items-center justify-center ${innerSurface}`}>
-              <canvas
-                ref={quoteCanvasRef}
-                className="w-full max-w-[440px] aspect-square rounded-xl shadow-2xl border border-white/10"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await exportQuoteFile();
-                  if (!res) return;
-                  const a = document.createElement('a');
-                  a.href = res.dataUrl;
-                  a.download = res.file.name;
-                  a.click();
-                  onToast('تم تنزيل بطاقة الاقتباس بنجاح');
-                }}
-                className="px-3.5 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 text-amber-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-                <span>تنزيل PNG</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await exportQuoteFile();
-                  if (!res) return;
-                  await onAttachToPost(res.file, `❝ ${quoteText} ❞\n— ${quoteAuthor}`);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-purple-500/20 hover:bg-purple-500/35 border border-purple-400/60 text-purple-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <Share2 className="w-4 h-4" />
-                <span>نشر بالمجتمع</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await exportQuoteFile();
-                  if (!res) return;
-                  onAttachToChat(res.file, `❝ ${quoteText} ❞ — ${quoteAuthor}`);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/60 text-cyan-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>إرسال بالدردشة</span>
-              </button>
-
-              {onSaveToVault && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const res = await exportQuoteFile();
-                    if (!res) return;
-                    await onSaveToVault(res.file);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/60 text-emerald-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <FolderPlus className="w-4 h-4" />
-                  <span>حفظ بالخزنة</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                disabled={savingSql}
-                onClick={() => void handleSaveQuoteToSql()}
-                className="px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/60 text-sky-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-              >
-                <Cloud className="w-4 h-4" />
-                <span>{savingSql ? 'جاري الحفظ...' : 'أرشيف SQL'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <QuoteStudio2050
+          userName={userName}
+          cardSurface={cardSurface}
+          innerSurface={innerSurface}
+          onAttachToPost={onAttachToPost}
+          onAttachToChat={onAttachToChat}
+          onSaveToVault={onSaveToVault}
+          onToast={onToast}
+        />
       )}
 
-      {/* SECTION 2: POMODORO FOCUS TIMER & SOUNDSCAPE MIXER */}
+      {/* SECTION 2: GROUP READING ROOM, POMODORO TIMER & SOUNDSCAPE MIXER */}
       {section === 'focus' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="space-y-4">
+          <div className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${cardSurface}`}>
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="font-display font-black text-sm text-white truncate">
+                  {groupRoomTitle}
+                </p>
+                <p className="text-[11px] text-slate-300">
+                  {groupRoomJoined
+                    ? 'أنت الآن في جلسة قراءة مركّزة • شارك رابط الجلسة أو ابدأ مؤقت التركيز مع رفاقك'
+                    : 'غرفة قراءة جماعية هادئة مع مؤقت بومودورو وأجواء مطر ومقهى وفضاء'}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={groupRoomTitle}
+                onChange={(e) => setGroupRoomTitle(e.target.value)}
+                className="rounded-xl bg-slate-950 border border-white/15 px-3 py-1.5 text-xs text-white outline-none w-48"
+                placeholder="اسم غرفة القراءة..."
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !groupRoomJoined;
+                  setGroupRoomJoined(next);
+                  if (next && !mixerActive) startSoundscape();
+                  onToast(next ? `انضممت إلى «${groupRoomTitle}»` : 'غادرت غرفة القراءة');
+                }}
+                className={`px-4 py-1.5 rounded-xl text-xs font-black cursor-pointer ${
+                  groupRoomJoined
+                    ? 'bg-emerald-500/25 border border-emerald-400 text-emerald-100'
+                    : primaryBtn
+                }`}
+              >
+                {groupRoomJoined ? 'متصل بالغرفة ✓' : 'انضمام للغرفة'}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Focus Pomodoro Timer */}
           <div className={`lg:col-span-5 rounded-2xl border p-5 space-y-5 flex flex-col justify-between ${cardSurface}`}>
             <div className="space-y-2">
@@ -974,6 +579,7 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
                 { label: 'أجواء مكتبة ممطرة', r: 70, c: 20, o: 10, ch: 15 },
                 { label: 'تأمل فضائي عميق', r: 10, c: 75, o: 30, ch: 45 },
                 { label: 'شاطئ ليلي هادئ', r: 20, c: 20, o: 80, ch: 10 },
+                { label: 'مقهى قراءة دافئ', r: 45, c: 55, o: 15, ch: 30 },
               ].map((preset) => (
                 <button
                   key={preset.label}
@@ -993,64 +599,103 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
               ))}
             </div>
           </div>
+          </div>
         </div>
       )}
 
-      {/* SECTION 3: PERSONAL ACTIVITY & ACHIEVEMENTS */}
+      {/* SECTION: COLORED HIGHLIGHTS & NOTES VAULT */}
+      {section === 'highlights' && (
+        <HighlightsVaultTab
+          cardSurface={cardSurface}
+          innerSurface={innerSurface}
+          onOpenQuoteStudio={() => setSection('quotes')}
+          onToast={onToast}
+        />
+      )}
+
+      {/* SECTION: ENCRYPTED SECRET NOTEBOOK & VOICE MEMOS */}
+      {section === 'vault' && (
+        <SecretNotebookTab
+          cardSurface={cardSurface}
+          innerSurface={innerSurface}
+          onToast={onToast}
+        />
+      )}
+
+      {/* SECTION: OFFLINE TRAVEL BUNDLE, BACKUP/RESTORE & WHATSAPP */}
+      {section === 'travel' && (
+        <TravelAndBackupTab
+          cardSurface={cardSurface}
+          innerSurface={innerSurface}
+          novels={novels}
+          onToast={onToast}
+        />
+      )}
+
+      {/* SECTION 3: PERSONAL ACTIVITY, READING STREAKS & ACHIEVEMENTS */}
       {section === 'activity' && (
-        <div className={`rounded-2xl border p-5 space-y-5 ${cardSurface}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-            <div>
-              <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
-                <Award className="w-5 h-5 text-amber-300" />
-                <span>ملخص نشاطك وإنجازاتك في منصة عاصم</span>
-              </h3>
-              <p className="text-xs text-slate-300 mt-0.5">
-                إحصائيات مباشرة من مكتبتك ومنشوراتك وملفاتك وجلسات تركيزك
-              </p>
+        <div className="space-y-4">
+          <ReadingStreakSection
+            cardSurface={cardSurface}
+            innerSurface={innerSurface}
+            userName={userName}
+            focusMinutes={focusStats.totalMinutes}
+            onToast={onToast}
+          />
+          <div className={`rounded-2xl border p-5 space-y-5 ${cardSurface}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+              <div>
+                <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                  <Award className="w-5 h-5 text-amber-300" />
+                  <span>ملخص نشاطك وإنجازاتك في منصة عاصم</span>
+                </h3>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  إحصائيات مباشرة من مكتبتك ومنشوراتك وملفاتك وجلسات تركيزك
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            {[
-              { label: 'الروايات بالمكتبة', value: novels.length, Icon: BookOpen, color: 'text-amber-300' },
-              { label: 'إشارات الفصول', value: bookmarksCount, Icon: Bookmark, color: 'text-cyan-300' },
-              { label: 'المفضلة المحفوظة', value: favoritesCount, Icon: CheckCircle2, color: 'text-emerald-300' },
-              { label: 'المنشورات والوسائط', value: posts.length + files.length, Icon: Share2, color: 'text-purple-300' },
-              { label: 'دقائق التركيز', value: focusStats.totalMinutes, Icon: Timer, color: 'text-sky-300' },
-            ].map((stat) => {
-              const Icon = stat.Icon;
-              return (
-                <div key={stat.label} className={`rounded-2xl border p-4 space-y-2 ${innerSurface}`}>
-                  <Icon className={`w-5 h-5 ${stat.color}`} />
-                  <p className="text-2xl font-display font-black text-white tabular-nums">
-                    {stat.value}
-                  </p>
-                  <p className="text-xs text-slate-300">{stat.label}</p>
-                </div>
-              );
-            })}
-          </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              {[
+                { label: 'الروايات بالمكتبة', value: novels.length, Icon: BookOpen, color: 'text-amber-300' },
+                { label: 'إشارات الفصول', value: bookmarksCount, Icon: Bookmark, color: 'text-cyan-300' },
+                { label: 'المفضلة المحفوظة', value: favoritesCount, Icon: CheckCircle2, color: 'text-emerald-300' },
+                { label: 'المنشورات والوسائط', value: posts.length + files.length, Icon: Share2, color: 'text-purple-300' },
+                { label: 'دقائق التركيز', value: focusStats.totalMinutes, Icon: Timer, color: 'text-sky-300' },
+              ].map((stat) => {
+                const Icon = stat.Icon;
+                return (
+                  <div key={stat.label} className={`rounded-2xl border p-4 space-y-2 ${innerSurface}`}>
+                    <Icon className={`w-5 h-5 ${stat.color}`} />
+                    <p className="text-2xl font-display font-black text-white tabular-nums">
+                      {stat.value}
+                    </p>
+                    <p className="text-xs text-slate-300">{stat.label}</p>
+                  </div>
+                );
+              })}
+            </div>
 
-          <div className="flex flex-wrap gap-3 pt-1">
-            {onOpenNovels && (
-              <button
-                type="button"
-                onClick={onOpenNovels}
-                className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${primaryBtn}`}
-              >
-                متابعة قراءة الروايات
-              </button>
-            )}
-            {onOpenAiHub && (
-              <button
-                type="button"
-                onClick={onOpenAiHub}
-                className="px-4 py-2 rounded-xl bg-purple-500/25 border border-purple-400/50 text-purple-100 text-xs font-extrabold cursor-pointer"
-              >
-                الانتقال لمركز الذكاء و3D
-              </button>
-            )}
+            <div className="flex flex-wrap gap-3 pt-1">
+              {onOpenNovels && (
+                <button
+                  type="button"
+                  onClick={onOpenNovels}
+                  className={`px-4 py-2 rounded-xl text-xs font-extrabold cursor-pointer ${primaryBtn}`}
+                >
+                  متابعة قراءة الروايات
+                </button>
+              )}
+              {onOpenAiHub && (
+                <button
+                  type="button"
+                  onClick={onOpenAiHub}
+                  className="px-4 py-2 rounded-xl bg-purple-500/25 border border-purple-400/50 text-purple-100 text-xs font-extrabold cursor-pointer"
+                >
+                  الانتقال لمركز الذكاء و3D
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
