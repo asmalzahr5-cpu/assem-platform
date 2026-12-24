@@ -15,9 +15,18 @@
       href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Cairo:wght@500;600;700;800;900&family=Tajawal:wght@400;500;700;800&display=swap"
       rel="stylesheet"
     />
-  </head>
+    <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#09090b" />
+</head>
   <body class="bg-[#040718] text-white antialiased selection:bg-cyan-500/30 selection:text-cyan-100">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
-  </body>
+  <script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js');
+    });
+  }
+</script>
+</body>
 </html>
