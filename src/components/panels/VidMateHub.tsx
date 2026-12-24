@@ -25,7 +25,11 @@ import {
   Youtube,
 } from 'lucide-react';
 import type { MediaFileItem, SocialPost } from '../../types';
-import { loadLocalMediaUrl, loadLocalVaultFile } from '../../utils/mediaStorage';
+import {
+  inferVideoMimeType,
+  loadLocalMediaUrl,
+  loadLocalVaultFile,
+} from '../../utils/mediaStorage';
 
 type VidMateCategoryTab = 'all' | 'mp4' | 'youtube' | 'platform' | 'downloads';
 
@@ -584,7 +588,7 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
     async (item: VidMateVideoItem): Promise<string | null> => {
       if (item.videoUrl && !item.hasLocalBlob) return item.videoUrl;
       if (item.postId && item.hasLocalBlob) {
-        const localUrl = await loadLocalMediaUrl(item.postId);
+        const localUrl = await loadLocalMediaUrl(item.postId, item.title);
         if (localUrl) {
           tempBlobUrlsRef.current.push(localUrl);
           return localUrl;
@@ -593,7 +597,10 @@ export const VidMateHub: React.FC<VidMateHubProps> = ({
       if (item.vaultBlobKey) {
         const rec = await loadLocalVaultFile(item.vaultBlobKey);
         if (rec?.blob) {
-          const url = URL.createObjectURL(rec.blob);
+          const mime = await inferVideoMimeType(rec.blob, rec.name || item.title);
+          const safeBlob =
+            rec.blob.type === mime ? rec.blob : new Blob([rec.blob], { type: mime });
+          const url = URL.createObjectURL(safeBlob);
           tempBlobUrlsRef.current.push(url);
           return url;
         }

@@ -403,6 +403,8 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   <video
                     src={draftMediaUrl}
                     controls
+                    playsInline
+                    preload="metadata"
                     className="max-h-56 rounded-2xl w-full object-contain bg-black"
                   />
                   {draftText.trim() && (
@@ -658,6 +660,8 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     src={activeStory.mediaUrl}
                     controls
                     autoPlay
+                    playsInline
+                    preload="metadata"
                     className="w-full max-h-[52vh] rounded-2xl bg-black"
                   />
                   {activeStory.text && (

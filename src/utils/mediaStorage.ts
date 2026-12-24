@@ -56,12 +56,79 @@ function openMediaDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveLocalMediaBlob(key: string, blob: Blob): Promise<void> {
+/** Infer a valid HTML5 video MIME type using existing type, file extension, or magic bytes. */
+export async function inferVideoMimeType(
+  blob: Blob,
+  fileNameHint?: string
+): Promise<string> {
+  const existing = (blob.type || '').toLowerCase().trim();
+  if (
+    existing.startsWith('video/') &&
+    existing !== 'video/x-matroska' &&
+    existing !== 'video/octet-stream'
+  ) {
+    return existing;
+  }
+
+  const lowerName = (fileNameHint || '').toLowerCase();
+  if (lowerName.endsWith('.mp4') || lowerName.endsWith('.m4v')) return 'video/mp4';
+  if (lowerName.endsWith('.webm')) return 'video/webm';
+  if (lowerName.endsWith('.ogv') || lowerName.endsWith('.ogg')) return 'video/ogg';
+  if (lowerName.endsWith('.mov')) return 'video/mp4';
+  if (lowerName.endsWith('.3gp')) return 'video/3gpp';
+
   try {
+    const header = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+    // ISO BMFF / MP4 / MOV ('ftyp' at bytes 4..7)
+    if (
+      header.length >= 8 &&
+      header[4] === 0x66 &&
+      header[5] === 0x74 &&
+      header[6] === 0x79 &&
+      header[7] === 0x70
+    ) {
+      return 'video/mp4';
+    }
+    // WebM / Matroska EBML magic header (1A 45 DF A3)
+    if (
+      header.length >= 4 &&
+      header[0] === 0x1a &&
+      header[1] === 0x45 &&
+      header[2] === 0xdf &&
+      header[3] === 0xa3
+    ) {
+      return 'video/webm';
+    }
+    // Ogg container ('OggS')
+    if (
+      header.length >= 4 &&
+      header[0] === 0x4f &&
+      header[1] === 0x67 &&
+      header[2] === 0x67 &&
+      header[3] === 0x53
+    ) {
+      return 'video/ogg';
+    }
+  } catch {
+    // Ignore header sniff failures
+  }
+
+  return 'video/mp4';
+}
+
+export async function saveLocalMediaBlob(
+  key: string,
+  blob: Blob,
+  fileNameHint?: string
+): Promise<void> {
+  try {
+    const mime = await inferVideoMimeType(blob, fileNameHint);
+    const normalized =
+      blob.type === mime ? blob : new Blob([blob], { type: mime });
     const db = await openMediaDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(blob, key);
+      tx.objectStore(IDB_STORE).put(normalized, key);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -71,7 +138,10 @@ export async function saveLocalMediaBlob(key: string, blob: Blob): Promise<void>
   }
 }
 
-export async function loadLocalMediaUrl(key: string): Promise<string | null> {
+export async function loadLocalMediaBlob(
+  key: string,
+  fileNameHint?: string
+): Promise<Blob | null> {
   try {
     const db = await openMediaDb();
     const blob = await new Promise<Blob | undefined>((resolve, reject) => {
@@ -82,10 +152,38 @@ export async function loadLocalMediaUrl(key: string): Promise<string | null> {
     });
     db.close();
     if (!blob) return null;
-    return URL.createObjectURL(blob);
+    const mime = await inferVideoMimeType(blob, fileNameHint);
+    return blob.type === mime ? blob : new Blob([blob], { type: mime });
   } catch {
     return null;
   }
+}
+
+export async function loadLocalMediaUrl(
+  key: string,
+  fileNameHint?: string
+): Promise<string | null> {
+  const normalized = await loadLocalMediaBlob(key, fileNameHint);
+  if (!normalized) return null;
+  return URL.createObjectURL(normalized);
+}
+
+/** Fallback for standalone APK WebViews / browsers where blob: URLs fail inside <video>. */
+export async function loadLocalMediaDataUrl(
+  key: string,
+  fileNameHint?: string
+): Promise<string | null> {
+  const normalized = await loadLocalMediaBlob(key, fileNameHint);
+  if (!normalized) return null;
+  // Cap data URL conversion to 22MB so mobile browsers never run out of RAM
+  if (normalized.size > 22 * 1024 * 1024) return null;
+  return new Promise<string | null>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve(typeof reader.result === 'string' ? reader.result : null);
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(normalized);
+  });
 }
 
 export async function deleteLocalMediaBlob(key: string): Promise<void> {
@@ -365,7 +463,7 @@ export async function prepareMediaForPost(
   const cleanName = file.name.slice(0, 160);
   if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
     const objectUrl = URL.createObjectURL(file);
-    await saveLocalMediaBlob(postId, file);
+    await saveLocalMediaBlob(postId, file, cleanName);
     await saveLocalPdfBlob(postId, file);
     if (file.size <= 440 * 1024) {
       try {
@@ -407,6 +505,9 @@ export async function prepareMediaForPost(
   const objectUrl = URL.createObjectURL(file);
   const posterUrl = await extractVideoPoster(objectUrl);
 
+  // Always persist video blob locally in IndexedDB with normalized MIME type
+  await saveLocalMediaBlob(postId, file, cleanName);
+
   if (file.size <= 380 * 1024) {
     try {
       const dataUrl = await readBlobAsDataUrl(file);
@@ -417,15 +518,15 @@ export async function prepareMediaForPost(
           mediaUrl: dataUrl,
           mediaPosterUrl: posterUrl || undefined,
           mediaName: cleanName,
+          hasLocalBlob: true,
           localPreviewUrl: dataUrl,
         };
       }
     } catch {
-      // Fallback to IndexedDB below
+      // Fallback to IndexedDB blob below
     }
   }
 
-  await saveLocalMediaBlob(postId, file);
   return {
     mediaType: 'video',
     mediaPosterUrl: posterUrl || undefined,

@@ -53,6 +53,13 @@ import type {
 import { UserAvatar } from '../Artwork';
 import { compressImageFile } from '../../utils/mediaStorage';
 import { generateSmartReplySuggestions } from '../../utils/chatReplySuggestions';
+import {
+  enqueueOfflineAction,
+  loadCachedChatMessages,
+  loadCachedChatMessagesDeep,
+  mergeMessagesWithLocalPending,
+  saveCachedChatMessages,
+} from '../../utils/offlinePersistence';
 import { EmojiPickerPopover } from './EmojiPickerPopover';
 import { ChatAudioMessage } from './ChatAudioMessage';
 import { WritingSuggestionsModal } from './WritingSuggestionsModal';
@@ -402,15 +409,37 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     requestAnimationFrame(() => textareaRef.current?.focus());
   }, [pendingAttachment, selectedPeerId, onSelectPeer, onConsumePendingAttachment]);
 
-  // Listen to real-time messages for the active 1-on-1 chat (never re-subscribes on thread metadata changes)
+  // Listen to real-time messages for the active 1-on-1 chat (hydrated from offline cache so nothing ever disappears!)
   useEffect(() => {
-    if (!activeChatId || !myUid || myUid.startsWith('offline_')) {
+    if (!activeChatId) {
       setMessages([]);
       return;
     }
 
+    let cancelled = false;
+    // Immediately hydrate cached messages so offline users & slow networks see full history with zero flicker
+    const cachedSync = loadCachedChatMessages(activeChatId);
+    if (cachedSync.length > 0) {
+      setMessages(mergeMessagesWithLocalPending(activeChatId, cachedSync));
+    }
+    void loadCachedChatMessagesDeep(activeChatId).then((deep) => {
+      if (cancelled || deep.length === 0) return;
+      setMessages((prev) =>
+        prev.length >= deep.length
+          ? mergeMessagesWithLocalPending(activeChatId, prev)
+          : mergeMessagesWithLocalPending(activeChatId, deep)
+      );
+    });
+
+    if (!myUid || myUid.startsWith('offline_') || !navigator.onLine) {
+      setLoadingMsgs(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
     ackInFlightRef.current.clear();
-    setLoadingMsgs(true);
+    setLoadingMsgs(cachedSync.length === 0);
     const msgsRef = collection(db, 'chats', activeChatId, 'messages');
     const q = query(msgsRef, orderBy('createdAt', 'asc'));
 
@@ -464,7 +493,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             readAtMs: data.readAt ? toMs(data.readAt) : undefined,
           };
         });
-        setMessages(list);
+        const merged = mergeMessagesWithLocalPending(activeChatId, list);
+        setMessages(merged);
+        saveCachedChatMessages(activeChatId, merged);
         setLoadingMsgs(false);
 
         const targetStatus: MessageStatus = readReceiptsEnabledRef.current
@@ -554,12 +585,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     audioDurationSec?: number;
   }) => {
     if (!selectedPeer || !myUid) return false;
-    if (!auth.currentUser) {
-      onToast('إرسال الرسائل الخاصة يتطلب الاتصال بالإنترنت');
-      return false;
-    }
 
-    const activeUid = auth.currentUser.uid;
+    const activeUid = auth.currentUser?.uid || myUid;
     const chatId = buildChatId(activeUid, selectedPeer.uid);
     const isMyUserA = activeUid < selectedPeer.uid;
     const userA = isMyUserA ? activeUid : selectedPeer.uid;
@@ -568,11 +595,98 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     const peerName = (selectedPeer.displayName || 'مستخدم').slice(0, 80);
     const myPhoto = safePhoto(currentUser?.photoUrl || settings.photoUrl);
     const peerPhoto = safePhoto(selectedPeer.photoDataUrl);
+    const photoA = isMyUserA ? myPhoto : peerPhoto;
+    const photoB = isMyUserA ? peerPhoto : myPhoto;
 
     const lastMessagePreview = describeMessagePreview({
       text: payload.text,
       messageType: payload.messageType,
     }).slice(0, 480);
+
+    const nowMs = Date.now();
+    const msgId = `msg_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+    const baseMsgDoc: Record<string, unknown> = {
+      id: msgId,
+      chatId,
+      senderId: activeUid,
+      recipientId: selectedPeer.uid,
+      senderName: myName,
+      text: payload.text,
+      messageType: payload.messageType,
+      status: 'sent',
+    };
+    if (payload.mediaDataUrl) baseMsgDoc.mediaDataUrl = payload.mediaDataUrl;
+    if (payload.mediaName) baseMsgDoc.mediaName = payload.mediaName.slice(0, 140);
+    if (typeof payload.audioDurationSec === 'number') {
+      baseMsgDoc.audioDurationSec = Math.max(0, Math.round(payload.audioDurationSec));
+    }
+    if (replyingTo) {
+      baseMsgDoc.replyTo = {
+        messageId: replyingTo.messageId,
+        senderId: replyingTo.senderId,
+        senderName: replyingTo.senderName.slice(0, 80),
+        text: replyingTo.text.slice(0, 220),
+        messageType: replyingTo.messageType ?? 'text',
+      };
+    }
+
+    const persistMessageLocally = () => {
+      const localMsg: DirectChatMessage = {
+        id: msgId,
+        chatId,
+        senderId: activeUid,
+        recipientId: selectedPeer.uid,
+        senderName: myName,
+        text: payload.text,
+        messageType: payload.messageType,
+        mediaDataUrl: payload.mediaDataUrl,
+        mediaName: payload.mediaName?.slice(0, 140),
+        audioDurationSec:
+          typeof payload.audioDurationSec === 'number'
+            ? Math.max(0, Math.round(payload.audioDurationSec))
+            : undefined,
+        replyTo: replyingTo
+          ? {
+              messageId: replyingTo.messageId,
+              senderId: replyingTo.senderId,
+              senderName: replyingTo.senderName.slice(0, 80),
+              text: replyingTo.text.slice(0, 220),
+              messageType: replyingTo.messageType ?? 'text',
+            }
+          : undefined,
+        status: 'sent',
+        createdAtMs: nowMs,
+      };
+      setMessages((prev) => {
+        const next = prev.some((m) => m.id === msgId) ? prev : [...prev, localMsg];
+        saveCachedChatMessages(chatId, next);
+        return next;
+      });
+      enqueueOfflineAction({
+        kind: 'chat_message',
+        id: msgId,
+        chatId,
+        senderId: activeUid,
+        recipientId: selectedPeer.uid,
+        userA,
+        userB,
+        userAName: isMyUserA ? myName : peerName,
+        userBName: isMyUserA ? peerName : myName,
+        userAPhoto: photoA,
+        userBPhoto: photoB,
+        isMyUserA,
+        lastMessagePreview,
+        msgDoc: baseMsgDoc,
+        createdAtMs: nowMs,
+      });
+      setReplyingTo(null);
+      onToast('تم حفظ الرسالة بأمان وسيتم إرسالها تلقائياً عند توفر الإنترنت');
+    };
+
+    if (!auth.currentUser || !navigator.onLine) {
+      persistMessageLocally();
+      return true;
+    }
 
     try {
       const chatRef = doc(db, 'chats', chatId);
@@ -592,54 +706,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       if (!activeThreadRef.current) {
         chatPayload.createdAt = serverTimestamp();
       }
-
-      const photoA = isMyUserA ? myPhoto : peerPhoto;
-      const photoB = isMyUserA ? peerPhoto : myPhoto;
       if (photoA) chatPayload.userAPhoto = photoA;
       if (photoB) chatPayload.userBPhoto = photoB;
 
       await setDoc(chatRef, chatPayload, { merge: true });
-
-      const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const msgDoc: Record<string, unknown> = {
-        id: msgId,
-        chatId,
-        senderId: activeUid,
-        recipientId: selectedPeer.uid,
-        senderName: myName,
-        text: payload.text,
-        messageType: payload.messageType,
-        status: 'sent',
+      await setDoc(doc(db, 'chats', chatId, 'messages', msgId), {
+        ...baseMsgDoc,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      };
-
-      if (payload.mediaDataUrl) msgDoc.mediaDataUrl = payload.mediaDataUrl;
-      if (payload.mediaName) msgDoc.mediaName = payload.mediaName.slice(0, 140);
-      if (typeof payload.audioDurationSec === 'number') {
-        msgDoc.audioDurationSec = Math.max(0, Math.round(payload.audioDurationSec));
-      }
-      if (replyingTo) {
-        msgDoc.replyTo = {
-          messageId: replyingTo.messageId,
-          senderId: replyingTo.senderId,
-          senderName: replyingTo.senderName.slice(0, 80),
-          text: replyingTo.text.slice(0, 220),
-          messageType: replyingTo.messageType ?? 'text',
-        };
-      }
-
-      await setDoc(doc(db, 'chats', chatId, 'messages', msgId), msgDoc);
+      });
       setReplyingTo(null);
       return true;
     } catch (err) {
-      onToast('تعذر إرسال الرسالة، تأكد من الاتصال بالإنترنت');
+      persistMessageLocally();
       try {
         handleFirestoreError(err, OperationType.WRITE, `chats/${chatId}`);
       } catch {
         // Logged cleanly
       }
-      return false;
+      return true;
     }
   };
 
@@ -1572,6 +1657,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                                 src={msg.mediaDataUrl}
                                 controls
                                 playsInline
+                                preload="metadata"
                                 className="max-h-64 w-full object-contain"
                               />
                             </div>

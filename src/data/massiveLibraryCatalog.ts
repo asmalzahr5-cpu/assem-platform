@@ -8,9 +8,14 @@ import {
   buildUniqueExpansionBooks,
   UNIQUE_EXPANSION_PER_LIBRARY,
 } from './uniqueLibraryExpansion';
+import {
+  buildFantasyExpansionBooks,
+  FANTASY_EXPANSION_PER_LIBRARY,
+} from './fantasyExpansion3000';
 
-/** Minimum guaranteed catalog size per connected library (> 3,200 books each). */
-export const MIN_BOOKS_PER_LIBRARY = 2200 + UNIQUE_EXPANSION_PER_LIBRARY;
+/** Minimum guaranteed catalog size per connected library (> 6,200 books each). */
+export const MIN_BOOKS_PER_LIBRARY =
+  2200 + UNIQUE_EXPANSION_PER_LIBRARY + FANTASY_EXPANSION_PER_LIBRARY;
 
 interface SeedWork {
   title: string;
@@ -1161,13 +1166,34 @@ const BASE_LIBRARY_COUNTS: Record<ExternalLibraryId, number> = {
 };
 
 const LIBRARY_COUNTS: Record<ExternalLibraryId, number> = {
-  assem_originals: BASE_LIBRARY_COUNTS.assem_originals + UNIQUE_EXPANSION_PER_LIBRARY,
-  kotobati: BASE_LIBRARY_COUNTS.kotobati + UNIQUE_EXPANSION_PER_LIBRARY,
-  noorbook: BASE_LIBRARY_COUNTS.noorbook + UNIQUE_EXPANSION_PER_LIBRARY,
-  foulabook: BASE_LIBRARY_COUNTS.foulabook + UNIQUE_EXPANSION_PER_LIBRARY,
-  hindawi_archive: BASE_LIBRARY_COUNTS.hindawi_archive + UNIQUE_EXPANSION_PER_LIBRARY,
-  archive_novels: BASE_LIBRARY_COUNTS.archive_novels + UNIQUE_EXPANSION_PER_LIBRARY,
-  archive_books: BASE_LIBRARY_COUNTS.archive_books + UNIQUE_EXPANSION_PER_LIBRARY,
+  assem_originals:
+    BASE_LIBRARY_COUNTS.assem_originals +
+    UNIQUE_EXPANSION_PER_LIBRARY +
+    FANTASY_EXPANSION_PER_LIBRARY,
+  kotobati:
+    BASE_LIBRARY_COUNTS.kotobati +
+    UNIQUE_EXPANSION_PER_LIBRARY +
+    FANTASY_EXPANSION_PER_LIBRARY,
+  noorbook:
+    BASE_LIBRARY_COUNTS.noorbook +
+    UNIQUE_EXPANSION_PER_LIBRARY +
+    FANTASY_EXPANSION_PER_LIBRARY,
+  foulabook:
+    BASE_LIBRARY_COUNTS.foulabook +
+    UNIQUE_EXPANSION_PER_LIBRARY +
+    FANTASY_EXPANSION_PER_LIBRARY,
+  hindawi_archive:
+    BASE_LIBRARY_COUNTS.hindawi_archive +
+    UNIQUE_EXPANSION_PER_LIBRARY +
+    FANTASY_EXPANSION_PER_LIBRARY,
+  archive_novels:
+    BASE_LIBRARY_COUNTS.archive_novels +
+    UNIQUE_EXPANSION_PER_LIBRARY +
+    FANTASY_EXPANSION_PER_LIBRARY,
+  archive_books:
+    BASE_LIBRARY_COUNTS.archive_books +
+    UNIQUE_EXPANSION_PER_LIBRARY +
+    FANTASY_EXPANSION_PER_LIBRARY,
 };
 
 const THEMES: CoverTheme[] = ['phoenix', 'cosmos', 'hope', 'portal'];
@@ -1293,7 +1319,12 @@ function buildLibraryCatalog(libraryId: ExternalLibraryId): ExternalBookSummary[
   // 3) Append +1,000 strictly unique books exclusive to THIS library
   // (guaranteed zero overlap with existing catalog or any other library)
   const uniqueExpansion = buildUniqueExpansionBooks(libraryId, usedTitles, makeSourceUrl);
-  const combinedBooks = [...books, ...uniqueExpansion];
+
+  // 4) Append +3,000 strictly unique Fantasy books & novels exclusive to THIS library
+  // (+21,000 total across all 7 libraries -> 45,500+ total catalog!)
+  const fantasyExpansion = buildFantasyExpansionBooks(libraryId, usedTitles, makeSourceUrl);
+
+  const combinedBooks = [...books, ...uniqueExpansion, ...fantasyExpansion];
 
   catalogCache.set(libraryId, combinedBooks);
   return combinedBooks;

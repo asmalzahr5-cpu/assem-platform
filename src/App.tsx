@@ -62,6 +62,11 @@ import {
   testConnection,
 } from './firebase';
 import { DEFAULT_SETTINGS } from './data/initialData';
+import {
+  enqueueOfflineAction,
+  flushOfflineSyncQueue,
+  requestPersistentStorage,
+} from './utils/offlinePersistence';
 import { PUBLISHED_FANTASY_NOVELS } from './data/publishedFantasyNovels';
 import {
   ALL_ORIGINAL_NOVELS,
@@ -575,20 +580,33 @@ export default function App() {
   const fetchedPostMetaRef = useRef<Set<string>>(new Set());
   const postMetaSessionRef = useRef<string>('');
 
-  // Online/Offline Connectivity Listener
+  // Online/Offline Connectivity Listener + Persistent Storage Guarantee + Auto-Sync Queue
   useEffect(() => {
+    requestPersistentStorage();
+    const triggerSync = () => {
+      void flushOfflineSyncQueue().then((count) => {
+        if (count > 0) {
+          showToast(`تمت مزامنة ${count} من العناصر المحفوظة بدون نت بنجاح`);
+        }
+      });
+    };
     const goOnline = () => {
       setIsOnline(true);
-      void setFirestoreNetworkOnline(true).then(() => testConnection());
+      void setFirestoreNetworkOnline(true)
+        .then(() => testConnection())
+        .then(() => triggerSync());
       showToast('تم استعادة الاتصال بالإنترنت — جاري مزامنة المنصة');
     };
     const goOffline = () => {
       setIsOnline(false);
       void setFirestoreNetworkOnline(false);
-      showToast('أنت في وضع عدم الاتصال — جميع الروايات والملفات المحفوظة متاحة');
+      showToast('أنت في وضع عدم الاتصال — جميع الروايات ومنشوراتك ورسائلك محفوظة بأمان');
     };
     window.addEventListener('online', goOnline);
     window.addEventListener('offline', goOffline);
+    if (navigator.onLine) {
+      triggerSync();
+    }
     return () => {
       window.removeEventListener('online', goOnline);
       window.removeEventListener('offline', goOffline);
@@ -1175,7 +1193,7 @@ export default function App() {
           };
         });
         setCloudPosts(list);
-        saveOfflineSlotCache(activeSlotId, { cloudPosts: list.slice(0, 40) });
+        saveOfflineSlotCache(activeSlotId, { cloudPosts: list.slice(0, 120) });
       },
       () => {}
     );
@@ -1231,7 +1249,7 @@ export default function App() {
         });
         setCloudPrivatePosts(privList);
         saveOfflineSlotCache(activeSlotId, {
-          cloudPrivatePosts: privList.slice(0, 40),
+          cloudPrivatePosts: privList.slice(0, 120),
         });
       },
       () => {}
@@ -2699,49 +2717,52 @@ export default function App() {
       }
     }
 
-    if (auth.currentUser) {
+    const safeAuthorName = settings.userName.trim().slice(0, 80) || 'عضو عاصم';
+    const safeContent =
+      content.trim().slice(0, 1950) ||
+      (preparedMedia ? `مشاركة: ${preparedMedia.mediaName || 'ملف وسائط'}` : 'منشور جديد');
+    const safeCategory = category.trim().slice(0, 50) || 'عام';
+    const syncPayload: Record<string, unknown> = {
+      authorId: auth.currentUser?.uid || authUser?.uid || `offline_${activeSlotId}`,
+      authorName: safeAuthorName,
+      verified: true,
+      content: safeContent,
+      category: safeCategory,
+      privacy,
+      likesCount: 0,
+      sharesCount: 0,
+      updatedAt: serverTimestamp(),
+    };
+    if (settings.photoUrl && settings.photoUrl.length <= 115000) {
+      syncPayload.authorPhoto = settings.photoUrl;
+    }
+    if (preparedMedia) {
+      syncPayload.mediaType = preparedMedia.mediaType;
+      syncPayload.mediaName = preparedMedia.mediaName;
+      if (preparedMedia.mediaUrl && preparedMedia.mediaUrl.length <= 640000) {
+        syncPayload.mediaUrl = preparedMedia.mediaUrl;
+      }
+      if (
+        preparedMedia.mediaPosterUrl &&
+        preparedMedia.mediaPosterUrl.length <= 135000
+      ) {
+        syncPayload.mediaPosterUrl = preparedMedia.mediaPosterUrl;
+      }
+      if (preparedMedia.hasLocalBlob) {
+        syncPayload.hasLocalBlob = true;
+      }
+    }
+
+    if (auth.currentUser && navigator.onLine) {
       try {
-        const safeAuthorName = settings.userName.trim().slice(0, 80) || 'عضو عاصم';
-        const safeContent =
-          content.trim().slice(0, 1950) ||
-          (preparedMedia ? `مشاركة: ${preparedMedia.mediaName || 'ملف وسائط'}` : 'منشور جديد');
-        const safeCategory = category.trim().slice(0, 50) || 'عام';
-        const payload: Record<string, unknown> = {
-          authorId: auth.currentUser.uid,
-          authorName: safeAuthorName,
-          verified: true,
-          content: safeContent,
-          category: safeCategory,
-          privacy,
-          likesCount: 0,
-          sharesCount: 0,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (settings.photoUrl && settings.photoUrl.length <= 115000) {
-          payload.authorPhoto = settings.photoUrl;
-        }
-        if (preparedMedia) {
-          payload.mediaType = preparedMedia.mediaType;
-          payload.mediaName = preparedMedia.mediaName;
-          if (preparedMedia.mediaUrl && preparedMedia.mediaUrl.length <= 640000) {
-            payload.mediaUrl = preparedMedia.mediaUrl;
-          }
-          if (
-            preparedMedia.mediaPosterUrl &&
-            preparedMedia.mediaPosterUrl.length <= 135000
-          ) {
-            payload.mediaPosterUrl = preparedMedia.mediaPosterUrl;
-          }
-          if (preparedMedia.hasLocalBlob) {
-            payload.hasLocalBlob = true;
-          }
-        }
         const targetRef =
           privacy === 'only_me'
             ? doc(db, 'users', auth.currentUser.uid, 'private_posts', postId)
             : doc(db, 'posts', postId);
-        await setDoc(targetRef, payload);
+        await setDoc(targetRef, {
+          ...syncPayload,
+          createdAt: serverTimestamp(),
+        });
         showToast(
           privacy === 'only_me'
             ? 'تم نشر المنشور في مساحتك الخاصة (أنا فقط)'
@@ -2755,18 +2776,18 @@ export default function App() {
         );
         return;
       } catch {
-        // Fallback to local state if offline
+        // Fallback to durable offline persistence & queue below
       }
     }
 
     const newPost: SocialPost = {
       id: postId,
-      authorId: authUser?.uid,
-      author: settings.userName,
+      authorId: authUser?.uid || `offline_${activeSlotId}`,
+      author: safeAuthorName,
       verified: true,
       timestamp: `${dateStr} .. ${timeStr}`,
-      content,
-      category,
+      content: safeContent,
+      category: safeCategory,
       privacy,
       sharesCount: 0,
       mediaType: preparedMedia?.mediaType,
@@ -2780,7 +2801,19 @@ export default function App() {
       comments: [],
     };
     setPosts((prev) => [newPost, ...prev]);
-    showToast('تم نشر منشورك في المجتمع');
+
+    // Queue for automatic Firestore sync once internet returns (no plain FieldValue sentinel stored in JSON)
+    const queueDocData: Record<string, unknown> = { ...syncPayload };
+    delete queueDocData.updatedAt;
+    enqueueOfflineAction({
+      kind: 'post',
+      id: postId,
+      authorId: String(queueDocData.authorId),
+      privacy,
+      docData: queueDocData,
+      createdAtMs: Date.now(),
+    });
+    showToast('تم حفظ منشورك بأمان بدون نت وسيتم نشره تلقائياً عند توفر الاتصال');
   };
 
   const handleToggleLike = async (postId: string) => {
