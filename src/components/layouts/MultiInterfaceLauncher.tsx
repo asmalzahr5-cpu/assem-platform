@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { AppSettings, InterfaceLayout, PanelId } from '../../types';
 import { UserAvatar } from '../Artwork';
+import { PWAInstallButton } from '../PWAInstallButton';
 import {
   ALL_INTERFACE_LAYOUTS,
   DEFAULT_PORTAL_ITEMS,
@@ -1566,6 +1567,8 @@ export const MultiInterfaceLauncher: React.FC<MultiInterfaceLauncherProps> = ({
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">تنظيم</span>
           </button>
+
+          <PWAInstallButton compact />
 
           <button
             type="button"

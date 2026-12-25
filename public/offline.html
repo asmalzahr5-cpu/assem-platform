@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#040718" />
+    <title>عاصم — وضع عدم الاتصال</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif;
+        background: radial-gradient(circle at top, #0f2557 0%, #040718 65%);
+        color: #f8fafc;
+        text-align: center;
+      }
+      .card {
+        max-width: 420px;
+        width: 100%;
+        padding: 32px 24px;
+        border-radius: 24px;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+      }
+      img {
+        width: 88px;
+        height: 88px;
+        border-radius: 22px;
+        margin-bottom: 18px;
+        box-shadow: 0 0 32px rgba(245, 158, 11, 0.35);
+      }
+      h1 {
+        margin: 0 0 10px;
+        font-size: 22px;
+        color: #fef08a;
+      }
+      p {
+        margin: 0 0 22px;
+        font-size: 14px;
+        line-height: 1.8;
+        color: #cbd5e1;
+      }
+      button {
+        padding: 12px 28px;
+        border: none;
+        border-radius: 14px;
+        background: linear-gradient(135deg, #06b6d4, #2563eb);
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img src="/pwa-192x192.png" alt="منصة عاصم" />
+      <h1>أنت في وضع عدم الاتصال</h1>
+      <p>
+        لا يوجد اتصال بالإنترنت حالياً. ستعمل رواياتك ومنشوراتك ورسائلك المحفوظة فور إعادة فتح التطبيق من الصفحة الرئيسية.
+      </p>
+      <button type="button" onclick="window.location.href='/'">إعادة المحاولة</button>
+    </main>
+  </body>
+</html>

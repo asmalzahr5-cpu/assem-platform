@@ -112,6 +112,7 @@ import { KeyboardToggleController } from './components/KeyboardToggleController'
 import { AccountSwitchModal } from './components/AccountSwitchModal';
 import { LoginScreen, type OnboardingResult } from './components/LoginScreen';
 import { AppLockScreen } from './components/AppLockScreen';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { FlyingPanelOverlay } from './components/FlyingPanelOverlay';
 import { SidebarPanel } from './components/panels/SidebarPanel';
 import { NovelsShowcasePanel } from './components/panels/NovelsShowcasePanel';
@@ -2368,6 +2369,12 @@ export default function App() {
   useEffect(() => {
     if (handledDeepLinkRef.current || typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+    const openShortcut = params.get('open');
+    if (openShortcut === 'novels' || openShortcut === 'chat' || openShortcut === 'social' || openShortcut === 'community') {
+      handledDeepLinkRef.current = true;
+      setExpandedPanel(openShortcut === 'community' ? 'social' : openShortcut);
+      return;
+    }
     const targetNovelId = params.get('novel');
     if (!targetNovelId) {
       handledDeepLinkRef.current = true;
@@ -4371,6 +4378,8 @@ export default function App() {
                       ))}
                     </div>
                   )}
+
+                  <PWAInstallButton compact />
 
                   <button
                     type="button"

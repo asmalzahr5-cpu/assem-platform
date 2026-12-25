@@ -78,6 +78,7 @@ import {
   setAmbientSpaceSound,
 } from '../../utils/soundEngine';
 import { UserAvatar } from '../Artwork';
+import { PWAInstallButton } from '../PWAInstallButton';
 
 interface SettingsPanelProps {
   settings: AppSettings;
@@ -691,6 +692,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </p>
             </div>
           </div>
+
+          <PWAInstallButton />
 
           <div className="flex flex-wrap gap-1.5 w-full sm:w-auto sm:max-w-[520px] justify-end">
             {(

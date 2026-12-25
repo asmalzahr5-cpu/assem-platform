@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="68%">
+      <stop offset="0%" stop-color="#0f2557" />
+      <stop offset="60%" stop-color="#07102c" />
+      <stop offset="100%" stop-color="#040718" />
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="45%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#b45309" />
+    </linearGradient>
+    <linearGradient id="cyan" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="172" fill="none" stroke="url(#cyan)" stroke-width="5" stroke-opacity="0.55" />
+  <circle cx="256" cy="256" r="144" fill="none" stroke="url(#gold)" stroke-width="3" stroke-opacity="0.45" stroke-dasharray="14 10" />
+  <g filter="url(#glow)">
+    <path d="M256 122 L292 214 L388 214 L310 272 L340 364 L256 306 L172 364 L202 272 L124 214 L220 214 Z" fill="none" stroke="url(#gold)" stroke-width="10" stroke-linejoin="round" />
+    <path d="M168 296 Q212 268 256 296 Q300 268 344 296 L332 342 Q294 318 256 342 Q218 318 180 342 Z" fill="url(#cyan)" fill-opacity="0.9" />
+    <circle cx="256" cy="192" r="24" fill="url(#gold)" />
+    <circle cx="256" cy="192" r="10" fill="#040718" />
+  </g>
+</svg>
