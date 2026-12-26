@@ -52,6 +52,93 @@ function extractCoreTopic(raw: string): string {
     .trim();
 }
 
+function safeEvalArithmetic(expr: string): number | null {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < expr.length) {
+    const ch = expr[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (/[0-9.]/.test(ch)) {
+      let num = '';
+      let dots = 0;
+      while (i < expr.length && /[0-9.]/.test(expr[i])) {
+        if (expr[i] === '.') dots++;
+        if (dots > 1) return null;
+        num += expr[i++];
+      }
+      if (num === '.') return null;
+      tokens.push(num);
+      continue;
+    }
+    if ('+-*/()%'.includes(ch)) {
+      tokens.push(ch);
+      i++;
+      continue;
+    }
+    return null;
+  }
+
+  let pos = 0;
+  const peek = () => tokens[pos];
+  const consume = () => tokens[pos++];
+
+  const parseExpr = (): number | null => {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (peek() === '+' || peek() === '-') {
+      const op = consume();
+      const right = parseTerm();
+      if (right === null) return null;
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+
+  const parseTerm = (): number | null => {
+    let left = parseFactor();
+    if (left === null) return null;
+    while (peek() === '*' || peek() === '/' || peek() === '%') {
+      const op = consume();
+      const right = parseFactor();
+      if (right === null) return null;
+      if ((op === '/' || op === '%') && right === 0) return null;
+      left = op === '*' ? left * right : op === '/' ? left / right : left % right;
+    }
+    return left;
+  };
+
+  const parseFactor = (): number | null => {
+    const tok = peek();
+    if (tok === undefined) return null;
+    if (tok === '+') {
+      consume();
+      return parseFactor();
+    }
+    if (tok === '-') {
+      consume();
+      const val = parseFactor();
+      return val === null ? null : -val;
+    }
+    if (tok === '(') {
+      consume();
+      const val = parseExpr();
+      if (val === null || consume() !== ')') return null;
+      return val;
+    }
+    const num = Number(consume());
+    return Number.isFinite(num) ? num : null;
+  };
+
+  const result = parseExpr();
+  if (result === null || pos !== tokens.length || !Number.isFinite(result)) {
+    return null;
+  }
+  return result;
+}
+
 function evalSimpleMath(raw: string): string | null {
   const cleaned = raw
     .replace(/[؟?،=]/g, ' ')
@@ -62,15 +149,10 @@ function evalSimpleMath(raw: string): string | null {
   if (!/^[0-9+\-*/().%\s]+$/.test(cleaned) || !/[0-9]/.test(cleaned) || !/[+\-*/%]/.test(cleaned)) {
     return null;
   }
-  try {
-    const fn = new Function(`"use strict"; return (${cleaned});`);
-    const val = fn();
-    if (typeof val === 'number' && Number.isFinite(val)) {
-      const formatted = Number.isInteger(val) ? String(val) : Number(val.toFixed(6)).toString();
-      return `الناتج الصحيح للعملية الحسابية (${cleaned}) هو: **${formatted}**`;
-    }
-  } catch {
-    // ignore
+  const val = safeEvalArithmetic(cleaned);
+  if (val !== null) {
+    const formatted = Number.isInteger(val) ? String(val) : Number(val.toFixed(6)).toString();
+    return `الناتج الصحيح للعملية الحسابية (${cleaned}) هو: **${formatted}**`;
   }
   return null;
 }

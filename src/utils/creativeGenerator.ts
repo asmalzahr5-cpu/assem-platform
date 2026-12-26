@@ -534,6 +534,9 @@ export async function exportSceneCanvasToVideo(options: {
   if (!ctx) throw new Error('Canvas 2D unavailable');
 
   const mimeCandidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
     'video/webm;codecs=vp9',
     'video/webm;codecs=vp8',
     'video/webm',
@@ -609,8 +612,9 @@ export async function exportSceneCanvasToVideo(options: {
   }
 
   const blob = await stopPromise;
-  const file = new File([blob], `assem-scene-${Date.now()}.webm`, {
-    type: blob.type || 'video/webm',
+  const ext = (blob.type || '').toLowerCase().includes('mp4') ? 'mp4' : 'webm';
+  const file = new File([blob], `assem-scene-${Date.now()}.${ext}`, {
+    type: blob.type || `video/${ext}`,
   });
   const previewUrl = URL.createObjectURL(file);
   return {
@@ -649,6 +653,9 @@ export async function exportImageToAnimatedVideo(options: {
   if (!ctx) throw new Error('Canvas 2D unavailable');
 
   const mimeCandidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
     'video/webm;codecs=vp9',
     'video/webm;codecs=vp8',
     'video/webm',
@@ -786,8 +793,9 @@ export async function exportImageToAnimatedVideo(options: {
   }
 
   const blob = await stopPromise;
-  const file = new File([blob], `assem-animated-image-${Date.now()}.webm`, {
-    type: blob.type || 'video/webm',
+  const ext = (blob.type || '').toLowerCase().includes('mp4') ? 'mp4' : 'webm';
+  const file = new File([blob], `assem-animated-image-${Date.now()}.${ext}`, {
+    type: blob.type || `video/${ext}`,
   });
   const previewUrl = URL.createObjectURL(file);
   return {

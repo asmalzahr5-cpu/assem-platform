@@ -81,6 +81,14 @@ import {
 import { EmojiPickerPopover } from './EmojiPickerPopover';
 import { ChatAudioMessage } from './ChatAudioMessage';
 import { WritingSuggestionsModal } from './WritingSuggestionsModal';
+import { UniversalVideoPlayer } from '../UniversalVideoPlayer';
+import {
+  MAX_CLOUD_VIDEO_BYTES,
+  extractVideoPosterFromBlob,
+  isLikelyVideoFile,
+  uploadVideoToCloudChunks,
+} from '../../utils/cloudVideoSync';
+import { saveLocalMediaBlob } from '../../utils/mediaStorage';
 
 interface ChatPanelProps {
   currentUser: {
@@ -239,6 +247,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const [presenceFilter, setPresenceFilter] = useState<'all' | 'online' | 'offline'>('all');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [refreshingUsers, setRefreshingUsers] = useState(false);
+  const [videoUploadProgress, setVideoUploadProgress] = useState<number | null>(null);
   const [refreshedUsers, setRefreshedUsers] = useState<RegisteredUser[]>([]);
   const [socialRequests, setSocialRequests] = useState<
     Record<string, SocialRequestRecord>
@@ -673,8 +682,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             messageType,
             mediaDataUrl:
               typeof data.mediaDataUrl === 'string' ? data.mediaDataUrl : undefined,
+            mediaPosterUrl:
+              typeof data.mediaPosterUrl === 'string' ? data.mediaPosterUrl : undefined,
             mediaName:
               typeof data.mediaName === 'string' ? data.mediaName : undefined,
+            mediaMimeType:
+              typeof data.mediaMimeType === 'string' ? data.mediaMimeType : undefined,
+            mediaChunkCount:
+              typeof data.mediaChunkCount === 'number' ? data.mediaChunkCount : undefined,
+            mediaSizeBytes:
+              typeof data.mediaSizeBytes === 'number' ? data.mediaSizeBytes : undefined,
             audioDurationSec:
               typeof data.audioDurationSec === 'number'
                 ? data.audioDurationSec
@@ -732,6 +749,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           const lastFromPeer = currentThread.lastMessageSenderId !== myUid;
           const shouldSyncStatus =
             lastFromPeer &&
+            currentThread.messageRequestStatus !== 'pending' &&
             currentThread.lastMessageStatus !== targetStatus &&
             (targetStatus === 'read' || currentThread.lastMessageStatus === 'sent');
 
@@ -771,10 +789,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   }, [messages.length, activeChatId]);
 
   const sendChatPayload = async (payload: {
+    msgId?: string;
     text: string;
     messageType: ChatMessageType;
     mediaDataUrl?: string;
+    mediaPosterUrl?: string;
     mediaName?: string;
+    mediaMimeType?: string;
+    mediaChunkCount?: number;
+    mediaSizeBytes?: number;
     audioDurationSec?: number;
   }) => {
     if (!selectedPeer || !myUid) return false;
@@ -808,7 +831,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     }).slice(0, 480);
 
     const nowMs = Date.now();
-    const msgId = `msg_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
+    const msgId =
+      payload.msgId || `msg_${nowMs}_${Math.random().toString(36).slice(2, 8)}`;
     const baseMsgDoc: Record<string, unknown> = {
       id: msgId,
       chatId,
@@ -820,7 +844,17 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       status: 'sent',
     };
     if (payload.mediaDataUrl) baseMsgDoc.mediaDataUrl = payload.mediaDataUrl;
+    if (payload.mediaPosterUrl && payload.mediaPosterUrl.length <= 135000) {
+      baseMsgDoc.mediaPosterUrl = payload.mediaPosterUrl;
+    }
     if (payload.mediaName) baseMsgDoc.mediaName = payload.mediaName.slice(0, 140);
+    if (payload.mediaMimeType) baseMsgDoc.mediaMimeType = payload.mediaMimeType;
+    if (typeof payload.mediaChunkCount === 'number' && payload.mediaChunkCount > 0) {
+      baseMsgDoc.mediaChunkCount = payload.mediaChunkCount;
+    }
+    if (typeof payload.mediaSizeBytes === 'number' && payload.mediaSizeBytes > 0) {
+      baseMsgDoc.mediaSizeBytes = payload.mediaSizeBytes;
+    }
     if (typeof payload.audioDurationSec === 'number') {
       baseMsgDoc.audioDurationSec = Math.max(0, Math.round(payload.audioDurationSec));
     }
@@ -844,7 +878,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         text: payload.text,
         messageType: payload.messageType,
         mediaDataUrl: payload.mediaDataUrl,
+        mediaPosterUrl: payload.mediaPosterUrl,
         mediaName: payload.mediaName?.slice(0, 140),
+        mediaMimeType: payload.mediaMimeType,
+        mediaChunkCount: payload.mediaChunkCount,
+        mediaSizeBytes: payload.mediaSizeBytes,
         audioDurationSec:
           typeof payload.audioDurationSec === 'number'
             ? Math.max(0, Math.round(payload.audioDurationSec))
@@ -957,17 +995,99 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           setEmojiOpen(false);
         }
       } else if (pendingMedia?.kind === 'video') {
-        const dataUrl = await blobToDataUrl(pendingMedia.file);
-        if (dataUrl.length > 640000) {
-          onToast('حجم مقطع الفيديو كبير للمراسلة الفورية (استخدم مدة 3 أو 5 ثوانٍ أو شاركه بالمنشورات)');
+        if (!chatGate.canSend) {
+          onToast(
+            chatGate.status === 'sent_pending'
+              ? `لا يمكن الإرسال حتى يوافق ${selectedPeer.displayName} على طلب المراسلة`
+              : chatGate.status === 'received_pending'
+              ? 'يرجى قبول طلب المراسلة أولاً لبدء المحادثة'
+              : 'أرسل طلب مراسلة أولاً وانتظر موافقة الطرف الآخر'
+          );
           return;
         }
-        const ok = await sendChatPayload({
-          text: cleanText,
-          messageType: 'video',
-          mediaDataUrl: dataUrl,
-          mediaName: pendingMedia.file.name || 'scene.webm',
-        });
+        const videoFile = pendingMedia.file;
+        const fileName = videoFile.name || 'video.mp4';
+        if (videoFile.size > MAX_CLOUD_VIDEO_BYTES) {
+          onToast('الحد الأقصى لإرسال الفيديو في الدردشة هو 20 ميجابايت');
+          return;
+        }
+        const activeUid = auth.currentUser?.uid || myUid;
+        const chatId = buildChatId(activeUid, selectedPeer.uid);
+        const msgId = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+        let ok = false;
+        if (auth.currentUser && navigator.onLine) {
+          setVideoUploadProgress(4);
+          onToast('جاري تجهيز ورفع الفيديو ليشتغل بسلاسة عند المستلم…');
+          // Ensure parent chat document exists BEFORE uploading chunks so security rules always verify participants
+          if (!activeThreadRef.current) {
+            try {
+              const isMyUserA = activeUid < selectedPeer.uid;
+              const senderDisplayName = (currentUser?.displayName || settings.userName || 'مستخدم').slice(0, 80);
+              const peerDisplayName = (selectedPeer.displayName || 'مستخدم').slice(0, 80);
+              await setDoc(
+                doc(db, 'chats', chatId),
+                {
+                  chatId,
+                  userA: isMyUserA ? activeUid : selectedPeer.uid,
+                  userB: isMyUserA ? selectedPeer.uid : activeUid,
+                  userAName: isMyUserA ? senderDisplayName : peerDisplayName,
+                  userBName: isMyUserA ? peerDisplayName : senderDisplayName,
+                  unreadForA: 0,
+                  unreadForB: 0,
+                  createdAt: serverTimestamp(),
+                  updatedAt: serverTimestamp(),
+                },
+                { merge: true }
+              );
+            } catch {
+              // Proceed — chatId split fallback in rules still authorizes upload
+            }
+          }
+          try {
+            const meta = await uploadVideoToCloudChunks({
+              cacheKey: msgId,
+              collectionSegments: ['chats', chatId, 'messages', msgId, 'media_chunks'],
+              authorId: auth.currentUser.uid,
+              file: videoFile,
+              fileName,
+              onProgress: (p) => setVideoUploadProgress(p),
+            });
+            ok = await sendChatPayload({
+              msgId,
+              text: cleanText,
+              messageType: 'video',
+              mediaDataUrl: meta.inlineMediaUrl,
+              mediaPosterUrl: meta.mediaPosterUrl,
+              mediaName: fileName,
+              mediaMimeType: meta.mediaMimeType,
+              mediaChunkCount: meta.mediaChunkCount,
+              mediaSizeBytes: meta.mediaSizeBytes,
+            });
+          } catch (uploadErr) {
+            setVideoUploadProgress(null);
+            if (uploadErr instanceof Error && uploadErr.message === 'VIDEO_TOO_LARGE') {
+              onToast('حجم الفيديو يتجاوز 20 ميجابايت — يرجى تقصيره أو ضغطه');
+            } else {
+              onToast('تعذر رفع أجزاء الفيديو للسحابة — تحقق من الإنترنت وحاول مجدداً');
+            }
+            return;
+          } finally {
+            setVideoUploadProgress(null);
+          }
+        } else {
+          await saveLocalMediaBlob(msgId, videoFile, fileName);
+          const poster = await extractVideoPosterFromBlob(videoFile);
+          ok = await sendChatPayload({
+            msgId,
+            text: cleanText,
+            messageType: 'video',
+            mediaPosterUrl: poster || undefined,
+            mediaName: fileName,
+            mediaMimeType: videoFile.type || 'video/mp4',
+            mediaSizeBytes: videoFile.size,
+          });
+        }
         if (ok) {
           setDraft('');
           setPendingMedia(null);
@@ -986,6 +1106,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     } catch {
       onToast('تعذر تجهيز المرفق للإرسال');
     } finally {
+      setVideoUploadProgress(null);
       setSending(false);
     }
   };
@@ -994,7 +1115,9 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+    const isVideo = isLikelyVideoFile(file);
+    const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|heic)$/i.test(file.name);
+    if (!isImage && !isVideo) {
       onToast('يرجى اختيار ملف صورة أو فيديو صالح');
       return;
     }
@@ -1002,7 +1125,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     setPendingMedia({
       file,
       previewUrl,
-      kind: file.type.startsWith('video/') ? 'video' : 'image',
+      kind: isVideo ? 'video' : 'image',
     });
     setEmojiOpen(false);
     textareaRef.current?.focus();
@@ -2207,15 +2330,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                             />
                           )}
 
-                          {/* Video Clip Attachment */}
-                          {msg.messageType === 'video' && msg.mediaDataUrl && (
+                          {/* Video Clip Attachment (Universal Smooth Playback Across All Users & Devices) */}
+                          {msg.messageType === 'video' && (
                             <div className="mb-1.5 rounded-xl overflow-hidden border border-white/15 bg-black">
-                              <video
-                                src={msg.mediaDataUrl}
-                                controls
-                                playsInline
-                                preload="metadata"
-                                className="max-h-64 w-full object-contain"
+                              <UniversalVideoPlayer
+                                cacheKey={msg.id}
+                                chunkCollectionPath={[
+                                  'chats',
+                                  msg.chatId || activeChatId || '',
+                                  'messages',
+                                  msg.id,
+                                  'media_chunks',
+                                ]}
+                                chunkCount={msg.mediaChunkCount}
+                                srcUrl={msg.mediaDataUrl}
+                                posterUrl={msg.mediaPosterUrl}
+                                fileName={msg.mediaName}
+                                mimeType={msg.mediaMimeType}
+                                sizeBytes={msg.mediaSizeBytes}
+                                className="max-h-64"
                               />
                             </div>
                           )}
@@ -2527,17 +2660,28 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                             {pendingMedia.file.name}
                           </p>
                           <p className="text-[11px] text-slate-400">
-                            {pendingMedia.kind === 'video'
-                              ? 'فيديو إبداعي جاهز للإرسال'
+                            {videoUploadProgress !== null
+                              ? `جاري رفع الفيديو للسحابة… ${videoUploadProgress}%`
+                              : pendingMedia.kind === 'video'
+                              ? `فيديو جاهز للإرسال (${(pendingMedia.file.size / (1024 * 1024)).toFixed(1)} MB) — يعمل بسلاسة عند المستلم`
                               : 'جاهزة للإرسال — يمكنك إضافة تعليق نصي أدناه'}
                           </p>
+                          {videoUploadProgress !== null && (
+                            <div className="mt-1.5 h-1.5 w-full max-w-[220px] rounded-full bg-white/10 overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-l from-cyan-400 to-emerald-400 transition-all duration-200"
+                                style={{ width: `${Math.max(5, videoUploadProgress)}%` }}
+                              />
+                            </div>
+                          )}
                         </div>
                       </div>
                       <button
                         type="button"
+                        disabled={videoUploadProgress !== null}
                         onClick={() => setPendingMedia(null)}
                         aria-label="إزالة المرفق"
-                        className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-rose-500/25 text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                        className="w-7 h-7 rounded-lg bg-slate-800 hover:bg-rose-500/25 text-slate-300 flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-40"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>

@@ -11,6 +11,7 @@ import {
   Settings,
   HelpCircle,
   Maximize2,
+  Sparkles,
 } from 'lucide-react';
 import type { PanelId } from '../../types';
 import { AssemEmblemA3D } from '../Artwork';
@@ -36,6 +37,14 @@ const MENU_ITEMS: {
   iconBg: string;
   rawEmblem?: boolean;
 }[] = [
+  {
+    id: 'mega_hub',
+    label: 'مركز الميزات الضخمة',
+    shortLabel: 'الميزات',
+    desc: 'غرف القراءة، المجموعات، الريلز، استوديو التأليف، كتب مسموعة، الأوسمة والثيمات',
+    icon: Sparkles,
+    iconBg: 'from-amber-400 via-cyan-400 to-fuchsia-500 text-slate-950 shadow-[0_0_16px_rgba(34,211,238,0.65)]',
+  },
   {
     id: 'novels',
     label: 'الروايات وفصولها',

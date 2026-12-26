@@ -40,10 +40,49 @@ service cloud.firestore {
 
       match /private_posts/{postId} {
         allow read, write: if isSignedIn() && request.auth.uid == userId;
+
+        match /media_chunks/{chunkId} {
+          allow read: if isSignedIn() && request.auth.uid == userId && isValidId(chunkId);
+          allow create, update: if isSignedIn()
+            && request.auth.uid == userId
+            && isValidId(chunkId)
+            && request.resource.data.authorId == request.auth.uid
+            && request.resource.data.index is number
+            && request.resource.data.index >= 0
+            && request.resource.data.index < 120
+            && request.resource.data.data is string
+            && request.resource.data.data.size() > 0
+            && request.resource.data.data.size() <= 700000;
+          allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(chunkId);
+        }
+      }
+
+      match /notifications/{notifId} {
+        allow read: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn()
+          && isValidId(notifId)
+          && request.resource.data.senderId == request.auth.uid
+          && request.resource.data.title is string
+          && request.resource.data.title.size() >= 1
+          && request.resource.data.title.size() <= 140
+          && request.resource.data.detail is string
+          && request.resource.data.detail.size() >= 1
+          && request.resource.data.detail.size() <= 450
+          && request.resource.data.read == false
+          && request.resource.data.type in ['like', 'reaction', 'comment', 'reply', 'comment_like', 'share', 'mention', 'follow', 'system'];
+        allow update, delete: if isSignedIn() && request.auth.uid == userId && isValidId(notifId);
+      }
+
+      match /scheduled_posts/{draftId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId && isValidId(draftId);
+      }
+
+      match /collections/{collectionId} {
+        allow read, write: if isSignedIn() && request.auth.uid == userId && isValidId(collectionId);
       }
 
       match /{subCol}/{docId} {
-        allow read, write: if isSignedIn() && request.auth.uid == userId && subCol != 'private';
+        allow read, write: if isSignedIn() && request.auth.uid == userId && subCol != 'private' && subCol != 'notifications' && subCol != 'scheduled_posts' && subCol != 'collections';
       }
     }
 
@@ -58,6 +97,51 @@ service cloud.firestore {
         allow create: if isSignedIn() && request.resource.data.senderId == request.auth.uid;
         allow update: if isSignedIn() && resource.data.recipientId == request.auth.uid;
         allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
+
+        match /media_chunks/{chunkId} {
+          allow read: if isSignedIn() && (
+            request.auth.uid in chatId.split('_') ||
+            (
+              exists(/databases/$(database)/documents/chats/$(chatId)) &&
+              (
+                get(/databases/$(database)/documents/chats/$(chatId)).data.userA == request.auth.uid ||
+                get(/databases/$(database)/documents/chats/$(chatId)).data.userB == request.auth.uid
+              )
+            )
+          );
+          allow create: if isSignedIn()
+            && isValidId(chunkId)
+            && (
+              request.auth.uid in chatId.split('_') ||
+              (
+                exists(/databases/$(database)/documents/chats/$(chatId)) &&
+                (
+                  get(/databases/$(database)/documents/chats/$(chatId)).data.userA == request.auth.uid ||
+                  get(/databases/$(database)/documents/chats/$(chatId)).data.userB == request.auth.uid
+                )
+              )
+            )
+            && request.resource.data.authorId == request.auth.uid
+            && request.resource.data.index is number
+            && request.resource.data.index >= 0
+            && request.resource.data.index < 120
+            && request.resource.data.data is string
+            && request.resource.data.data.size() > 0
+            && request.resource.data.data.size() <= 700000;
+          allow update: if isSignedIn()
+            && isValidId(chunkId)
+            && resource.data.authorId == request.auth.uid
+            && request.resource.data.authorId == request.auth.uid
+            && request.resource.data.index is number
+            && request.resource.data.index >= 0
+            && request.resource.data.index < 120
+            && request.resource.data.data is string
+            && request.resource.data.data.size() > 0
+            && request.resource.data.data.size() <= 700000;
+          allow delete: if isSignedIn()
+            && isValidId(chunkId)
+            && resource.data.authorId == request.auth.uid;
+        }
       }
     }
 
@@ -87,20 +171,63 @@ service cloud.firestore {
           resource.data.authorId == request.auth.uid &&
           request.resource.data.authorId == resource.data.authorId &&
           isValidPostPayload(request.resource.data) &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['content', 'category', 'privacy', 'editedAt', 'updatedAt'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'content',
+            'category',
+            'privacy',
+            'editedAt',
+            'updatedAt',
+            'mediaChunkCount',
+            'mediaMimeType',
+            'mediaSizeBytes',
+            'mediaPosterUrl',
+            'mediaUrl',
+            'mediaName',
+            'hasLocalBlob'
+          ])
         ) ||
         (
           request.resource.data.authorId == resource.data.authorId &&
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'sharesCount', 'updatedAt']) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'likesCount',
+            'sharesCount',
+            'commentsCount',
+            'reactionsSummary',
+            'lastReactionBy',
+            'lastReactionEmoji',
+            'lastCommentAuthor',
+            'lastCommentText',
+            'lastCommentAt',
+            'pollOptions',
+            'pollTotalVotes',
+            'pollVoters',
+            'isPinned',
+            'hashtags',
+            'mentions',
+            'updatedAt'
+          ]) &&
           (!('likesCount' in request.resource.data) || (request.resource.data.likesCount is number && request.resource.data.likesCount >= 0)) &&
-          (!('sharesCount' in request.resource.data) || (request.resource.data.sharesCount is number && request.resource.data.sharesCount >= 0))
+          (!('sharesCount' in request.resource.data) || (request.resource.data.sharesCount is number && request.resource.data.sharesCount >= 0)) &&
+          (!('commentsCount' in request.resource.data) || (request.resource.data.commentsCount is number && request.resource.data.commentsCount >= 0)) &&
+          (!('reactionsSummary' in request.resource.data) || request.resource.data.reactionsSummary is map) &&
+          (!('lastReactionBy' in request.resource.data) || (request.resource.data.lastReactionBy is string && request.resource.data.lastReactionBy.size() <= 80)) &&
+          (!('lastReactionEmoji' in request.resource.data) || (request.resource.data.lastReactionEmoji is string && request.resource.data.lastReactionEmoji.size() <= 16)) &&
+          (!('lastCommentAuthor' in request.resource.data) || (request.resource.data.lastCommentAuthor is string && request.resource.data.lastCommentAuthor.size() <= 80)) &&
+          (!('lastCommentText' in request.resource.data) || (request.resource.data.lastCommentText is string && request.resource.data.lastCommentText.size() <= 240)) &&
+          (!('pollTotalVotes' in request.resource.data) || (request.resource.data.pollTotalVotes is number && request.resource.data.pollTotalVotes >= 0)) &&
+          (!('pollOptions' in request.resource.data) || (request.resource.data.pollOptions is list && request.resource.data.pollOptions.size() <= 10)) &&
+          (!('pollVoters' in request.resource.data) || request.resource.data.pollVoters is map) &&
+          (!('isPinned' in request.resource.data) || request.resource.data.isPinned is bool)
         )
       );
       allow delete: if isSignedIn() && isValidId(postId) && resource.data.authorId == request.auth.uid;
 
       match /likes/{likeUserId} {
         allow read: if isSignedIn();
-        allow create, delete: if isSignedIn() && likeUserId == request.auth.uid;
+        allow create, update: if isSignedIn()
+          && likeUserId == request.auth.uid
+          && request.resource.data.uid == request.auth.uid;
+        allow delete: if isSignedIn() && likeUserId == request.auth.uid;
       }
 
       match /comments/{commentId} {
@@ -110,10 +237,61 @@ service cloud.firestore {
           && request.resource.data.text is string
           && request.resource.data.text.size() >= 1
           && request.resource.data.text.size() <= 1000;
+        allow update: if isSignedIn() && (
+          (
+            resource.data.authorId == request.auth.uid &&
+            request.resource.data.authorId == resource.data.authorId &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt', 'updatedAt']) &&
+            request.resource.data.text is string &&
+            request.resource.data.text.size() >= 1 &&
+            request.resource.data.text.size() <= 1000
+          ) ||
+          (
+            get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinned', 'updatedAt']) &&
+            request.resource.data.pinned is bool
+          ) ||
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'likedByIds', 'updatedAt']) &&
+            (!('likesCount' in request.resource.data) || (request.resource.data.likesCount is number && request.resource.data.likesCount >= 0)) &&
+            (!('likedByIds' in request.resource.data) || (request.resource.data.likedByIds is list && request.resource.data.likedByIds.size() <= 500))
+          )
+        );
         allow delete: if isSignedIn() && (
           resource.data.authorId == request.auth.uid ||
           get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
         );
+      }
+
+      match /media_chunks/{chunkId} {
+        allow read: if isSignedIn() && (
+          !exists(/databases/$(database)/documents/posts/$(postId)) ||
+          !('privacy' in get(/databases/$(database)/documents/posts/$(postId)).data) ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.privacy != 'only_me' ||
+          get(/databases/$(database)/documents/posts/$(postId)).data.authorId == request.auth.uid
+        );
+        allow create: if isSignedIn()
+          && isValidId(chunkId)
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.index is number
+          && request.resource.data.index >= 0
+          && request.resource.data.index < 120
+          && request.resource.data.data is string
+          && request.resource.data.data.size() > 0
+          && request.resource.data.data.size() <= 700000;
+        allow update: if isSignedIn()
+          && isValidId(chunkId)
+          && resource.data.authorId == request.auth.uid
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.index is number
+          && request.resource.data.index >= 0
+          && request.resource.data.index < 120
+          && request.resource.data.data is string
+          && request.resource.data.data.size() > 0
+          && request.resource.data.data.size() <= 700000;
+        allow delete: if isSignedIn()
+          && isValidId(chunkId)
+          && resource.data.authorId == request.auth.uid;
       }
     }
 
@@ -131,6 +309,183 @@ service cloud.firestore {
         allow create: if isSignedIn() && request.resource.data.authorId == request.auth.uid;
         allow delete: if isSignedIn() && resource.data.authorId == request.auth.uid;
       }
+    }
+
+    match /groups/{groupId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(groupId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 1
+        && request.resource.data.name.size() <= 100;
+      allow update: if isSignedIn()
+        && isValidId(groupId)
+        && (
+          (resource.data.ownerId == request.auth.uid && request.resource.data.ownerId == resource.data.ownerId) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['membersCount', 'pollOptions', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isValidId(groupId) && resource.data.ownerId == request.auth.uid;
+
+      match /messages/{msgId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && isValidId(msgId)
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 1500;
+        allow delete: if isSignedIn() && (
+          resource.data.authorId == request.auth.uid ||
+          get(/databases/$(database)/documents/groups/$(groupId)).data.ownerId == request.auth.uid
+        );
+      }
+    }
+
+    match /watch_rooms/{roomId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(roomId)
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 120;
+      allow update: if isSignedIn()
+        && isValidId(roomId)
+        && (
+          (resource.data.hostId == request.auth.uid && request.resource.data.hostId == resource.data.hostId) ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['chapterIndex', 'videoTimeSec', 'isPlaying', 'lastReaction', 'viewersCount', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isValidId(roomId) && resource.data.hostId == request.auth.uid;
+
+      match /messages/{msgId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && isValidId(msgId)
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 1000;
+        allow delete: if isSignedIn() && (
+          resource.data.authorId == request.auth.uid ||
+          get(/databases/$(database)/documents/watch_rooms/$(roomId)).data.hostId == request.auth.uid
+        );
+      }
+    }
+
+    match /stories/{storyId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(storyId)
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.expiresAtMs is number;
+      allow update: if isSignedIn()
+        && isValidId(storyId)
+        && (
+          resource.data.authorId == request.auth.uid ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewerIds', 'viewsCount', 'reactions', 'replies', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isValidId(storyId) && resource.data.authorId == request.auth.uid;
+    }
+
+    match /follows/{followId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(followId)
+        && request.resource.data.followerId == request.auth.uid
+        && request.resource.data.targetId is string
+        && request.resource.data.targetId != request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.followerId == request.auth.uid;
+    }
+
+    match /friendships/{pairId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(pairId)
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.toUid is string
+        && request.resource.data.toUid != request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isSignedIn()
+        && isValidId(pairId)
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid)
+        && request.resource.data.status in ['pending', 'accepted', 'declined'];
+      allow delete: if isSignedIn()
+        && (resource.data.fromUid == request.auth.uid || resource.data.toUid == request.auth.uid);
+    }
+
+    match /voice_spaces/{spaceId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(spaceId)
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 120;
+      allow update: if isSignedIn()
+        && isValidId(spaceId)
+        && (
+          resource.data.hostId == request.auth.uid ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['listenerIds', 'raisedHandIds', 'listenersCount', 'updatedAt'])
+        );
+      allow delete: if isSignedIn() && isValidId(spaceId) && resource.data.hostId == request.auth.uid;
+
+      match /messages/{msgId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && isValidId(msgId)
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 1000;
+        allow delete: if isSignedIn() && (
+          resource.data.authorId == request.auth.uid ||
+          get(/databases/$(database)/documents/voice_spaces/$(spaceId)).data.hostId == request.auth.uid
+        );
+      }
+    }
+
+    match /reports/{reportId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(reportId)
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() >= 1
+        && request.resource.data.reason.size() <= 500;
+      allow update: if isSignedIn()
+        && isValidId(reportId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'resolutionNote', 'resolvedBy', 'updatedAt']);
+      allow delete: if isSignedIn() && resource.data.reporterId == request.auth.uid;
+    }
+
+    match /collab_novels/{docId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(docId)
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 140;
+      allow update: if isSignedIn() && isValidId(docId);
+      allow delete: if isSignedIn() && isValidId(docId) && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /shared_collections/{collectionId} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && isValidId(collectionId)
+        && request.resource.data.ownerId == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /leaderboards/{uid} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.auth.uid == uid
+        && request.resource.data.uid == uid
+        && request.resource.data.xp is number
+        && request.resource.data.xp >= 0;
     }
   }
 }

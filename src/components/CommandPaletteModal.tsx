@@ -65,6 +65,17 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const actions = useMemo<QuickActionItem[]>(() => {
     const base: QuickActionItem[] = [
       {
+        id: 'go-mega-hub',
+        title: 'مركز الميزات الضخمة (10 أنظمة + 45 إعداد)',
+        subtitle: 'غرف القراءة، المجموعات، الريلز، استوديو التأليف، صوتيات، أوسمة، ثيمات ونسخ مشفّر',
+        category: 'جديد وضخم',
+        icon: Sparkles,
+        onSelect: () => {
+          onNavigatePanel('mega_hub');
+          onClose();
+        },
+      },
+      {
         id: 'go-oasis',
         title: 'واحة الاقتباسات والتركيز والأجواء',
         subtitle: 'تصميم بطاقات الاقتباس + مؤقت التركيز + مازج الأصوات المحيطية',

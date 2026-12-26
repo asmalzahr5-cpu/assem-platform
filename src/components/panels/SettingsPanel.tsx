@@ -93,6 +93,8 @@ interface SettingsPanelProps {
   onLogout: () => void;
   onToast: (msg: string) => void;
   onLockAppNow?: () => void;
+  onOpenMegaHub?: () => void;
+  onReplayOnboarding?: () => void;
 }
 
 type SettingsTab =
@@ -125,6 +127,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onLogout,
   onToast,
   onLockAppNow,
+  onOpenMegaHub,
+  onReplayOnboarding,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('account');
   const [tabSearch, setTabSearch] = useState('');
@@ -693,7 +697,28 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
           </div>
 
-          <PWAInstallButton />
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenMegaHub && (
+              <button
+                type="button"
+                onClick={onOpenMegaHub}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold bg-gradient-to-l from-amber-400 to-cyan-400 text-slate-950 cursor-pointer shadow"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                إعدادات الميزات الـ10 الضخمة
+              </button>
+            )}
+            {onReplayOnboarding && (
+              <button
+                type="button"
+                onClick={onReplayOnboarding}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold bg-white/10 hover:bg-white/15 border border-white/15 text-cyan-200 cursor-pointer"
+              >
+                دليل الاستخدام
+              </button>
+            )}
+            <PWAInstallButton />
+          </div>
 
           <div className="flex flex-wrap gap-1.5 w-full sm:w-auto sm:max-w-[520px] justify-end">
             {(

@@ -3,20 +3,15 @@ import {
   BookOpen,
   Download,
   FileText,
-  Film,
-  Image as ImageIcon,
   Maximize2,
   X,
 } from 'lucide-react';
 import type { SocialPost } from '../../types';
-import {
-  loadLocalMediaBlob,
-  loadLocalMediaDataUrl,
-  loadLocalMediaUrl,
-  loadLocalPdfBlob,
-} from '../../utils/mediaStorage';
+import { loadLocalPdfBlob } from '../../utils/mediaStorage';
 import { recordDownloadedItem } from '../../utils/downloadsTracker';
 import { PdfCanvasReaderModal } from './PdfCanvasReaderModal';
+import { UniversalVideoPlayer } from '../UniversalVideoPlayer';
+import { auth } from '../../firebase';
 
 interface PostMediaBlockProps {
   post: SocialPost;
@@ -33,8 +28,6 @@ export const PostMediaBlock: React.FC<PostMediaBlockProps> = ({
   const [resolvedPdfBlob, setResolvedPdfBlob] = useState<Blob | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [pdfReaderOpen, setPdfReaderOpen] = useState(false);
-  const [videoFallbackTried, setVideoFallbackTried] = useState(false);
-  const [videoFailed, setVideoFailed] = useState(false);
 
   useEffect(() => {
     let revokedUrl: string | null = null;
@@ -60,34 +53,15 @@ export const PostMediaBlock: React.FC<PostMediaBlockProps> = ({
       } else if (post.mediaUrl) {
         setResolvedUrl(post.mediaUrl);
       }
-    } else if (post.hasLocalBlob && post.mediaType === 'video') {
-      setVideoFallbackTried(false);
-      setVideoFailed(false);
-      void loadLocalMediaUrl(post.id, post.mediaName).then((url) => {
-        if (!active) {
-          if (url) URL.revokeObjectURL(url);
-          return;
-        }
-        if (url) {
-          revokedUrl = url;
-          setResolvedUrl(url);
-        } else if (post.mediaUrl) {
-          setResolvedUrl(post.mediaUrl);
-        }
-      });
-    } else if (post.mediaUrl) {
-      setVideoFallbackTried(false);
-      setVideoFailed(false);
+    } else if (post.mediaType !== 'video') {
       setResolvedUrl(post.mediaUrl);
-    } else {
-      setResolvedUrl(undefined);
     }
 
     return () => {
       active = false;
       if (revokedUrl) URL.revokeObjectURL(revokedUrl);
     };
-  }, [post.id, post.mediaUrl, post.hasLocalBlob, post.mediaType, post.mediaName]);
+  }, [post.id, post.mediaUrl, post.hasLocalBlob, post.mediaType]);
 
   if (!post.mediaType) return null;
 
@@ -246,111 +220,30 @@ export const PostMediaBlock: React.FC<PostMediaBlockProps> = ({
   }
 
   if (post.mediaType === 'video') {
-    const handleVideoError = () => {
-      if (!videoFallbackTried && post.hasLocalBlob) {
-        setVideoFallbackTried(true);
-        void loadLocalMediaDataUrl(post.id, post.mediaName).then((dataUrl) => {
-          if (dataUrl) {
-            setResolvedUrl(dataUrl);
-          } else {
-            setVideoFailed(true);
-          }
-        });
-        return;
-      }
-      setVideoFailed(true);
-    };
-
-    const handleDownloadVideo = async () => {
-      const fileName = post.mediaName || 'video.mp4';
-      const blob = post.hasLocalBlob
-        ? await loadLocalMediaBlob(post.id, post.mediaName)
-        : null;
-      if (blob) {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fileName;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-        return;
-      }
-      if (resolvedUrl) {
-        const a = document.createElement('a');
-        a.href = resolvedUrl;
-        a.download = fileName;
-        a.click();
-      }
-    };
+    const chunkPath =
+      post.privacy === 'only_me' && post.authorId
+        ? ['users', post.authorId, 'private_posts', post.id, 'media_chunks']
+        : ['posts', post.id, 'media_chunks'];
 
     return (
       <div
         onClick={(e) => e.stopPropagation()}
         className={`relative rounded-xl overflow-hidden border ${borderClass}`}
       >
-        {resolvedUrl && !videoFailed ? (
-          <video
-            key={resolvedUrl}
-            src={resolvedUrl}
-            poster={post.mediaPosterUrl}
-            controls={!compact}
-            muted={compact}
-            playsInline
-            preload="metadata"
-            onError={handleVideoError}
-            className={`w-full bg-black object-contain ${
-              compact ? 'max-h-24 pointer-events-none' : 'max-h-[420px]'
-            }`}
-          />
-        ) : videoFailed && !compact ? (
-          <div className="flex flex-col items-center justify-center gap-2.5 py-6 px-4 text-center bg-slate-950/90 text-slate-200">
-            <Film className="w-7 h-7 text-cyan-300" />
-            <p className="text-xs font-bold">
-              {post.mediaName || 'مقطع الفيديو محفوظ بأمان'}
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setVideoFailed(false);
-                  setVideoFallbackTried(false);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-cyan-500/25 hover:bg-cyan-500/40 border border-cyan-400/50 text-cyan-100 text-xs font-bold cursor-pointer"
-              >
-                إعادة التشغيل
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDownloadVideo()}
-                className="px-3 py-1.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-100 text-xs font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>تنزيل الفيديو</span>
-              </button>
-            </div>
-          </div>
-        ) : post.mediaPosterUrl ? (
-          <div className="relative">
-            <img
-              src={post.mediaPosterUrl}
-              alt={post.mediaName || 'معاينة الفيديو'}
-              className={`w-full object-cover opacity-80 ${
-                compact ? 'max-h-24' : 'max-h-72'
-              }`}
-            />
-            <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/60 text-white p-3 text-center">
-              <Film className="w-7 h-7 text-cyan-300 mb-1" />
-              <span className="text-xs font-bold">
-                فيديو محفوظ على جهاز الناشر
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center justify-center gap-2 py-6 text-slate-300 text-xs">
-            <ImageIcon className="w-4 h-4 text-cyan-300" />
-            <span>{post.mediaName || 'مقطع فيديو مرفق'}</span>
-          </div>
-        )}
+        <UniversalVideoPlayer
+          cacheKey={post.id}
+          chunkCollectionPath={chunkPath}
+          chunkCount={post.mediaChunkCount}
+          srcUrl={post.mediaUrl}
+          posterUrl={post.mediaPosterUrl}
+          fileName={post.mediaName}
+          mimeType={post.mediaMimeType}
+          sizeBytes={post.mediaSizeBytes}
+          canRepair={Boolean(auth.currentUser?.uid && post.authorId && auth.currentUser.uid === post.authorId)}
+          postPrivacy={post.privacy}
+          postAuthorId={post.authorId}
+          compact={compact}
+        />
       </div>
     );
   }

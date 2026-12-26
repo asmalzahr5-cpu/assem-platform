@@ -30,6 +30,7 @@ import {
   Maximize2,
   Box,
   Compass,
+  Sparkles,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
@@ -78,6 +79,23 @@ import {
   mergeAndPersistKnownUsers,
   syncRequestsFromChatThreads,
 } from './utils/presenceAndRequests';
+import {
+  MAX_CLOUD_VIDEO_BYTES,
+  uploadVideoToCloudChunks,
+} from './utils/cloudVideoSync';
+import {
+  addCloudComment,
+  markAllCloudNotificationsRead,
+  markCloudNotificationRead,
+  parseReactionType,
+  subscribeToUserNotifications,
+  togglePostReactionCloud,
+} from './utils/socialRealtime';
+import {
+  extractHashtags,
+  extractMentions,
+  notifyMentionedUsers,
+} from './utils/superFeaturesCloud';
 import { PUBLISHED_FANTASY_NOVELS } from './data/publishedFantasyNovels';
 import {
   ALL_ORIGINAL_NOVELS,
@@ -101,7 +119,9 @@ import type {
   PanelId,
   PanelRect,
   PostComment,
+  PostPollOption,
   PostPrivacy,
+  PostReactionType,
   RegisteredUser,
   SavedAccountProfile,
   SocialPost,
@@ -126,6 +146,14 @@ import { FileReaderModal } from './components/panels/FileReaderModal';
 import { CreativeStudioPanel } from './components/panels/CreativeStudioPanel';
 import { DelightStudioPanel } from './components/panels/DelightStudioPanel';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { OnboardingTourModal } from './components/OnboardingTourModal';
+import { MegaHubPanel, type MegaHubTabId } from './components/panels/MegaHubPanel';
+import {
+  applyMegaThemePreset,
+  loadMegaState,
+  resetOnboardingTour,
+  shouldAutoShowOnboarding,
+} from './utils/megaFeaturesStore';
 import { AssemBrowserPanel } from './components/panels/AssemBrowserPanel';
 import { VidMateHub } from './components/panels/VidMateHub';
 import {
@@ -305,6 +333,9 @@ export default function App() {
   const [postLikesByMe, setPostLikesByMe] = useState<Record<string, boolean>>(
     initialOfflineCache.postLikesByMe
   );
+  const [postReactionsByMe, setPostReactionsByMe] = useState<
+    Record<string, PostReactionType | null>
+  >({});
   const [postCommentsMap, setPostCommentsMap] = useState<
     Record<string, PostComment[]>
   >(initialOfflineCache.postCommentsMap);
@@ -537,9 +568,33 @@ export default function App() {
 
   // Flying Panel State
   const [expandedPanel, setExpandedPanel] = useState<PanelId | null>(null);
+  const [megaHubInitialTab, setMegaHubInitialTab] = useState<MegaHubTabId>('watch');
+  const [onboardingTourOpen, setOnboardingTourOpen] = useState(false);
   const [libraryDefaultTab, setLibraryDefaultTab] = useState<'my-library' | 'connected'>('my-library');
   const [originRect, setOriginRect] = useState<PanelRect | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      applyMegaThemePreset(loadMegaState().settings.themePresetId);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authUser || isAppLocked) return;
+    if (shouldAutoShowOnboarding(authUser.uid)) {
+      const t = window.setTimeout(() => setOnboardingTourOpen(true), 650);
+      return () => window.clearTimeout(t);
+    }
+  }, [authUser, isAppLocked]);
+
+  const handleReplayOnboarding = useCallback(() => {
+    resetOnboardingTour(authUser?.uid);
+    setExpandedPanel(null);
+    setOnboardingTourOpen(true);
+  }, [authUser?.uid]);
 
   // Account Switch Confirmation & Translucent Centered Spinner State
   const [pendingSwitchAccount, setPendingSwitchAccount] =
@@ -1274,6 +1329,40 @@ export default function App() {
             editedAt:
               typeof data.editedAt === 'number' ? data.editedAt : undefined,
             sharesCount: Number(data.sharesCount ?? 0),
+            commentsCount:
+              typeof data.commentsCount === 'number' && data.commentsCount >= 0
+                ? data.commentsCount
+                : undefined,
+            reactionsSummary:
+              data.reactionsSummary && typeof data.reactionsSummary === 'object'
+                ? (data.reactionsSummary as Partial<Record<PostReactionType, number>>)
+                : undefined,
+            lastReactionBy:
+              typeof data.lastReactionBy === 'string' ? data.lastReactionBy : undefined,
+            lastReactionEmoji:
+              typeof data.lastReactionEmoji === 'string' ? data.lastReactionEmoji : undefined,
+            lastCommentAuthor:
+              typeof data.lastCommentAuthor === 'string' ? data.lastCommentAuthor : undefined,
+            lastCommentText:
+              typeof data.lastCommentText === 'string' ? data.lastCommentText : undefined,
+            lastCommentAt:
+              typeof data.lastCommentAt === 'number' ? data.lastCommentAt : undefined,
+            pollOptions: Array.isArray(data.pollOptions)
+              ? (data.pollOptions as PostPollOption[])
+              : undefined,
+            pollTotalVotes:
+              typeof data.pollTotalVotes === 'number' ? data.pollTotalVotes : undefined,
+            pollVoters:
+              data.pollVoters && typeof data.pollVoters === 'object'
+                ? (data.pollVoters as Record<string, string>)
+                : undefined,
+            isPinned: Boolean(data.isPinned),
+            hashtags: Array.isArray(data.hashtags)
+              ? data.hashtags.filter((x): x is string => typeof x === 'string')
+              : undefined,
+            mentions: Array.isArray(data.mentions)
+              ? data.mentions.filter((x): x is string => typeof x === 'string')
+              : undefined,
             mediaType:
               data.mediaType === 'image' || data.mediaType === 'video' || data.mediaType === 'pdf'
                 ? data.mediaType
@@ -1286,6 +1375,12 @@ export default function App() {
                 : undefined,
             mediaName:
               typeof data.mediaName === 'string' ? data.mediaName : undefined,
+            mediaMimeType:
+              typeof data.mediaMimeType === 'string' ? data.mediaMimeType : undefined,
+            mediaChunkCount:
+              typeof data.mediaChunkCount === 'number' ? data.mediaChunkCount : undefined,
+            mediaSizeBytes:
+              typeof data.mediaSizeBytes === 'number' ? data.mediaSizeBytes : undefined,
             hasLocalBlob: Boolean(data.hasLocalBlob),
             views: 1,
             likes: Number(data.likesCount ?? 0),
@@ -1341,6 +1436,12 @@ export default function App() {
                 : undefined,
             mediaName:
               typeof data.mediaName === 'string' ? data.mediaName : undefined,
+            mediaMimeType:
+              typeof data.mediaMimeType === 'string' ? data.mediaMimeType : undefined,
+            mediaChunkCount:
+              typeof data.mediaChunkCount === 'number' ? data.mediaChunkCount : undefined,
+            mediaSizeBytes:
+              typeof data.mediaSizeBytes === 'number' ? data.mediaSizeBytes : undefined,
             hasLocalBlob: Boolean(data.hasLocalBlob),
             views: 1,
             likes: Number(data.likesCount ?? 0),
@@ -1534,12 +1635,16 @@ export default function App() {
     postIds.forEach((pid) => fetchedPostMetaRef.current.add(pid));
     const sessionToken = `${activeAuthUid}:${accountEpoch}:${activeSlotId}`;
 
-    // Load which posts the current user has liked
+    // Load which posts the current user has liked + which reaction emoji they chose
     void Promise.all(
       postIds.map(async (pid) => {
         try {
           const snap = await getDoc(doc(db, 'posts', pid, 'likes', activeAuthUid));
-          return [pid, snap.exists()] as const;
+          const exists = snap.exists();
+          const reaction: PostReactionType | null = exists
+            ? parseReactionType(snap.data()?.reaction)
+            : null;
+          return [pid, exists, reaction] as const;
         } catch {
           return null;
         }
@@ -1552,6 +1657,13 @@ export default function App() {
           if (entry) next[entry[0]] = entry[1];
         });
         saveOfflineSlotCache(activeSlotId, { postLikesByMe: next });
+        return next;
+      });
+      setPostReactionsByMe((prev) => {
+        const next = { ...prev };
+        pairs.forEach((entry) => {
+          if (entry) next[entry[0]] = entry[2];
+        });
         return next;
       });
     });
@@ -1596,6 +1708,36 @@ export default function App() {
       });
     });
   }, [activeAuthUid, accountEpoch, activeSlotId, topCloudPostIdsKey]);
+
+  // 6b-real. Real-time Cloud Notifications Listener (likes, reactions, comments, replies arrive immediately!)
+  useEffect(() => {
+    if (!activeAuthUid) return;
+    const unsub = subscribeToUserNotifications(
+      activeAuthUid,
+      (cloudItems, newlyAddedUnread) => {
+        setNotifications((prev) => {
+          const cloudIds = new Set(cloudItems.map((c) => c.id));
+          const localOnly = prev.filter(
+            (n) => !n.id.startsWith('n_') && !cloudIds.has(n.id)
+          );
+          return [...cloudItems, ...localOnly].slice(0, 80);
+        });
+        if (newlyAddedUnread.length > 0) {
+          const latest = newlyAddedUnread[0];
+          showToast(latest.title);
+          if (latestSettingsRef.current.soundAlerts) {
+            playNotificationSound(
+              latestSettingsRef.current.communitySound,
+              latestSettingsRef.current.alertVolume
+            );
+          }
+        }
+      },
+      () => {}
+    );
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeAuthUid, accountEpoch]);
 
   // 6c. Real-time Favorites Sync (/users/{uid}/favorite_posts & favorite_novels)
   useEffect(() => {
@@ -1714,6 +1856,10 @@ export default function App() {
       ...p,
       likedByMe:
         p.id in postLikesByMe ? Boolean(postLikesByMe[p.id]) : p.likedByMe,
+      myReaction:
+        p.id in postReactionsByMe
+          ? postReactionsByMe[p.id]
+          : p.myReaction ?? (p.likedByMe ? 'like' : null),
       comments: postCommentsMap[p.id] ?? p.comments,
     }));
   }, [
@@ -1721,6 +1867,7 @@ export default function App() {
     cloudPosts,
     posts,
     postLikesByMe,
+    postReactionsByMe,
     postCommentsMap,
     authUser,
     isPostOwner,
@@ -2808,7 +2955,8 @@ export default function App() {
     content: string,
     category = 'عام',
     mediaFile?: File | null,
-    privacy: PostPrivacy = 'public'
+    privacy: PostPrivacy = 'public',
+    pollOptionLabels?: string[]
   ) => {
     const now = new Date();
     const dateStr = now.toLocaleDateString('en-GB');
@@ -2834,6 +2982,16 @@ export default function App() {
       content.trim().slice(0, 1950) ||
       (preparedMedia ? `مشاركة: ${preparedMedia.mediaName || 'ملف وسائط'}` : 'منشور جديد');
     const safeCategory = category.trim().slice(0, 50) || 'عام';
+    const parsedHashtags = extractHashtags(safeContent);
+    const parsedMentions = extractMentions(safeContent);
+    const builtPollOptions: PostPollOption[] | undefined =
+      pollOptionLabels && pollOptionLabels.length >= 2
+        ? pollOptionLabels.slice(0, 6).map((label, idx) => ({
+            id: `opt_${idx + 1}`,
+            label: label.trim().slice(0, 100),
+            votes: 0,
+          }))
+        : undefined;
     const syncPayload: Record<string, unknown> = {
       authorId: auth.currentUser?.uid || authUser?.uid || `offline_${activeSlotId}`,
       authorName: safeAuthorName,
@@ -2843,22 +3001,80 @@ export default function App() {
       privacy,
       likesCount: 0,
       sharesCount: 0,
+      hashtags: parsedHashtags,
+      mentions: parsedMentions,
       updatedAt: serverTimestamp(),
     };
+    if (builtPollOptions) {
+      syncPayload.pollOptions = builtPollOptions;
+      syncPayload.pollTotalVotes = 0;
+      syncPayload.pollVoters = {};
+    }
     if (settings.photoUrl && settings.photoUrl.length <= 115000) {
       syncPayload.authorPhoto = settings.photoUrl;
     }
+    let uploadedVideoMeta:
+      | {
+          mediaChunkCount: number;
+          mediaMimeType: string;
+          mediaSizeBytes: number;
+          mediaPosterUrl?: string;
+          inlineMediaUrl?: string;
+        }
+      | undefined;
+
+    if (
+      preparedMedia?.mediaType === 'video' &&
+      mediaFile &&
+      auth.currentUser &&
+      navigator.onLine
+    ) {
+      if (mediaFile.size > MAX_CLOUD_VIDEO_BYTES) {
+        showToast('حجم الفيديو يتجاوز 40 ميجابايت — لم يُنشر للعامة حتى لا يظهر فارغاً. يرجى تقصيره أو ضغطه أولاً');
+        return;
+      }
+      try {
+        let lastMilestone = 0;
+        showToast('جاري رفع الفيديو للسحابة ليشتغل بسلاسة عند جميع المستخدمين…');
+        const chunkPath =
+          privacy === 'only_me'
+            ? ['users', auth.currentUser.uid, 'private_posts', postId, 'media_chunks']
+            : ['posts', postId, 'media_chunks'];
+        uploadedVideoMeta = await uploadVideoToCloudChunks({
+          cacheKey: postId,
+          collectionSegments: chunkPath,
+          authorId: auth.currentUser.uid,
+          file: mediaFile,
+          fileName: preparedMedia.mediaName,
+          posterUrl: preparedMedia.mediaPosterUrl,
+          onProgress: (p) => {
+            if (p >= lastMilestone + 25 && p < 100) {
+              lastMilestone = Math.floor(p / 25) * 25;
+              showToast(`جاري رفع الفيديو… ${lastMilestone}%`);
+            }
+          },
+        });
+      } catch {
+        showToast('تعذر رفع الفيديو للسحابة — تم حفظه محلياً بأمان ولن يُنشر للعامة حتى تكتمل المزامنة');
+        return;
+      }
+    }
+
     if (preparedMedia) {
       syncPayload.mediaType = preparedMedia.mediaType;
       syncPayload.mediaName = preparedMedia.mediaName;
-      if (preparedMedia.mediaUrl && preparedMedia.mediaUrl.length <= 640000) {
-        syncPayload.mediaUrl = preparedMedia.mediaUrl;
+      const effectiveUrl = uploadedVideoMeta?.inlineMediaUrl ?? preparedMedia.mediaUrl;
+      if (effectiveUrl && effectiveUrl.length <= 640000) {
+        syncPayload.mediaUrl = effectiveUrl;
       }
-      if (
-        preparedMedia.mediaPosterUrl &&
-        preparedMedia.mediaPosterUrl.length <= 135000
-      ) {
-        syncPayload.mediaPosterUrl = preparedMedia.mediaPosterUrl;
+      const effectivePoster = uploadedVideoMeta?.mediaPosterUrl ?? preparedMedia.mediaPosterUrl;
+      if (effectivePoster && effectivePoster.length <= 135000) {
+        syncPayload.mediaPosterUrl = effectivePoster;
+      }
+      if (uploadedVideoMeta) {
+        syncPayload.mediaChunkCount = uploadedVideoMeta.mediaChunkCount;
+        syncPayload.mediaMimeType = uploadedVideoMeta.mediaMimeType;
+        syncPayload.mediaSizeBytes = uploadedVideoMeta.mediaSizeBytes;
       }
       if (preparedMedia.hasLocalBlob) {
         syncPayload.hasLocalBlob = true;
@@ -2875,9 +3091,22 @@ export default function App() {
           ...syncPayload,
           createdAt: serverTimestamp(),
         });
+        if (privacy !== 'only_me' && auth.currentUser && parsedMentions.length > 0) {
+          void notifyMentionedUsers({
+            text: safeContent,
+            senderId: auth.currentUser.uid,
+            senderName: safeAuthorName,
+            senderPhoto: settings.photoUrl,
+            registeredUsers,
+            postId,
+            contextLabel: 'منشور جديد',
+          });
+        }
         showToast(
           privacy === 'only_me'
             ? 'تم نشر المنشور في مساحتك الخاصة (أنا فقط)'
+            : builtPollOptions
+            ? 'تم نشر استطلاع الرأي المباشر لجميع الأعضاء!'
             : preparedMedia
             ? preparedMedia.mediaType === 'pdf'
               ? 'تم نشر المنشور وكتاب PDF بنجاح'
@@ -2904,8 +3133,11 @@ export default function App() {
       sharesCount: 0,
       mediaType: preparedMedia?.mediaType,
       mediaUrl: preparedMedia?.mediaUrl ?? preparedMedia?.localPreviewUrl,
-      mediaPosterUrl: preparedMedia?.mediaPosterUrl,
+      mediaPosterUrl: uploadedVideoMeta?.mediaPosterUrl ?? preparedMedia?.mediaPosterUrl,
       mediaName: preparedMedia?.mediaName,
+      mediaMimeType: uploadedVideoMeta?.mediaMimeType,
+      mediaChunkCount: uploadedVideoMeta?.mediaChunkCount,
+      mediaSizeBytes: uploadedVideoMeta?.mediaSizeBytes,
       hasLocalBlob: preparedMedia?.hasLocalBlob,
       views: 1,
       likes: 0,
@@ -2928,38 +3160,55 @@ export default function App() {
     showToast('تم حفظ منشورك بأمان بدون نت وسيتم نشره تلقائياً عند توفر الاتصال');
   };
 
-  const handleToggleLike = async (postId: string) => {
+  const handleReactPost = async (postId: string, chosenReaction: PostReactionType) => {
     const target = displayedPosts.find((p) => p.id === postId);
-    const currentlyLiked = Boolean(target?.likedByMe);
-    const nextLiked = !currentlyLiked;
-    const delta = nextLiked ? 1 : -1;
+    const prevReaction: PostReactionType | null = target?.myReaction
+      ? target.myReaction
+      : target?.likedByMe
+      ? 'like'
+      : null;
+    const nextReaction: PostReactionType | null =
+      prevReaction === chosenReaction ? null : chosenReaction;
+    const nextLiked = nextReaction !== null;
+    const delta =
+      !prevReaction && nextReaction ? 1 : prevReaction && !nextReaction ? -1 : 0;
 
     setPostLikesByMe((prev) => {
       const next = { ...prev, [postId]: nextLiked };
       saveOfflineSlotCache(activeSlotId, { postLikesByMe: next });
       return next;
     });
-    setCloudPosts((prev) =>
-      prev.map((p) =>
-        p.id === postId
-          ? { ...p, likedByMe: nextLiked, likes: Math.max(0, p.likes + delta) }
-          : p
-      )
-    );
-    setCloudPrivatePosts((prev) =>
-      prev.map((p) =>
-        p.id === postId
-          ? { ...p, likedByMe: nextLiked, likes: Math.max(0, p.likes + delta) }
-          : p
-      )
-    );
-    setPosts((prev) =>
-      prev.map((p) =>
-        p.id === postId
-          ? { ...p, likedByMe: nextLiked, likes: Math.max(0, p.likes + delta) }
-          : p
-      )
-    );
+    setPostReactionsByMe((prev) => ({ ...prev, [postId]: nextReaction }));
+
+    const patchSummary = (
+      base?: Partial<Record<PostReactionType, number>>
+    ): Partial<Record<PostReactionType, number>> => {
+      const copy: Partial<Record<PostReactionType, number>> = { ...(base ?? {}) };
+      if (prevReaction) {
+        const val = Math.max(0, Number(copy[prevReaction] ?? 0) - 1);
+        if (val > 0) copy[prevReaction] = val;
+        else delete copy[prevReaction];
+      }
+      if (nextReaction) {
+        copy[nextReaction] = Number(copy[nextReaction] ?? 0) + 1;
+      }
+      return copy;
+    };
+
+    const applyPostPatch = (p: SocialPost): SocialPost =>
+      p.id === postId
+        ? {
+            ...p,
+            likedByMe: nextLiked,
+            myReaction: nextReaction,
+            likes: Math.max(0, p.likes + delta),
+            reactionsSummary: patchSummary(p.reactionsSummary),
+          }
+        : p;
+
+    setCloudPosts((prev) => prev.map(applyPostPatch));
+    setCloudPrivatePosts((prev) => prev.map(applyPostPatch));
+    setPosts((prev) => prev.map(applyPostPatch));
 
     const fbUser = auth.currentUser;
     const isCloudPost = cloudPosts.some((p) => p.id === postId);
@@ -2974,63 +3223,94 @@ export default function App() {
       }
     } else if (fbUser && isCloudPost) {
       try {
-        const batch = writeBatch(db);
-        const likeRef = doc(db, 'posts', postId, 'likes', fbUser.uid);
-        const postRef = doc(db, 'posts', postId);
-        if (nextLiked) {
-          batch.set(likeRef, {
-            uid: fbUser.uid,
-            likedAt: serverTimestamp(),
-          });
-        } else {
-          batch.delete(likeRef);
-        }
-        batch.update(postRef, { likesCount: increment(delta) });
-        await batch.commit();
+        await togglePostReactionCloud({
+          postId,
+          userId: fbUser.uid,
+          userName: settings.userName || 'عضو عاصم',
+          userPhoto: settings.photoUrl,
+          prevReaction,
+          nextReaction,
+          postAuthorId: target?.authorId,
+          postContentPreview: target?.content,
+          currentSummary: target?.reactionsSummary,
+        });
       } catch {
-        // Revert optimistic update if Firestore rejects
         setPostLikesByMe((prev) => {
-          const next = { ...prev, [postId]: currentlyLiked };
+          const next = { ...prev, [postId]: prevReaction !== null };
           saveOfflineSlotCache(activeSlotId, { postLikesByMe: next });
           return next;
         });
+        setPostReactionsByMe((prev) => ({ ...prev, [postId]: prevReaction }));
         setCloudPosts((prev) =>
           prev.map((p) =>
             p.id === postId
               ? {
                   ...p,
-                  likedByMe: currentlyLiked,
+                  likedByMe: prevReaction !== null,
+                  myReaction: prevReaction,
                   likes: Math.max(0, p.likes - delta),
+                  reactionsSummary: target?.reactionsSummary,
                 }
               : p
           )
         );
-        showToast('تعذر حفظ الإعجاب الآن — تأكد من الاتصال بالإنترنت');
+        showToast('تعذر حفظ التفاعل الآن — تأكد من الاتصال بالإنترنت');
       }
     }
   };
 
+  const handleToggleLike = async (postId: string) => {
+    const target = displayedPosts.find((p) => p.id === postId);
+    const current: PostReactionType = target?.myReaction ?? 'like';
+    await handleReactPost(postId, current);
+  };
+
+  const handleCommentsSynced = useCallback(
+    (postId: string, syncedComments: PostComment[]) => {
+      setPostCommentsMap((prev) => {
+        const next = { ...prev, [postId]: syncedComments };
+        saveOfflineSlotCache(activeSlotId, { postCommentsMap: next });
+        return next;
+      });
+    },
+    [activeSlotId]
+  );
+
   const handleAddComment = async (postId: string, text: string) => {
     const clean = text.trim();
     if (!clean) return;
+    const target = displayedPosts.find((p) => p.id === postId);
     const commentId = `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const newComment: PostComment = {
       id: commentId,
+      authorId: auth.currentUser?.uid,
       author: settings.userName || 'عضو',
+      authorPhoto: settings.photoUrl,
       verified: true,
       timeLabel: 'الآن',
       text: clean,
+      likesCount: 0,
+      likedByIds: [],
+      createdAtMs: Date.now(),
     };
 
     setPostCommentsMap((prev) => {
-      const existing = prev[postId] ?? displayedPosts.find((p) => p.id === postId)?.comments ?? [];
+      const existing = prev[postId] ?? target?.comments ?? [];
       const next = { ...prev, [postId]: [...existing, newComment] };
       saveOfflineSlotCache(activeSlotId, { postCommentsMap: next });
       return next;
     });
     setPosts((prev) =>
       prev.map((p) =>
-        p.id === postId ? { ...p, comments: [...p.comments, newComment] } : p
+        p.id === postId
+          ? {
+              ...p,
+              comments: [...p.comments, newComment],
+              commentsCount: Math.max(p.commentsCount ?? 0, p.comments.length) + 1,
+              lastCommentAuthor: newComment.author,
+              lastCommentText: clean.slice(0, 220),
+            }
+          : p
       )
     );
 
@@ -3038,15 +3318,18 @@ export default function App() {
     const isCloudPost = cloudPosts.some((p) => p.id === postId);
     if (fbUser && isCloudPost) {
       try {
-        await setDoc(doc(db, 'posts', postId, 'comments', commentId), {
+        await addCloudComment({
+          postId,
+          commentId,
           authorId: fbUser.uid,
           authorName: settings.userName.trim().slice(0, 80) || 'عضو عاصم',
-          verified: true,
+          authorPhoto: settings.photoUrl,
           text: clean.slice(0, 1000),
-          createdAt: serverTimestamp(),
+          postAuthorId: target?.authorId,
+          postContentPreview: target?.content,
         });
       } catch {
-        // Kept locally & queued offline persistence
+        showToast('تعذر إرسال التعليق للسحابة — تحقق من اتصال الإنترنت');
       }
     }
 
@@ -3139,9 +3422,24 @@ export default function App() {
   };
 
   const handleToggleNotificationRead = (notifId: string) => {
+    const target = notifications.find((n) => n.id === notifId);
+    const nextRead = !(target?.read ?? false);
     setNotifications((prev) =>
-      prev.map((n) => (n.id === notifId ? { ...n, read: !n.read } : n))
+      prev.map((n) => (n.id === notifId ? { ...n, read: nextRead } : n))
     );
+    if (auth.currentUser && notifId.startsWith('n_')) {
+      void markCloudNotificationRead(auth.currentUser.uid, notifId, nextRead);
+    }
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    const unreadCloudIds = notifications
+      .filter((n) => !n.read && n.id.startsWith('n_'))
+      .map((n) => n.id);
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (auth.currentUser && unreadCloudIds.length > 0) {
+      void markAllCloudNotificationsRead(auth.currentUser.uid, unreadCloudIds);
+    }
   };
 
   const handleAttachCreativeToPost = (file: File, caption: string) => {
@@ -3698,6 +3996,11 @@ export default function App() {
       accent: 'cyan',
       icon: <Mail className="w-5 h-5 text-cyan-300" />,
     },
+    mega_hub: {
+      title: 'مركز الميزات الضخمة والإعدادات المفصلة',
+      accent: 'gold',
+      icon: <Sparkles className="w-5 h-5 text-amber-300" />,
+    },
   };
 
   // Bottom 7 Hexagonal Dock Items Matching Reference Image Left-to-Right Order
@@ -3947,11 +4250,7 @@ export default function App() {
               onDeletePost={handleDeletePost}
               onUploadFile={(f) => void handleUploadMediaFile(f)}
               onDeleteFile={handleDeleteFile}
-              onMarkAllRead={() =>
-                setNotifications((prev) =>
-                  prev.map((n) => ({ ...n, read: true }))
-                )
-              }
+              onMarkAllRead={handleMarkAllNotificationsRead}
               onToggleNotificationRead={handleToggleNotificationRead}
               onReplyMessage={(msgId, text) => {
                 setMessages((prev) =>
@@ -4050,11 +4349,7 @@ export default function App() {
               onDeletePost={handleDeletePost}
               onUploadFile={(f) => void handleUploadMediaFile(f)}
               onDeleteFile={handleDeleteFile}
-              onMarkAllRead={() =>
-                setNotifications((prev) =>
-                  prev.map((n) => ({ ...n, read: true }))
-                )
-              }
+              onMarkAllRead={handleMarkAllNotificationsRead}
               onToggleNotificationRead={handleToggleNotificationRead}
               onReplyMessage={(msgId, text) => {
                 setMessages((prev) =>
@@ -4319,6 +4614,20 @@ export default function App() {
                         {unreadDirectCount}
                       </span>
                     )}
+                  </button>
+
+                  {/* Mega Features Hub Quick Launch */}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      setMegaHubInitialTab('watch');
+                      openFlyingPanel('mega_hub', e.currentTarget);
+                    }}
+                    aria-label="مركز الميزات الضخمة"
+                    title="مركز الميزات الضخمة (غرف القراءة، المجموعات، الريلز، التأليف، الصوتيات، الثيمات...)"
+                    className="btn-3d-gold relative w-10 h-10 rounded-full bg-gradient-to-br from-amber-400/25 via-cyan-500/25 to-fuchsia-500/25 border-2 border-amber-300/85 hover:border-cyan-300 flex items-center justify-center text-amber-200 hover:text-white cursor-pointer transition-transform hover:scale-105"
+                  >
+                    <Sparkles className="w-4 h-4" />
                   </button>
                 </div>
 
@@ -4616,9 +4925,13 @@ export default function App() {
                             onToggleLike={(postId) =>
                               void handleToggleLike(postId)
                             }
+                            onReactPost={(postId, reaction) =>
+                              void handleReactPost(postId, reaction)
+                            }
                             onAddComment={(postId, txt) =>
                               void handleAddComment(postId, txt)
                             }
+                            onCommentsSynced={handleCommentsSynced}
                             onDeletePost={handleDeletePost}
                             onExpand={() =>
                               openFlyingPanel('social', socialRef.current)
@@ -4853,10 +5166,18 @@ export default function App() {
             }}
             onDownloadNovel={handleDownloadNovel}
             onAddPost={handleAddPost}
+            onOpenMegaHubTab={(tab) => {
+              setMegaHubInitialTab(tab);
+              setExpandedPanel('mega_hub');
+            }}
             onEditPost={handleEditPost}
             onSharePost={(post) => void handleSharePost(post)}
             onToggleLike={(postId) => void handleToggleLike(postId)}
+            onReactPost={(postId, reaction) =>
+              void handleReactPost(postId, reaction)
+            }
             onAddComment={(postId, txt) => void handleAddComment(postId, txt)}
+            onCommentsSynced={handleCommentsSynced}
             onDeletePost={handleDeletePost}
             onExpand={() => {}}
           />
@@ -5008,6 +5329,22 @@ export default function App() {
           />
         )}
 
+        {expandedPanel === 'mega_hub' && (
+          <MegaHubPanel
+            currentUid={authUser?.uid ?? ''}
+            userName={settings.userName || authUser?.displayName || 'عضو المنصة'}
+            photoUrl={settings.photoUrl}
+            novels={allReadableNovels}
+            posts={displayedPosts}
+            registeredUsers={registeredUsers}
+            initialTab={megaHubInitialTab}
+            onAddPost={handleAddPost}
+            onPublishNovel={handlePublishNovel}
+            onReplayOnboarding={handleReplayOnboarding}
+            onToast={showToast}
+          />
+        )}
+
         {expandedPanel === 'settings' && (
           <SettingsPanel
             settings={settings}
@@ -5022,6 +5359,11 @@ export default function App() {
             onLogout={handleLogout}
             onToast={showToast}
             onLockAppNow={handleLockAppNow}
+            onOpenMegaHub={() => {
+              setMegaHubInitialTab('settings');
+              setExpandedPanel('mega_hub');
+            }}
+            onReplayOnboarding={handleReplayOnboarding}
           />
         )}
 
@@ -5038,6 +5380,7 @@ export default function App() {
             'videos',
             'vidmate',
             'chat',
+            'mega_hub',
             'settings',
           ].includes(expandedPanel) && (
             <DockWorkspaceModal
@@ -5053,11 +5396,7 @@ export default function App() {
               onOpenPdfPicker={() => setPdfPickerOpen(true)}
               onOpenFile={(f) => setOpenedFile(f)}
               onDeleteFile={handleDeleteFile}
-              onMarkAllRead={() =>
-                setNotifications((prev) =>
-                  prev.map((n) => ({ ...n, read: true }))
-                )
-              }
+              onMarkAllRead={handleMarkAllNotificationsRead}
               onToggleNotificationRead={handleToggleNotificationRead}
               onReplyMessage={(msgId, text) => {
                 setMessages((prev) =>
@@ -5119,6 +5458,19 @@ export default function App() {
           openFlyingPanel('novels');
         }}
         onOpenSettings={() => openFlyingPanel('settings')}
+      />
+
+      {/* Interactive First-Time User Onboarding Tutorial (Skippable & Replayable) */}
+      <OnboardingTourModal
+        isOpen={onboardingTourOpen && Boolean(authUser) && !isAppLocked}
+        userUid={authUser?.uid ?? ''}
+        userName={settings.userName || authUser?.displayName || ''}
+        onClose={() => setOnboardingTourOpen(false)}
+        onJumpToPanel={(pid) => {
+          setMegaHubInitialTab('watch');
+          openFlyingPanel(pid);
+        }}
+        onToast={showToast}
       />
     </div>
   );

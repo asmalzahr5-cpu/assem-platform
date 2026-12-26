@@ -182,6 +182,7 @@ export const DEFAULT_PORTAL_ITEMS: PortalItemDef[] = [
   { id: 'video', defaultLabel: 'اتصال فيديو', defaultSubtitle: 'مكالمات مرئية مباشرة', color: '#c084fc' },
   { id: 'notifications', defaultLabel: 'الإشعارات', defaultSubtitle: 'التنبيهات والتحديثات', color: '#fbbf24' },
   { id: 'messages', defaultLabel: 'البريد', defaultSubtitle: 'الرسائل والوارد', color: '#818cf8' },
+  { id: 'mega_hub', defaultLabel: 'مركز الميزات', defaultSubtitle: '10 أنظمة ضخمة وإعداداتها', color: '#22d3ee' },
   { id: 'settings', defaultLabel: 'الإعدادات', defaultSubtitle: 'تخصيص كامل للمنصة', color: '#94a3b8' },
   { id: 'help', defaultLabel: 'المساعدة', defaultSubtitle: 'الدليل والدعم', color: '#0ea5e9' },
 ];

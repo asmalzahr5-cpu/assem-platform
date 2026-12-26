@@ -23,20 +23,38 @@ import {
   FileText,
   Wand2,
   X,
+  BarChart2,
+  CalendarClock,
+  Flag,
+  Hash,
+  Pin,
 } from 'lucide-react';
 import type {
   CreativeAttachmentPayload,
   Novel,
+  PostComment,
   PostPrivacy,
+  PostReactionType,
   SocialPost,
 } from '../../types';
 import { UserAvatar } from '../Artwork';
 import { PostMediaBlock } from './PostMediaBlock';
+import { PostReactionsBar } from './PostReactionsBar';
+import { PostCommentsThread } from './PostCommentsThread';
+import { PostPollCard } from './SuperSocialTabsC';
 import { WritingSuggestionsModal } from './WritingSuggestionsModal';
 import { FavoritesWorkspace } from './FavoritesWorkspace';
 import { StoriesBar } from './StoriesBar';
 import { QuickWhatsAppModal } from '../QuickWhatsAppModal';
 import { createDoubleActionProps } from '../../utils/doubleTap';
+import { REACTION_BY_TYPE } from '../../utils/socialRealtime';
+import {
+  extractHashtags,
+  loadBlockedUserIds,
+  saveScheduledPost,
+  submitContentReport,
+} from '../../utils/superFeaturesCloud';
+import type { MegaHubTabId } from './MegaHubPanel';
 
 const PRIVACY_META: Record<
   PostPrivacy,
@@ -67,15 +85,19 @@ interface SocialPanelProps {
     content: string,
     category?: string,
     mediaFile?: File | null,
-    privacy?: PostPrivacy
+    privacy?: PostPrivacy,
+    pollOptionLabels?: string[]
   ) => void | Promise<void>;
+  onOpenMegaHubTab?: (tab: MegaHubTabId) => void;
   onEditPost?: (
     postId: string,
     updates: { content: string; category: string; privacy: PostPrivacy }
   ) => void | Promise<void>;
   onSharePost?: (post: SocialPost) => void;
   onToggleLike: (postId: string) => void;
+  onReactPost?: (postId: string, reaction: PostReactionType) => void;
   onAddComment: (postId: string, text: string) => void;
+  onCommentsSynced?: (postId: string, comments: PostComment[]) => void;
   onDeletePost: (postId: string) => void;
   onExpand: () => void;
   expanded?: boolean;
@@ -98,10 +120,13 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   onOpenNovel,
   onDownloadNovel,
   onAddPost,
+  onOpenMegaHubTab,
   onEditPost,
   onSharePost,
   onToggleLike,
+  onReactPost,
   onAddComment,
+  onCommentsSynced,
   onDeletePost,
   onExpand,
   expanded = false,
@@ -110,10 +135,10 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   const [draft, setDraft] = useState('');
   const [category, setCategory] = useState('عام');
   const [privacy, setPrivacy] = useState<PostPrivacy>('public');
-  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [openCommentsFor, setOpenCommentsFor] = useState<string | null>(null);
   const [filterCat, setFilterCat] = useState<string>('الكل');
   const [authorFilter, setAuthorFilter] = useState<string>('الكل');
+  const [feedSort, setFeedSort] = useState<'latest' | 'likes' | 'comments'>('latest');
   const [feedSearch, setFeedSearch] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -127,6 +152,16 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   const [editPrivacy, setEditPrivacy] = useState<PostPrivacy>('public');
   const [savingEdit, setSavingEdit] = useState(false);
   const [waShareText, setWaShareText] = useState<string | null>(null);
+  const [showPollComposer, setShowPollComposer] = useState(false);
+  const [pollOptionsDraft, setPollOptionsDraft] = useState<string[]>(['', '']);
+  const [reportTarget, setReportTarget] = useState<SocialPost | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
+  const blockedIds = useMemo(() => loadBlockedUserIds(), [posts.length]);
+  const showNotice = (msg: string) => {
+    setLocalNotice(msg);
+    window.setTimeout(() => setLocalNotice((c) => (c === msg ? null : c)), 2500);
+  };
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -192,20 +227,31 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           ? `مشاركة فيديو: ${selectedFile.name}`
           : `مشاركة صورة: ${selectedFile.name}`
         : '';
-      await onAddPost(clean || fallbackCaption, category, selectedFile, privacy);
+      const cleanPoll = showPollComposer
+        ? pollOptionsDraft.map((o) => o.trim()).filter(Boolean)
+        : [];
+      await onAddPost(
+        clean || fallbackCaption,
+        category,
+        selectedFile,
+        privacy,
+        cleanPoll.length >= 2 ? cleanPoll : undefined
+      );
       setDraft('');
       setSelectedFile(null);
+      setShowPollComposer(false);
+      setPollOptionsDraft(['', '']);
     } finally {
       setPublishing(false);
     }
   };
 
-  const handleCommentSubmit = (postId: string, e: React.FormEvent) => {
-    e.preventDefault();
-    const txt = (commentDrafts[postId] ?? '').trim();
-    if (!txt) return;
-    onAddComment(postId, txt);
-    setCommentDrafts((prev) => ({ ...prev, [postId]: '' }));
+  const handleReactFallback = (postId: string, reaction: PostReactionType) => {
+    if (onReactPost) {
+      onReactPost(postId, reaction);
+    } else {
+      onToggleLike(postId);
+    }
   };
 
   const startEditingPost = (post: SocialPost) => {
@@ -267,7 +313,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
       <input
         ref={videoInputRef}
         type="file"
-        accept="video/*"
+        accept="video/*,.mp4,.mov,.m4v,.webm,.3gp,.mkv"
         onChange={handlePickFile}
         className="hidden"
       />
@@ -499,19 +545,27 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                       }}
                       className="flex items-center gap-1 hover:text-rose-400 cursor-pointer"
                     >
-                      <Heart
-                        className={`w-3 h-3 ${
-                          featuredPost.likedByMe
-                            ? 'text-rose-500 fill-rose-500'
-                            : 'text-rose-400'
-                        }`}
-                      />
+                      {featuredPost.myReaction ? (
+                        <span className="text-xs leading-none">
+                          {REACTION_BY_TYPE[featuredPost.myReaction].emoji}
+                        </span>
+                      ) : (
+                        <Heart
+                          className={`w-3 h-3 ${
+                            featuredPost.likedByMe
+                              ? 'text-rose-500 fill-rose-500'
+                              : 'text-rose-400'
+                          }`}
+                        />
+                      )}
                       <span className="tabular-nums">{featuredPost.likes}</span>
                     </button>
 
                     <span className="flex items-center gap-1">
                       <MessageCircle className="w-3 h-3 text-sky-300" />
-                      <span>({featuredPost.comments.length})</span>
+                      <span className="tabular-nums">
+                        ({Math.max(featuredPost.commentsCount ?? 0, featuredPost.comments.length)})
+                      </span>
                     </span>
 
                     {onSharePost && (
@@ -553,7 +607,8 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   ];
 
   const qLower = feedSearch.trim().toLowerCase();
-  const visiblePosts = posts.filter((p) => {
+  const filteredPosts = posts.filter((p) => {
+    if (p.authorId && blockedIds.includes(p.authorId)) return false;
     if (filterCat === 'صور وفيديو' && !p.mediaType) return false;
     if (filterCat === 'صور فقط' && p.mediaType !== 'image') return false;
     if (filterCat === 'فيديو فقط' && p.mediaType !== 'video') return false;
@@ -578,6 +633,18 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
       return false;
     }
     return true;
+  });
+
+  const visiblePosts = [...filteredPosts].sort((a, b) => {
+    if (Boolean(a.isPinned) !== Boolean(b.isPinned)) return a.isPinned ? -1 : 1;
+    if (feedSort === 'likes') return b.likes - a.likes;
+    if (feedSort === 'comments') {
+      return (
+        Math.max(b.commentsCount ?? 0, b.comments.length) -
+        Math.max(a.commentsCount ?? 0, a.comments.length)
+      );
+    }
+    return 0;
   });
 
   const favoritesTotal = favoritePosts.length + favoriteNovels.length;
@@ -637,6 +704,43 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           </button>
         )}
       </div>
+
+      {localNotice && (
+        <div className="rounded-xl bg-emerald-500/20 border border-emerald-400/50 px-3 py-2 text-xs font-bold text-emerald-100 text-center">
+          {localNotice}
+        </div>
+      )}
+
+      {/* 12 Massive Features Quick Launcher Bar */}
+      {onOpenMegaHubTab && (
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 cosmic-scroll">
+          {(
+            [
+              ['profile', '👤 الملف الشخصي'],
+              ['cloud_stories', '✨ قصص 24 ساعة'],
+              ['hashtags', '# الوسوم والإشارة'],
+              ['polls', '📊 الاستطلاعات'],
+              ['spaces', '🎙️ غرف الصوت'],
+              ['friends', '🤝 الأصدقاء'],
+              ['analytics', '📈 الإحصائيات'],
+              ['collections', '📁 مجلدات الحفظ'],
+              ['scheduled', '⏰ الجدولة والمسودات'],
+              ['collab', '📖 تأليف تعاوني'],
+              ['leaderboard', '🏆 لوحة الصدارة'],
+              ['moderation', '🛡️ الإشراف'],
+            ] as [MegaHubTabId, string][]
+          ).map(([tabId, label]) => (
+            <button
+              key={tabId}
+              type="button"
+              onClick={() => onOpenMegaHubTab(tabId)}
+              className="shrink-0 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/50 text-[11px] font-bold text-cyan-100 cursor-pointer transition-colors"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {activeSubTab === 'favorites' ? (
         <FavoritesWorkspace
@@ -744,8 +848,41 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/55 text-amber-100 text-xs font-bold cursor-pointer"
                     >
                       <Sparkles className="w-4 h-4 text-amber-300" />
-                      <span>اقتراحات منشورات</span>
+                      <span>اقتراحات</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowPollComposer((v) => !v)}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        showPollComposer
+                          ? 'bg-cyan-500/30 border-cyan-400 text-white'
+                          : 'bg-white/5 border-white/15 text-slate-200 hover:text-cyan-200'
+                      }`}
+                    >
+                      <BarChart2 className="w-4 h-4 text-cyan-300" />
+                      <span>استطلاع</span>
+                    </button>
+                    {currentUid && draft.trim() && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await saveScheduledPost(currentUid, {
+                            id: `sch_${Date.now()}`,
+                            content: draft.trim(),
+                            category,
+                            privacy,
+                            status: 'draft',
+                            scheduledForMs: Date.now() + 3600000,
+                          });
+                          setDraft('');
+                          showNotice('تم حفظ المسودة في قسم الجدولة والمسودات!');
+                        }}
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-500/20 border border-indigo-400/45 text-indigo-100 text-xs font-bold cursor-pointer"
+                      >
+                        <CalendarClock className="w-3.5 h-3.5" />
+                        <span>مسودة</span>
+                      </button>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-1">
                       {['عام', 'مراجعات القراء', 'إعلان المنصة'].map((cat) => (
@@ -805,6 +942,34 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {showPollComposer && (
+                  <div className="rounded-xl bg-slate-900/80 border border-cyan-400/35 p-3 space-y-2">
+                    <p className="text-[11px] font-bold text-cyan-200">خيارات استطلاع الرأي:</p>
+                    {pollOptionsDraft.map((opt, idx) => (
+                      <input
+                        key={idx}
+                        value={opt}
+                        onChange={(e) =>
+                          setPollOptionsDraft((prev) =>
+                            prev.map((v, i) => (i === idx ? e.target.value : v))
+                          )
+                        }
+                        placeholder={`الخيار ${idx + 1}`}
+                        className="w-full rounded-lg bg-slate-950 border border-white/15 px-3 py-1.5 text-xs text-white outline-none"
+                      />
+                    ))}
+                    {pollOptionsDraft.length < 5 && (
+                      <button
+                        type="button"
+                        onClick={() => setPollOptionsDraft((prev) => [...prev, ''])}
+                        className="text-[11px] font-bold text-cyan-300 cursor-pointer"
+                      >
+                        + إضافة خيار آخر
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </form>
@@ -852,23 +1017,35 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-              {categories.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setFilterCat(cat)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
-                    filterCat === cat
-                      ? isWA
-                        ? 'bg-[#00a884] text-[#111b21]'
-                        : 'bg-cyan-500/25 border border-cyan-400/60 text-cyan-100'
-                      : 'bg-slate-900/60 border border-white/10 text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setFilterCat(cat)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
+                      filterCat === cat
+                        ? isWA
+                          ? 'bg-[#00a884] text-[#111b21]'
+                          : 'bg-cyan-500/25 border border-cyan-400/60 text-cyan-100'
+                        : 'bg-slate-900/60 border border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={feedSort}
+                onChange={(e) => setFeedSort(e.target.value as 'latest' | 'likes' | 'comments')}
+                aria-label="ترتيب المنشورات"
+                className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold text-cyan-200 outline-none cursor-pointer ${inputSurface}`}
+              >
+                <option value="latest" className="bg-slate-900">الأحدث أولاً</option>
+                <option value="likes" className="bg-slate-900">الأكثر تفاعلاً</option>
+                <option value="comments" className="bg-slate-900">الأكثر تعليقاً</option>
+              </select>
             </div>
           </div>
 
@@ -985,8 +1162,29 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
+
+                      {!isOwner && currentUid && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReportTarget(post);
+                            setReportReason('');
+                          }}
+                          title="إبلاغ عن المنشور"
+                          aria-label="إبلاغ عن المنشور"
+                          className="p-2 rounded-lg hover:bg-amber-500/20 text-slate-400 hover:text-amber-200 cursor-pointer"
+                        >
+                          <Flag className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
+
+                  {post.isPinned && (
+                    <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10.5px] font-bold text-amber-200">
+                      <Pin className="w-3 h-3" /> منشور مثبّت من الإدارة
+                    </div>
+                  )}
 
                   {/* Inline Owner Edit Form vs Read Content */}
                   {isEditing && isOwner ? (
@@ -1062,33 +1260,44 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
 
                   {post.mediaType && <PostMediaBlock post={post} />}
 
+                  {post.pollOptions && post.pollOptions.length > 0 && (
+                    <PostPollCard post={post} currentUid={currentUid} onToast={showNotice} />
+                  )}
+
+                  {extractHashtags(post.content).length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {extractHashtags(post.content).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => setFeedSearch(tag)}
+                          className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-cyan-500/10 hover:bg-cyan-500/25 border border-cyan-400/35 text-[10.5px] font-bold text-cyan-200 cursor-pointer"
+                        >
+                          <Hash className="w-2.5 h-2.5" />
+                          {tag.replace(/^#/, '')}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10 text-xs sm:text-sm text-slate-300">
-                    <div className="flex flex-wrap items-center gap-4 sm:gap-5">
-                      <button
-                        type="button"
-                        onClick={() => onToggleLike(post.id)}
-                        className="flex items-center gap-1.5 hover:text-rose-400 cursor-pointer"
-                      >
-                        <Heart
-                          className={`w-4 h-4 ${
-                            post.likedByMe
-                              ? 'text-rose-500 fill-rose-500'
-                              : 'text-rose-400'
-                          }`}
-                        />
-                        <span className="tabular-nums">{post.likes} إعجاب</span>
-                      </button>
+                    <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                      <PostReactionsBar post={post} onReact={handleReactFallback} />
 
                       <button
                         type="button"
                         onClick={() =>
                           setOpenCommentsFor(showComments ? null : post.id)
                         }
-                        className="flex items-center gap-1.5 hover:text-cyan-300 cursor-pointer"
+                        className={`flex items-center gap-1.5 px-2 py-1 rounded-xl border transition-colors cursor-pointer ${
+                          showComments
+                            ? 'bg-cyan-500/15 border-cyan-400/45 text-cyan-100 font-bold'
+                            : 'border-transparent hover:bg-white/5 hover:text-cyan-300'
+                        }`}
                       >
                         <MessageCircle className="w-4 h-4 text-sky-300" />
                         <span className="tabular-nums">
-                          التعليقات ({post.comments.length})
+                          التعليقات ({Math.max(post.commentsCount ?? 0, post.comments.length)})
                         </span>
                       </button>
 
@@ -1129,48 +1338,40 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                     </span>
                   </div>
 
-                  {/* Comments Thread */}
-                  {(showComments || post.comments.length > 0) && (
-                    <div className="pt-2 space-y-2.5 border-t border-white/5">
-                      {post.comments.map((c) => (
-                        <div
-                          key={c.id}
-                          className="rounded-xl bg-slate-900/75 border border-white/10 px-3.5 py-2.5 text-xs space-y-1"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="font-bold text-cyan-200">
-                              {c.author}
-                            </span>
-                            <span className="text-slate-400">{c.timeLabel}</span>
-                          </div>
-                          <p className="text-slate-200">{c.text}</p>
-                        </div>
-                      ))}
+                  {/* Live Latest Comment Preview when collapsed (reaches other user immediately!) */}
+                  {!showComments && (post.lastCommentText || post.comments.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => setOpenCommentsFor(post.id)}
+                      className="w-full text-right rounded-xl bg-slate-900/65 hover:bg-slate-900 border border-cyan-400/20 px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <MessageCircle className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                        <span className="font-bold text-cyan-200 shrink-0">
+                          {post.lastCommentAuthor || post.comments[post.comments.length - 1]?.author}:
+                        </span>
+                        <span className="text-slate-200 truncate">
+                          {post.lastCommentText || post.comments[post.comments.length - 1]?.text}
+                        </span>
+                      </div>
+                      <span className="text-[10.5px] text-cyan-300 font-bold shrink-0">
+                        عرض الكل
+                      </span>
+                    </button>
+                  )}
 
-                      <form
-                        onSubmit={(e) => handleCommentSubmit(post.id, e)}
-                        className="flex items-center gap-2 pt-1"
-                      >
-                        <input
-                          type="text"
-                          value={commentDrafts[post.id] ?? ''}
-                          onChange={(e) =>
-                            setCommentDrafts((prev) => ({
-                              ...prev,
-                              [post.id]: e.target.value,
-                            }))
-                          }
-                          placeholder="أضف تعليقك..."
-                          className={`flex-1 border rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-400 outline-none focus:border-cyan-400 ${inputSurface}`}
-                        />
-                        <button
-                          type="submit"
-                          className="px-3.5 py-2 rounded-xl bg-cyan-500/25 border border-cyan-400/50 text-cyan-100 text-xs font-semibold cursor-pointer"
-                        >
-                          إرسال
-                        </button>
-                      </form>
-                    </div>
+                  {/* Real-time Comments Thread */}
+                  {showComments && (
+                    <PostCommentsThread
+                      post={post}
+                      currentUid={currentUid}
+                      userName={userName}
+                      userPhoto={photoUrl}
+                      isPostOwner={isOwner}
+                      isWA={isWA}
+                      onCommentsSynced={onCommentsSynced}
+                      onFallbackLocalComment={onAddComment}
+                    />
                   )}
                 </div>
               );
@@ -1199,6 +1400,57 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
         title="إرسال المنشور إلى واتساب"
         onClose={() => setWaShareText(null)}
       />
+
+      {reportTarget && (
+        <div
+          className="fixed inset-0 z-[95] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setReportTarget(null)}
+        >
+          <div
+            dir="rtl"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-slate-950 border border-amber-400/40 p-4 space-y-3"
+          >
+            <h4 className="font-display font-bold text-sm text-amber-200 flex items-center gap-2">
+              <Flag className="w-4 h-4" /> إرسال بلاغ للمشرفين
+            </h4>
+            <textarea
+              rows={3}
+              value={reportReason}
+              onChange={(e) => setReportReason(e.target.value)}
+              placeholder="اذكر سبب البلاغ..."
+              className="w-full rounded-xl bg-slate-900 border border-white/15 p-2.5 text-xs text-white outline-none"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReportTarget(null)}
+                className="px-3 py-1.5 rounded-lg bg-white/10 text-xs text-slate-200 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!reportReason.trim() || !currentUid) return;
+                  await submitContentReport({
+                    postId: reportTarget.id,
+                    postPreview: reportTarget.content,
+                    reporterId: currentUid,
+                    reporterName: userName,
+                    reason: reportReason,
+                  });
+                  setReportTarget(null);
+                  showNotice('تم إرسال البلاغ بنجاح للمراجعة');
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-xs cursor-pointer"
+              >
+                إرسال البلاغ
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

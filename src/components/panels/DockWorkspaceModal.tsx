@@ -78,6 +78,7 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
   const [soloFacingMode, setSoloFacingMode] = useState<'user' | 'environment'>('user');
   const soloVideoRef = useRef<HTMLVideoElement | null>(null);
   const soloStreamRef = useRef<MediaStream | null>(null);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread' | 'comments' | 'reactions'>('all');
 
   // Real Audio Analyser bars
   const [audioLevels, setAudioLevels] = useState<number[]>(
@@ -728,6 +729,35 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
 
   if (panelId === 'notifications') {
     const unreadCount = notifications.filter((n) => !n.read).length;
+    const filteredNotifs = notifications.filter((n) => {
+      if (notifFilter === 'unread') return !n.read;
+      if (notifFilter === 'comments') {
+        return n.type === 'comment' || n.type === 'reply' || n.type === 'comment_like';
+      }
+      if (notifFilter === 'reactions') {
+        return n.type === 'like' || n.type === 'reaction' || n.type === 'share';
+      }
+      return true;
+    });
+    const getNotifBadge = (type?: AppNotification['type']) => {
+      switch (type) {
+        case 'comment':
+          return { label: 'تعليق', cls: 'bg-sky-500/20 border-sky-400/45 text-sky-200' };
+        case 'reply':
+          return { label: 'رد', cls: 'bg-cyan-500/20 border-cyan-400/45 text-cyan-200' };
+        case 'comment_like':
+          return { label: 'إعجاب بتعليق', cls: 'bg-rose-500/20 border-rose-400/45 text-rose-200' };
+        case 'like':
+          return { label: 'إعجاب', cls: 'bg-rose-500/20 border-rose-400/45 text-rose-200' };
+        case 'reaction':
+          return { label: 'تفاعل', cls: 'bg-amber-500/20 border-amber-400/45 text-amber-200' };
+        case 'share':
+          return { label: 'مشاركة', cls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200' };
+        default:
+          return null;
+      }
+    };
+
     return (
       <div className="max-w-2xl mx-auto space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-950/75 border border-amber-400/30 p-4">
@@ -735,11 +765,11 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
             <Bell className="w-5 h-5" />
             <div>
               <h3 className="font-display font-bold text-base">
-                الإشعارات ({notifications.length})
+                الإشعارات المباشرة ({notifications.length})
               </h3>
               <p className="text-[11px] text-slate-300">
                 {unreadCount > 0
-                  ? `لديك ${unreadCount} إشعار غير مقروء — اضغط على أي إشعار لتمييزه كمقروء`
+                  ? `لديك ${unreadCount} إشعار غير مقروء — تصل التفاعلات والتعليقات فوراً`
                   : 'تمت قراءة جميع الإشعارات'}
               </p>
             </div>
@@ -756,37 +786,77 @@ export const DockWorkspaceModal: React.FC<DockWorkspaceModalProps> = ({
           )}
         </div>
 
+        {/* Filter Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {(
+            [
+              ['all', `الكل (${notifications.length})`],
+              ['unread', `غير مقروء (${unreadCount})`],
+              ['comments', 'التعليقات والردود'],
+              ['reactions', 'الإعجابات والتفاعلات'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setNotifFilter(id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap cursor-pointer border transition-colors ${
+                notifFilter === id
+                  ? 'bg-amber-500/20 border-amber-400/60 text-amber-100'
+                  : 'bg-slate-950/60 border-white/10 text-slate-300 hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         <div className="space-y-2.5">
-          {notifications.length === 0 ? (
+          {filteredNotifs.length === 0 ? (
             <div className="rounded-2xl bg-slate-950/65 border border-white/10 p-8 text-center">
-              <p className="text-sm font-bold text-slate-200">لا توجد إشعارات حالياً</p>
+              <p className="text-sm font-bold text-slate-200">لا توجد إشعارات في هذا التصنيف</p>
             </div>
           ) : (
-            notifications.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => onToggleNotificationRead?.(n.id)}
-                className={`w-full text-right rounded-xl border p-4 transition-colors cursor-pointer ${
-                  n.read
-                    ? 'bg-slate-950/60 border-white/10 opacity-80 hover:opacity-100'
-                    : 'bg-slate-950/90 border-amber-400/60 shadow-[0_0_14px_rgba(251,191,36,0.18)]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {!n.read && (
-                      <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-                    )}
-                    <h4 className="font-display font-bold text-sm text-white truncate">
-                      {n.title}
-                    </h4>
+            filteredNotifs.map((n) => {
+              const badge = getNotifBadge(n.type);
+              return (
+                <button
+                  key={n.id}
+                  type="button"
+                  onClick={() => onToggleNotificationRead?.(n.id)}
+                  className={`w-full text-right rounded-xl border p-4 transition-colors cursor-pointer ${
+                    n.read
+                      ? 'bg-slate-950/60 border-white/10 opacity-80 hover:opacity-100'
+                      : 'bg-slate-950/90 border-amber-400/60 shadow-[0_0_14px_rgba(251,191,36,0.18)]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      {n.senderPhoto || n.senderName ? (
+                        <UserAvatar size="sm" photoUrl={n.senderPhoto} />
+                      ) : null}
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {!n.read && (
+                            <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                          )}
+                          <h4 className="font-display font-bold text-sm text-white">
+                            {n.title}
+                          </h4>
+                          {badge && (
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${badge.cls}`}>
+                              {badge.label}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-300 leading-relaxed">{n.detail}</p>
+                      </div>
+                    </div>
+                    <span className="text-[11px] text-slate-400 shrink-0">{n.time}</span>
                   </div>
-                  <span className="text-xs text-slate-400 shrink-0">{n.time}</span>
-                </div>
-                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">{n.detail}</p>
-              </button>
-            ))
+                </button>
+              );
+            })
           )}
         </div>
       </div>

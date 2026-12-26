@@ -1,6 +1,11 @@
 import { doc, increment, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import type { DirectChatMessage, PostPrivacy } from '../types';
+import { loadLocalMediaBlob } from './mediaStorage';
+import {
+  MAX_CLOUD_VIDEO_BYTES,
+  uploadVideoToCloudChunks,
+} from './cloudVideoSync';
 
 /**
  * Zero-loss Offline Persistence Vault & Sync Queue.
@@ -189,8 +194,24 @@ export function mergeMessagesWithLocalPending(
           : 'text',
       mediaDataUrl:
         typeof p.msgDoc.mediaDataUrl === 'string' ? p.msgDoc.mediaDataUrl : undefined,
+      mediaPosterUrl:
+        typeof p.msgDoc.mediaPosterUrl === 'string'
+          ? p.msgDoc.mediaPosterUrl
+          : undefined,
       mediaName:
         typeof p.msgDoc.mediaName === 'string' ? p.msgDoc.mediaName : undefined,
+      mediaMimeType:
+        typeof p.msgDoc.mediaMimeType === 'string'
+          ? p.msgDoc.mediaMimeType
+          : undefined,
+      mediaChunkCount:
+        typeof p.msgDoc.mediaChunkCount === 'number'
+          ? p.msgDoc.mediaChunkCount
+          : undefined,
+      mediaSizeBytes:
+        typeof p.msgDoc.mediaSizeBytes === 'number'
+          ? p.msgDoc.mediaSizeBytes
+          : undefined,
       audioDurationSec:
         typeof p.msgDoc.audioDurationSec === 'number'
           ? p.msgDoc.audioDurationSec
@@ -279,17 +300,93 @@ export async function flushOfflineSyncQueue(): Promise<number> {
     for (const action of queue) {
       try {
         if (action.kind === 'post') {
+          const postDocData: Record<string, unknown> = { ...action.docData };
+          if (
+            postDocData.mediaType === 'video' &&
+            typeof postDocData.mediaChunkCount !== 'number'
+          ) {
+            const cachedBlob = await loadLocalMediaBlob(
+              action.id,
+              typeof postDocData.mediaName === 'string'
+                ? postDocData.mediaName
+                : undefined
+            );
+            if (cachedBlob && cachedBlob.size > 0 && cachedBlob.size <= MAX_CLOUD_VIDEO_BYTES) {
+              const chunkPath =
+                action.privacy === 'only_me'
+                  ? ['users', fbUser.uid, 'private_posts', action.id, 'media_chunks']
+                  : ['posts', action.id, 'media_chunks'];
+              const meta = await uploadVideoToCloudChunks({
+                cacheKey: action.id,
+                collectionSegments: chunkPath,
+                authorId: fbUser.uid,
+                file: cachedBlob,
+                fileName:
+                  typeof postDocData.mediaName === 'string'
+                    ? postDocData.mediaName
+                    : undefined,
+                posterUrl:
+                  typeof postDocData.mediaPosterUrl === 'string'
+                    ? postDocData.mediaPosterUrl
+                    : undefined,
+              });
+              postDocData.mediaChunkCount = meta.mediaChunkCount;
+              postDocData.mediaMimeType = meta.mediaMimeType;
+              postDocData.mediaSizeBytes = meta.mediaSizeBytes;
+              if (meta.mediaPosterUrl) postDocData.mediaPosterUrl = meta.mediaPosterUrl;
+              if (meta.inlineMediaUrl) postDocData.mediaUrl = meta.inlineMediaUrl;
+            }
+          }
           const targetRef =
             action.privacy === 'only_me'
               ? doc(db, 'users', fbUser.uid, 'private_posts', action.id)
               : doc(db, 'posts', action.id);
           await setDoc(targetRef, {
-            ...action.docData,
+            ...postDocData,
             authorId: fbUser.uid,
             createdAt: serverTimestamp(),
           });
           synced++;
         } else if (action.kind === 'chat_message') {
+          const msgDocData: Record<string, unknown> = { ...action.msgDoc };
+          if (
+            msgDocData.messageType === 'video' &&
+            typeof msgDocData.mediaChunkCount !== 'number'
+          ) {
+            const cachedBlob = await loadLocalMediaBlob(
+              action.id,
+              typeof msgDocData.mediaName === 'string'
+                ? msgDocData.mediaName
+                : undefined
+            );
+            if (cachedBlob && cachedBlob.size > 0 && cachedBlob.size <= MAX_CLOUD_VIDEO_BYTES) {
+              const meta = await uploadVideoToCloudChunks({
+                cacheKey: action.id,
+                collectionSegments: [
+                  'chats',
+                  action.chatId,
+                  'messages',
+                  action.id,
+                  'media_chunks',
+                ],
+                authorId: fbUser.uid,
+                file: cachedBlob,
+                fileName:
+                  typeof msgDocData.mediaName === 'string'
+                    ? msgDocData.mediaName
+                    : undefined,
+                posterUrl:
+                  typeof msgDocData.mediaPosterUrl === 'string'
+                    ? msgDocData.mediaPosterUrl
+                    : undefined,
+              });
+              msgDocData.mediaChunkCount = meta.mediaChunkCount;
+              msgDocData.mediaMimeType = meta.mediaMimeType;
+              msgDocData.mediaSizeBytes = meta.mediaSizeBytes;
+              if (meta.mediaPosterUrl) msgDocData.mediaPosterUrl = meta.mediaPosterUrl;
+              if (meta.inlineMediaUrl) msgDocData.mediaDataUrl = meta.inlineMediaUrl;
+            }
+          }
           const chatRef = doc(db, 'chats', action.chatId);
           const chatPayload: Record<string, unknown> = {
             chatId: action.chatId,
@@ -309,7 +406,7 @@ export async function flushOfflineSyncQueue(): Promise<number> {
 
           await setDoc(chatRef, chatPayload, { merge: true });
           await setDoc(doc(db, 'chats', action.chatId, 'messages', action.id), {
-            ...action.msgDoc,
+            ...msgDocData,
             senderId: fbUser.uid,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),

@@ -110,6 +110,8 @@ export function getPortalIcon(id: PanelId) {
       return Mail;
     case 'settings':
       return Settings;
+    case 'mega_hub':
+      return Sparkles;
     case 'help':
       return HelpCircle;
     default:

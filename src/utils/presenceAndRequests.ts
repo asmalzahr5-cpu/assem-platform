@@ -517,6 +517,7 @@ export async function updateCrossUserRequest(params: {
       if (action === 'send') {
         payload.lastMessageText = 'طلب مراسلة جديد بانتظار موافقتك';
         payload.lastMessageSenderId = activeUid;
+        payload.lastMessageStatus = 'sent';
       }
     }
 

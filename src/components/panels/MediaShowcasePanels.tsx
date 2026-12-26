@@ -333,7 +333,7 @@ export const MediaGalleryWorkspace: React.FC<MediaGalleryWorkspaceProps> = ({
       <input
         ref={uploadRef}
         type="file"
-        accept={mode === 'photos' ? 'image/*' : 'video/*'}
+        accept={mode === 'photos' ? 'image/*' : 'video/*,.mp4,.mov,.m4v,.webm,.3gp,.mkv'}
         onChange={(e) => void handleFileChange(e)}
         className="hidden"
       />

@@ -17,7 +17,8 @@ export type PanelId =
   | 'video'
   | 'support'
   | 'notifications'
-  | 'messages';
+  | 'messages'
+  | 'mega_hub';
 
 export type PostPrivacy = 'public' | 'friends' | 'only_me';
 
@@ -156,12 +157,30 @@ export interface Novel {
   pdfFileName?: string;
 }
 
+export type PostReactionType = 'like' | 'love' | 'wow' | 'haha' | 'support' | 'inspire';
+
 export interface PostComment {
   id: string;
+  authorId?: string;
   author: string;
+  authorPhoto?: string;
   verified?: boolean;
   timeLabel: string;
   text: string;
+  replyToId?: string;
+  replyToAuthor?: string;
+  replyToSnippet?: string;
+  likesCount?: number;
+  likedByIds?: string[];
+  pinned?: boolean;
+  editedAt?: number;
+  createdAtMs?: number;
+}
+
+export interface PostPollOption {
+  id: string;
+  label: string;
+  votes: number;
 }
 
 export interface SocialPost {
@@ -176,10 +195,27 @@ export interface SocialPost {
   privacy?: PostPrivacy;
   editedAt?: number;
   sharesCount?: number;
+  commentsCount?: number;
+  reactionsSummary?: Partial<Record<PostReactionType, number>>;
+  myReaction?: PostReactionType | null;
+  lastReactionBy?: string;
+  lastReactionEmoji?: string;
+  lastCommentAuthor?: string;
+  lastCommentText?: string;
+  lastCommentAt?: number;
+  pollOptions?: PostPollOption[];
+  pollTotalVotes?: number;
+  pollVoters?: Record<string, string>;
+  isPinned?: boolean;
+  hashtags?: string[];
+  mentions?: string[];
   mediaType?: 'image' | 'video' | 'pdf';
   mediaUrl?: string;
   mediaPosterUrl?: string;
   mediaName?: string;
+  mediaMimeType?: string;
+  mediaChunkCount?: number;
+  mediaSizeBytes?: number;
   hasLocalBlob?: boolean;
   views: number;
   likes: number;
@@ -220,6 +256,12 @@ export interface AppNotification {
   detail: string;
   time: string;
   read: boolean;
+  type?: 'like' | 'reaction' | 'comment' | 'reply' | 'comment_like' | 'share' | 'mention' | 'follow' | 'system';
+  postId?: string;
+  senderId?: string;
+  senderName?: string;
+  senderPhoto?: string;
+  createdAtMs?: number;
 }
 
 export interface AppMessage {
@@ -296,7 +338,11 @@ export interface DirectChatMessage {
   text: string;
   messageType?: ChatMessageType;
   mediaDataUrl?: string;
+  mediaPosterUrl?: string;
   mediaName?: string;
+  mediaMimeType?: string;
+  mediaChunkCount?: number;
+  mediaSizeBytes?: number;
   audioDurationSec?: number;
   replyTo?: DirectChatReplyRef;
   status: MessageStatus;
