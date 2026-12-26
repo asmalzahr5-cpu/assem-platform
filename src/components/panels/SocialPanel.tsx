@@ -693,16 +693,28 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           </button>
         </div>
 
-        {onOpenCreativeStudio && (
-          <button
-            type="button"
-            onClick={onOpenCreativeStudio}
-            className="px-3.5 py-2 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/50 text-fuchsia-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Wand2 className="w-4 h-4 text-fuchsia-300" />
-            <span>الأدوات الإبداعية</span>
-          </button>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {onOpenMegaHubTab && (
+            <button
+              type="button"
+              onClick={() => onOpenMegaHubTab('live')}
+              className="px-3.5 py-2 rounded-xl bg-gradient-to-l from-rose-600 to-fuchsia-600 hover:brightness-110 border border-rose-300/60 text-white text-xs font-black flex items-center gap-1.5 shadow-lg cursor-pointer"
+            >
+              <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+              <span>بث مباشر</span>
+            </button>
+          )}
+          {onOpenCreativeStudio && (
+            <button
+              type="button"
+              onClick={onOpenCreativeStudio}
+              className="px-3.5 py-2 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/50 text-fuchsia-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Wand2 className="w-4 h-4 text-fuchsia-300" />
+              <span>الأدوات الإبداعية</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {localNotice && (
@@ -711,11 +723,12 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
         </div>
       )}
 
-      {/* 12 Massive Features Quick Launcher Bar */}
+      {/* Quick Launcher Bar */}
       {onOpenMegaHubTab && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 cosmic-scroll">
           {(
             [
+              ['live', '🔴 بث مباشر'],
               ['profile', '👤 الملف الشخصي'],
               ['cloud_stories', '✨ قصص 24 ساعة'],
               ['hashtags', '# الوسوم والإشارة'],
@@ -734,7 +747,11 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
               key={tabId}
               type="button"
               onClick={() => onOpenMegaHubTab(tabId)}
-              className="shrink-0 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-cyan-500/20 border border-white/10 hover:border-cyan-400/50 text-[11px] font-bold text-cyan-100 cursor-pointer transition-colors"
+              className={`shrink-0 px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
+                tabId === 'live'
+                  ? 'bg-rose-500/25 hover:bg-rose-500/40 border-rose-400/70 text-rose-100'
+                  : 'bg-white/5 hover:bg-cyan-500/20 border-white/10 hover:border-cyan-400/50 text-cyan-100'
+              }`}
             >
               {label}
             </button>

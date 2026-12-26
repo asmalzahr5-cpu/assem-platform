@@ -69,7 +69,7 @@ service cloud.firestore {
           && request.resource.data.detail.size() >= 1
           && request.resource.data.detail.size() <= 450
           && request.resource.data.read == false
-          && request.resource.data.type in ['like', 'reaction', 'comment', 'reply', 'comment_like', 'share', 'mention', 'follow', 'system'];
+          && request.resource.data.type in ['like', 'reaction', 'comment', 'reply', 'comment_like', 'share', 'mention', 'follow', 'live', 'system'];
         allow update, delete: if isSignedIn() && request.auth.uid == userId && isValidId(notifId);
       }
 
@@ -486,6 +486,75 @@ service cloud.firestore {
         && request.resource.data.uid == uid
         && request.resource.data.xp is number
         && request.resource.data.xp >= 0;
+    }
+
+    match /live_streams/{streamId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(streamId)
+        && request.resource.data.hostId == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.title.size() >= 1
+        && request.resource.data.title.size() <= 120;
+      allow update: if isSignedIn()
+        && isValidId(streamId)
+        && (
+          resource.data.hostId == request.auth.uid ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewerIds',
+            'viewersCount',
+            'likesCount',
+            'heartsCount',
+            'starsCount',
+            'lastGiftText',
+            'guestRequests',
+            'activeCoHosts',
+            'pinnedComment',
+            'activePoll',
+            'updatedAt'
+          ])
+        );
+      allow delete: if isSignedIn() && isValidId(streamId) && resource.data.hostId == request.auth.uid;
+
+      match /messages/{msgId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && isValidId(msgId)
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() >= 1
+          && request.resource.data.text.size() <= 600;
+        allow delete: if isSignedIn() && (
+          resource.data.authorId == request.auth.uid ||
+          get(/databases/$(database)/documents/live_streams/$(streamId)).data.hostId == request.auth.uid
+        );
+      }
+
+      match /reactions/{rxId} {
+        allow read: if isSignedIn();
+        allow create: if isSignedIn()
+          && isValidId(rxId)
+          && request.resource.data.senderId == request.auth.uid;
+        allow delete: if isSignedIn() && (
+          resource.data.senderId == request.auth.uid ||
+          get(/databases/$(database)/documents/live_streams/$(streamId)).data.hostId == request.auth.uid
+        );
+      }
+
+      match /signals/{signalId} {
+        allow read: if isSignedIn() && (
+          resource.data.toUid == request.auth.uid ||
+          resource.data.fromUid == request.auth.uid
+        );
+        allow create: if isSignedIn()
+          && isValidId(signalId)
+          && request.resource.data.fromUid == request.auth.uid
+          && request.resource.data.toUid is string;
+        allow delete: if isSignedIn() && (
+          resource.data.toUid == request.auth.uid ||
+          resource.data.fromUid == request.auth.uid
+        );
+      }
     }
   }
 }

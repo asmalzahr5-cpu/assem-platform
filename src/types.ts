@@ -256,7 +256,7 @@ export interface AppNotification {
   detail: string;
   time: string;
   read: boolean;
-  type?: 'like' | 'reaction' | 'comment' | 'reply' | 'comment_like' | 'share' | 'mention' | 'follow' | 'system';
+  type?: 'like' | 'reaction' | 'comment' | 'reply' | 'comment_like' | 'share' | 'mention' | 'follow' | 'live' | 'system';
   postId?: string;
   senderId?: string;
   senderName?: string;

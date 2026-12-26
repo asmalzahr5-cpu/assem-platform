@@ -21,6 +21,7 @@ import {
   Trophy,
   UserCircle2,
   Users,
+  Video,
 } from 'lucide-react';
 import type { CoverTheme, Novel, PostPrivacy, RegisteredUser, SocialPost } from '../../types';
 import {
@@ -58,8 +59,10 @@ import {
   PollsHubTab,
   ScheduledPostsTab,
 } from './SuperSocialTabsC';
+import { LiveStreamStudio } from './LiveStreamStudio';
 
 export type MegaHubTabId =
+  | 'live'
   | 'profile'
   | 'hashtags'
   | 'cloud_stories'
@@ -115,6 +118,7 @@ const HUB_TABS: Array<{
   label: string;
   icon: React.FC<{ className?: string }>;
 }> = [
+  { id: 'live', label: 'البث المباشر 🔴', icon: Video },
   { id: 'profile', label: 'الملف الشخصي', icon: UserCircle2 },
   { id: 'hashtags', label: 'الوسوم والإشارة', icon: AtSign },
   { id: 'cloud_stories', label: 'قصص 24 ساعة', icon: Sparkles },
@@ -176,7 +180,7 @@ export const MegaHubPanel: React.FC<MegaHubPanelProps> = ({
               مركز الميزات الضخمة لمنصة عاصم
             </h2>
             <p className="text-[11px] text-cyan-200">
-              23 قسماً متكاملاً + أكثر من 45 إعداداً مفصلاً
+              24 قسماً متكاملاً + أكثر من 45 إعداداً مفصلاً
             </p>
           </div>
         </div>
@@ -227,6 +231,14 @@ export const MegaHubPanel: React.FC<MegaHubPanelProps> = ({
 
       {/* Tab Body */}
       <div className="flex-1 overflow-y-auto cosmic-scroll pr-0.5 pb-6">
+        {activeTab === 'live' && (
+          <LiveStreamStudio
+            currentUid={currentUid}
+            userName={userName}
+            photoUrl={photoUrl}
+            onToast={onToast}
+          />
+        )}
         {activeTab === 'profile' && (
           <ProfileShowcaseTab
             currentUid={currentUid}
