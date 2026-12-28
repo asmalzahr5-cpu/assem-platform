@@ -183,6 +183,25 @@ export interface PostPollOption {
   votes: number;
 }
 
+export interface PostQuoteSnapshot {
+  postId: string;
+  author: string;
+  content: string;
+  category: string;
+}
+
+export interface PostCreateExtras {
+  postBgTheme?: string;
+  feelingMood?: string;
+  quotedPost?: PostQuoteSnapshot;
+  linkedNovelId?: string;
+  linkedNovelTitle?: string;
+  audioNoteUrl?: string;
+  audioDurationSec?: number;
+  hasSpoiler?: boolean;
+  threadParts?: string[];
+}
+
 export interface SocialPost {
   id: string;
   authorId?: string;
@@ -190,6 +209,7 @@ export interface SocialPost {
   authorPhoto?: string;
   verified: boolean;
   timestamp: string;
+  createdAtMs?: number;
   content: string;
   category: string;
   privacy?: PostPrivacy;
@@ -209,6 +229,15 @@ export interface SocialPost {
   isPinned?: boolean;
   hashtags?: string[];
   mentions?: string[];
+  postBgTheme?: string;
+  feelingMood?: string;
+  quotedPost?: PostQuoteSnapshot;
+  linkedNovelId?: string;
+  linkedNovelTitle?: string;
+  audioNoteUrl?: string;
+  audioDurationSec?: number;
+  hasSpoiler?: boolean;
+  threadParts?: string[];
   mediaType?: 'image' | 'video' | 'pdf';
   mediaUrl?: string;
   mediaPosterUrl?: string;
@@ -408,7 +437,7 @@ export interface BrowserSearchRecord {
 }
 
 export interface AppSettings {
-  flightSpeed: 'slow' | 'ultra-slow' | 'normal';
+  flightSpeed: 'turbo' | 'slow' | 'ultra-slow' | 'normal';
   glowIntensity: number;
   starsEnabled: boolean;
   ambientSound: boolean;

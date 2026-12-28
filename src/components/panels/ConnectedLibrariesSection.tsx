@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
+  BookmarkPlus,
   CheckCircle2,
   ChevronDown,
+  Clock3,
   Download,
   ExternalLink,
   FolderPlus,
@@ -20,9 +22,11 @@ import {
   PlusCircle,
   Search,
   Send,
+  Shuffle,
   SlidersHorizontal,
   Sparkles,
   UserPlus,
+  Wand2,
   X,
   Zap,
 } from 'lucide-react';
@@ -45,6 +49,13 @@ import {
   getMassiveCatalogSlice,
   searchAllMassiveCatalogs,
 } from '../../data/massiveLibraryCatalog';
+import {
+  askLibraryAiCurator,
+  loadLibraryProLocal,
+  saveLibraryProCloud,
+  type BookShelfStatus,
+  type LibraryProState,
+} from '../../utils/libraryProStore';
 
 import imgKotobati from '../../assets/images/lib_kotobati_1797343046538.jpg';
 import imgNoorBook from '../../assets/images/lib_noorbook_1797343047420.jpg';
@@ -155,9 +166,9 @@ interface LibraryDefinition {
 const CONNECTED_LIBRARIES: LibraryDefinition[] = [
   {
     id: 'assem_originals',
-    name: 'مكتبة الروايات الأصلية (عاصم)',
-    subtitle: 'أرض زيكولا، وسام الأصفاني، زوجتي من الجن، محكمة الجن، وريث العنقاء، وبساتين عربستان',
-    stats: '31+ رواية أصلية كاملة + 6,200+ كتاب ورواية فانتازيا وفريدة',
+    name: 'روايات عاصم والمستخدمين',
+    subtitle: 'الروايات الحقيقية المنشورة من أعضاء المنصة والملفات التي ترفعها لمكتبتك',
+    stats: 'محتوى حقيقي ينشره المستخدمون أو تستورده بصيغة PDF',
     artworkUrl: imgNovels,
     frameStyle:
       'border-amber-300/85 border-b-[5px] border-b-amber-500 shadow-[0_14px_34px_rgba(251,191,36,0.34)]',
@@ -168,8 +179,8 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
   {
     id: 'kotobati',
     name: 'مكتبة كتوباتي',
-    subtitle: 'روايات خيالية وعربية وعالمية مترجمة مسحوبة مباشرة بصيغة PDF',
-    stats: 'أكثر من 6,400+ رواية وكتاب فانتازيا وPDF فريد',
+    subtitle: 'روايات عربية وعالمية مترجمة مسحوبة مباشرة بصيغة PDF',
+    stats: 'نتائج حية مباشرة بصيغة PDF',
     artworkUrl: imgKotobati,
     frameStyle:
       'border-emerald-400/75 border-b-[5px] border-b-emerald-600 shadow-[0_14px_34px_rgba(16,185,129,0.28)]',
@@ -180,8 +191,8 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
   {
     id: 'noorbook',
     name: 'مكتبة نور',
-    subtitle: 'آلاف الروايات والكتب العربية، الفانتازيا، التاريخ، والعلوم بصيغة PDF',
-    stats: 'أكثر من 6,600+ كتاب ورواية فانتازيا وPDF فريد',
+    subtitle: 'كتب وروايات عربية وعلمية وتاريخية مسحوبة مباشرة بصيغة PDF',
+    stats: 'نتائج حية مباشرة بصيغة PDF',
     artworkUrl: imgNoorBook,
     frameStyle:
       'border-amber-400/75 border-b-[5px] border-b-amber-600 shadow-[0_14px_34px_rgba(245,158,11,0.3)]',
@@ -192,8 +203,8 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
   {
     id: 'foulabook',
     name: 'مكتبة فولة بوك',
-    subtitle: 'أحدث الكتب والروايات الخيالية والعربية بروابط PDF فورية',
-    stats: 'أكثر من 6,300+ رواية وكتاب فانتازيا وPDF فريد',
+    subtitle: 'أحدث الكتب والروايات العربية بروابط PDF فورية مباشرة',
+    stats: 'نتائج حية مباشرة بصيغة PDF',
     artworkUrl: imgFoulaBook,
     frameStyle:
       'border-orange-400/75 border-b-[5px] border-b-orange-600 shadow-[0_14px_34px_rgba(249,115,22,0.28)]',
@@ -204,8 +215,8 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
   {
     id: 'hindawi_archive',
     name: 'مكتبة هنداوي الكلاسيكية',
-    subtitle: 'إصدارات الأدب العربي الكلاسيكي والروايات الخالدة بصيغة PDF',
-    stats: 'أكثر من 6,200+ كتاب وأدب كلاسيكي وفانتازيا PDF',
+    subtitle: 'إصدارات الأدب العربي الكلاسيكي والروايات المفتوحة بصيغة PDF',
+    stats: 'كتب مفتوحة المصدر مباشرة من الأرشيف',
     artworkUrl: imgHindawi,
     frameStyle:
       'border-violet-400/75 border-b-[5px] border-b-violet-600 shadow-[0_14px_34px_rgba(139,92,246,0.28)]',
@@ -216,8 +227,8 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
   {
     id: 'archive_novels',
     name: 'أرشيف الروايات العربية',
-    subtitle: 'مكتبة ضخمة للروايات الخيالية والقصص العربية الكاملة بصيغة PDF',
-    stats: 'أكثر من 6,800+ رواية عربية وفانتازيا PDF فريدة',
+    subtitle: 'أرشيف حي للروايات والقصص العربية بصيغة PDF مباشرة',
+    stats: 'نتائج حية مباشرة من Internet Archive',
     artworkUrl: imgNovels,
     frameStyle:
       'border-rose-400/75 border-b-[5px] border-b-rose-600 shadow-[0_14px_34px_rgba(244,63,94,0.28)]',
@@ -229,7 +240,7 @@ const CONNECTED_LIBRARIES: LibraryDefinition[] = [
     id: 'archive_books',
     name: 'المكتبة الرقمية الإلكترونية',
     subtitle: 'كتب الفكر والعلوم والفلسفة والتقنية من الأرشيف العالمي PDF',
-    stats: 'أكثر من 7,000+ كتاب علمي وفانتازيا علمية وتقنية PDF',
+    stats: 'نتائج حية مباشرة من Internet Archive',
     artworkUrl: imgEbooks,
     frameStyle:
       'border-cyan-400/75 border-b-[5px] border-b-cyan-600 shadow-[0_14px_34px_rgba(34,211,238,0.28)]',
@@ -351,6 +362,7 @@ function loadPrefs(): LibraryHubPreferences {
 interface ConnectedLibrariesSectionProps {
   currentUserName?: string;
   currentUserEmail?: string;
+  currentUid?: string;
   originalNovels?: Novel[];
   onOpenOriginalNovel?: (novelId: string) => void;
   onDownloadOriginalNovel?: (novel: Novel) => void;
@@ -363,6 +375,7 @@ interface ConnectedLibrariesSectionProps {
 export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps> = ({
   currentUserName = 'قارئ عاصم',
   currentUserEmail = '',
+  currentUid = '',
   originalNovels,
   onOpenOriginalNovel,
   onDownloadOriginalNovel,
@@ -418,6 +431,13 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
   const [busyActionBookId, setBusyActionBookId] = useState<string | null>(null);
   const [cachedLibCounts, setCachedLibCounts] = useState<Record<string, number>>({});
   const [pulledOriginalsBooks, setPulledOriginalsBooks] = useState<ExternalBookSummary[]>([]);
+
+  // Upgraded Library Pro State & AI Librarian
+  const [proState, setProState] = useState<LibraryProState>(() => loadLibraryProLocal());
+  const [aiLibrarianOpen, setAiLibrarianOpen] = useState(false);
+  const [aiLibrarianPrompt, setAiLibrarianPrompt] = useState('');
+  const [aiLibrarianReply, setAiLibrarianReply] = useState('');
+  const [aiLibrarianLoading, setAiLibrarianLoading] = useState(false);
   const [originalsPageNum, setOriginalsPageNum] = useState(1);
 
   // Real In-App PDF Canvas Reader state
@@ -508,7 +528,7 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
             const resp = await fetch('/api/libraries/catalog', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              signal: AbortSignal.timeout(8000),
+              signal: AbortSignal.timeout(15000),
               body: JSON.stringify({
                 libraryId: libId,
                 query: q,
@@ -553,7 +573,9 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
             books: merged,
             thinkingNote:
               apiNote ||
-              `المكتبة جاهزة بأكثر من ${massiveSlice.totalLibrary.toLocaleString('ar-EG')} كتاب ورواية (مطابق: ${massiveSlice.totalMatched.toLocaleString('ar-EG')}).`,
+              (merged.length > 0
+                ? `تم جلب ${merged.length.toLocaleString('ar-EG')} كتاباً حقيقياً مباشرة من المكتبة المتصلة.`
+                : 'لم تُرجِع المكتبة نتائج لهذا البحث حالياً — جرّب كلمة بحث أخرى.'),
           };
         };
 
@@ -661,7 +683,7 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
             const resp = await fetch('/api/libraries/catalog', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              signal: AbortSignal.timeout(8000),
+              signal: AbortSignal.timeout(15000),
               body: JSON.stringify({
                 libraryId: 'archive_novels',
                 query: '',
@@ -788,7 +810,9 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
           books: incoming,
           thinkingNote:
             noteFromApi ||
-            `تم العثور على ${localMatches.totalMatched.toLocaleString('ar-EG')} نتيجة مطابقة عبر أكثر من 17,500 كتاب ورواية في جميع المكتبات.`,
+            (incoming.length > 0
+              ? `تم العثور على ${incoming.length.toLocaleString('ar-EG')} كتاباً حقيقياً من المكتبات الحية المتصلة.`
+              : 'لم تُرجِع المكتبات الحية نتائج مطابقة حالياً — جرّب عبارة أخرى.'),
         };
 
         if (append) {
@@ -1096,6 +1120,75 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
     }
   };
 
+  const cycleBookShelf = (book: ExternalBookSummary) => {
+    const order: BookShelfStatus[] = ['none', 'reading', 'want_to_read', 'completed'];
+    const current = proState.bookMeta[book.id]?.shelf ?? 'none';
+    const next = order[(order.indexOf(current) + 1) % order.length];
+    const nextState: LibraryProState = {
+      ...proState,
+      bookMeta: {
+        ...proState.bookMeta,
+        [book.id]: {
+          bookId: book.id,
+          title: book.title,
+          author: book.author,
+          source: 'connected',
+          shelf: next,
+          rating: proState.bookMeta[book.id]?.rating ?? 0,
+          note: proState.bookMeta[book.id]?.note ?? '',
+          progressPercent: next === 'completed' ? 100 : next === 'reading' ? 25 : 0,
+          updatedAtMs: Date.now(),
+        },
+      },
+    };
+    setProState(nextState);
+    void saveLibraryProCloud(currentUid, nextState);
+    const labels: Record<BookShelfStatus, string> = {
+      none: 'تمت إزالة العلامة',
+      reading: 'أقرؤه الآن',
+      want_to_read: 'أرغب بقراءته لاحقاً',
+      completed: 'أتممت قراءته',
+    };
+    onToast?.(`«${book.title}»: ${labels[next]}`);
+  };
+
+  const handleRandomSurpriseBook = () => {
+    const pool = [...booksRef.current, ...hubSearchResultsRef.current];
+    if (pool.length === 0) {
+      onToast?.('افتح إحدى المكتبات أو ابحث أولاً لجلب كتب حقيقية ثم اختر كتاباً مفاجئاً');
+      return;
+    }
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    if (pick) {
+      setActivePdfBook(pick);
+      onToast?.(`اختيار مفاجئ من الكتب الحقيقية: «${pick.title}»`);
+    }
+  };
+
+  const handleAskAiLibrarian = async (presetPrompt?: string) => {
+    const q = (presetPrompt ?? aiLibrarianPrompt).trim();
+    if (!q || aiLibrarianLoading) return;
+    if (presetPrompt) setAiLibrarianPrompt(presetPrompt);
+    setAiLibrarianLoading(true);
+    const matchedLocal = searchAllMassiveCatalogs(q, 1, 8).books;
+    const listSummary =
+      matchedLocal.length > 0
+        ? matchedLocal.map((b) => `«${b.title}» لـ ${b.author}`).join('، ')
+        : 'المكتبات الرقمية الحقيقية المتصلة (هنداوي · الأرشيف العالمي · فولة بوك · المكتبة المفتوحة)';
+    const reply = await askLibraryAiCurator(
+      q,
+      `أنت أمين مكتبة عربي خبير في المكتبات الرقمية. رشّح أفضل الكتب أو الروايات للقارئ بأسلوب مشوّق ومختصر جداً مع ذكر الفائدة من كل كتاب. من الكتب المتاحة مباشرة: ${listSummary}`
+    );
+    setAiLibrarianReply(reply);
+    setAiLibrarianLoading(false);
+    if (matchedLocal.length > 0) {
+      setHubSearchQuery(q);
+      setHubSearchActive(true);
+      setHubSearchResults(matchedLocal);
+      setThinkingNote(`ترشيحات أمين المكتبة الذكي لـ «${q}»`);
+    }
+  };
+
   return (
     <div dir="rtl" className="space-y-4">
       {/* Main Connected Libraries Header */}
@@ -1109,19 +1202,44 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
               بوابة المكتبات الحقيقية المتصلة
             </h3>
             <p className="text-xs text-sky-200/85 truncate">
-              كتوباتي · نور · فولة بوك · هنداوي · أرشيف الروايات — قراءة وتنزيل ونشر PDF مباشر
+              هنداوي · الأرشيف العالمي · فولة بوك · المكتبة المفتوحة — كتب حقيقية ومباشرة
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleRandomSurpriseBook}
+            className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-400/25 to-emerald-400/25 hover:from-amber-400/40 hover:to-emerald-400/40 border border-amber-300/60 text-amber-100 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+            title="اختر لي كتاباً عشوائياً مميزاً للقراءة الآن"
+          >
+            <Shuffle className="w-3.5 h-3.5 text-amber-300" />
+            <span>كتاب مفاجئ</span>
+          </button>
+
+          {!activeLibrary && (
+            <button
+              type="button"
+              onClick={() => setAiLibrarianOpen((v) => !v)}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 ${
+                aiLibrarianOpen
+                  ? 'bg-purple-500 text-white border-purple-300'
+                  : 'bg-purple-500/20 border-purple-400/50 text-purple-100 hover:bg-purple-500/35'
+              }`}
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>أمين المكتبة الذكي</span>
+            </button>
+          )}
+
           <DownloadsMiniButton onClick={() => setDownloadsOpen(true)} />
 
           {!activeLibrary ? (
             <button
               type="button"
               onClick={() => setHubSettingsOpen((v) => !v)}
-              className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-all ${
+              className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 ${
                 hubSettingsOpen
                   ? 'bg-cyan-500 text-slate-950 border-cyan-300'
                   : 'bg-slate-900 border-cyan-400/45 text-cyan-100 hover:bg-cyan-500/20'
@@ -1146,6 +1264,74 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
           )}
         </div>
       </div>
+
+      {/* AI Librarian Drawer inside Connected Libraries */}
+      {!activeLibrary && aiLibrarianOpen && (
+        <div className="rounded-2xl bg-slate-950/95 border border-purple-400/45 p-4 space-y-3 shadow-xl">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="font-display font-black text-sm text-purple-200 flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-amber-300" />
+              <span>أمين المكتبة الذكي — اسأل عن أي مجال أو كتاب</span>
+            </h4>
+            <button
+              type="button"
+              onClick={() => setAiLibrarianOpen(false)}
+              className="text-slate-400 hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              'فانتازيا وأساطير',
+              'الأدب العربي الكلاسيكي',
+              'تطوير الذات وعلم النفس',
+              'العلوم والفضاء والفيزياء',
+            ].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => void handleAskAiLibrarian(chip)}
+                className="px-3 py-1 rounded-xl bg-slate-900 border border-purple-400/35 hover:border-amber-300/60 text-xs font-bold text-purple-100 cursor-pointer"
+              >
+                {chip}
+              </button>
+            ))}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleAskAiLibrarian();
+            }}
+            className="flex flex-wrap sm:flex-nowrap gap-2"
+          >
+            <input
+              type="text"
+              value={aiLibrarianPrompt}
+              onChange={(e) => setAiLibrarianPrompt(e.target.value)}
+              placeholder="مثال: أريد رواية فلسفية عميقة أو كتاب برمجة حديث..."
+              className="flex-1 min-w-[200px] bg-slate-900 border border-purple-400/40 focus:border-amber-300 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white placeholder:text-slate-400 outline-none"
+            />
+            <button
+              type="submit"
+              disabled={aiLibrarianLoading}
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-cyan-500 text-slate-950 font-display font-black text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              {aiLibrarianLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="w-3.5 h-3.5" />
+              )}
+              <span>استشارة الأمين</span>
+            </button>
+          </form>
+          {aiLibrarianReply && (
+            <div className="rounded-xl bg-slate-900/90 border border-cyan-400/30 p-3 text-xs sm:text-sm text-slate-100 whitespace-pre-line leading-relaxed">
+              {aiLibrarianReply}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Hub Display Settings Drawer (Visible in Libraries Showcase) */}
       {!activeLibrary && hubSettingsOpen && (
@@ -1593,7 +1779,7 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
                   prefs.enable3DFrames
                     ? `${lib.frameStyle} hover:-translate-y-1.5 hover:[transform:rotateX(3deg)_translateY(-6px)]`
                     : 'border-white/20 hover:border-cyan-300/60 shadow-lg'
-                } overflow-hidden cursor-pointer transition-all duration-300 flex ${
+                } overflow-hidden cursor-pointer transition-transform duration-150 flex ${
                   isList ? 'flex-row items-center p-3 gap-4' : 'flex-col justify-between'
                 }`}
               >
@@ -1611,11 +1797,11 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
                     <img
                       src={lib.artworkUrl}
                       alt={lib.name}
-                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/25 to-transparent" />
                     {pulledCount > 0 && (
-                      <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-slate-950/85 border border-amber-300/50 text-[10px] font-black text-amber-200 backdrop-blur-sm">
+                      <div className="absolute top-2.5 right-2.5 px-2.5 py-1 rounded-lg bg-slate-950/85 border border-amber-300/50 text-[10px] font-black text-amber-200 backdrop-blur-sm tabular-nums">
                         {pulledCount} رواية وكتاب جاهز
                       </div>
                     )}
@@ -2400,6 +2586,29 @@ export const ConnectedLibrariesSection: React.FC<ConnectedLibrariesSectionProps>
                             <span>نشر</span>
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => cycleBookShelf(book)}
+                          title="تبديل حالة القراءة (أقرؤه الآن / لاحقاً / مكتمل)"
+                          className={`py-2 px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors duration-150 ${
+                            proState.bookMeta[book.id]?.shelf === 'reading'
+                              ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                              : proState.bookMeta[book.id]?.shelf === 'want_to_read'
+                              ? 'bg-amber-500/25 border-amber-400 text-amber-100'
+                              : proState.bookMeta[book.id]?.shelf === 'completed'
+                              ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100'
+                              : 'bg-slate-800 border-white/15 hover:border-cyan-400/50 text-slate-300'
+                          }`}
+                        >
+                          {proState.bookMeta[book.id]?.shelf === 'reading' ? (
+                            <Clock3 className="w-3.5 h-3.5" />
+                          ) : proState.bookMeta[book.id]?.shelf === 'completed' ? (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          ) : (
+                            <BookmarkPlus className="w-3.5 h-3.5" />
+                          )}
+                        </button>
 
                         {onImportBookFile && (
                           <button

@@ -96,12 +96,7 @@ import {
   extractMentions,
   notifyMentionedUsers,
 } from './utils/superFeaturesCloud';
-import { PUBLISHED_FANTASY_NOVELS } from './data/publishedFantasyNovels';
-import {
-  ALL_ORIGINAL_NOVELS,
-  CURATED_BROWSER_NOVELS,
-  mergeNovelsCatalog,
-} from './data/originalNovels';
+import { mergeNovelsCatalog } from './data/originalNovels';
 import type {
   AppMessage,
   AppNotification,
@@ -119,8 +114,10 @@ import type {
   PanelId,
   PanelRect,
   PostComment,
+  PostCreateExtras,
   PostPollOption,
   PostPrivacy,
+  PostQuoteSnapshot,
   PostReactionType,
   RegisteredUser,
   SavedAccountProfile,
@@ -148,6 +145,7 @@ import { DelightStudioPanel } from './components/panels/DelightStudioPanel';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { MegaHubPanel, type MegaHubTabId } from './components/panels/MegaHubPanel';
+import { UniverseHubModal } from './components/panels/UniverseHubModal';
 import {
   applyMegaThemePreset,
   loadMegaState,
@@ -507,12 +505,10 @@ export default function App() {
   const [incomingCall, setIncomingCall] = useState<CallSession | null>(null);
 
   const [activeNovelId, setActiveNovelId] = useState<string>(
-    PUBLISHED_FANTASY_NOVELS[0]?.id ?? initial.novels[0]?.id ?? 'warith-al-anqa'
+    initial.novels[0]?.id ?? ''
   );
   const [activeChapterId, setActiveChapterId] = useState<string>(
-    PUBLISHED_FANTASY_NOVELS[0]?.chapters[0]?.id ??
-      initial.novels[0]?.chapters[0]?.id ??
-      'phoenix-ch-1'
+    initial.novels[0]?.chapters[0]?.id ?? ''
   );
 
   // Adaptive Edge-to-Edge Viewport Stage Dimensions (Strictly locked when software keyboard opens)
@@ -569,6 +565,7 @@ export default function App() {
   // Flying Panel State
   const [expandedPanel, setExpandedPanel] = useState<PanelId | null>(null);
   const [megaHubInitialTab, setMegaHubInitialTab] = useState<MegaHubTabId>('watch');
+  const [universeHubOpen, setUniverseHubOpen] = useState(false);
   const [onboardingTourOpen, setOnboardingTourOpen] = useState(false);
   const [libraryDefaultTab, setLibraryDefaultTab] = useState<'my-library' | 'connected'>('my-library');
   const [originRect, setOriginRect] = useState<PanelRect | null>(null);
@@ -669,13 +666,15 @@ export default function App() {
     const goOnline = () => {
       setIsOnline(true);
       void setFirestoreNetworkOnline(true)
-        .then(() => testConnection())
+        .then(() => {
+          if (auth.currentUser) return testConnection();
+          return undefined;
+        })
         .then(() => triggerSync());
       showToast('تم استعادة الاتصال بالإنترنت — جاري مزامنة المنصة');
     };
     const goOffline = () => {
       setIsOnline(false);
-      void setFirestoreNetworkOnline(false);
       showToast('أنت في وضع عدم الاتصال — جميع الروايات ومنشوراتك ورسائلك محفوظة بأمان');
     };
     window.addEventListener('online', goOnline);
@@ -710,9 +709,6 @@ export default function App() {
 
   // 1. Firebase Auth & Profile/Private-Settings Hydration (With Offline Entry Support)
   useEffect(() => {
-    if (!navigator.onLine) {
-      void setFirestoreNetworkOnline(false);
-    }
     const unsub = onAuthStateChanged(auth, async (fbUser) => {
       if (!fbUser) {
         if (!navigator.onLine && latestSettingsRef.current.isAuthenticated) {
@@ -949,11 +945,16 @@ export default function App() {
     const userRef = doc(db, 'users', uid);
 
     const pushPresence = (online: boolean) => {
-      void updateDoc(userRef, {
-        isOnline: online && latestSettingsRef.current.showOnlineStatus,
-        lastSeenAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      }).catch(() => {});
+      void setDoc(
+        userRef,
+        {
+          uid,
+          isOnline: online && latestSettingsRef.current.showOnlineStatus,
+          lastSeenAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ).catch(() => {});
     };
 
     pushPresence(true);
@@ -1323,6 +1324,7 @@ export default function App() {
               typeof data.authorPhoto === 'string' ? data.authorPhoto : undefined,
             verified: Boolean(data.verified),
             timestamp: `${dateObj.toLocaleDateString('en-GB')} .. ${dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
+            createdAtMs: ms,
             content: String(data.content || ''),
             category: String(data.category || 'عام'),
             privacy,
@@ -1362,6 +1364,26 @@ export default function App() {
               : undefined,
             mentions: Array.isArray(data.mentions)
               ? data.mentions.filter((x): x is string => typeof x === 'string')
+              : undefined,
+            postBgTheme:
+              typeof data.postBgTheme === 'string' ? data.postBgTheme : undefined,
+            feelingMood:
+              typeof data.feelingMood === 'string' ? data.feelingMood : undefined,
+            quotedPost:
+              data.quotedPost && typeof data.quotedPost === 'object'
+                ? (data.quotedPost as PostQuoteSnapshot)
+                : undefined,
+            linkedNovelId:
+              typeof data.linkedNovelId === 'string' ? data.linkedNovelId : undefined,
+            linkedNovelTitle:
+              typeof data.linkedNovelTitle === 'string' ? data.linkedNovelTitle : undefined,
+            audioNoteUrl:
+              typeof data.audioNoteUrl === 'string' ? data.audioNoteUrl : undefined,
+            audioDurationSec:
+              typeof data.audioDurationSec === 'number' ? data.audioDurationSec : undefined,
+            hasSpoiler: Boolean(data.hasSpoiler),
+            threadParts: Array.isArray(data.threadParts)
+              ? data.threadParts.filter((x): x is string => typeof x === 'string')
               : undefined,
             mediaType:
               data.mediaType === 'image' || data.mediaType === 'video' || data.mediaType === 'pdf'
@@ -1418,12 +1440,33 @@ export default function App() {
                 : undefined,
             verified: Boolean(data.verified ?? true),
             timestamp: `${dateObj.toLocaleDateString('en-GB')} .. ${dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
+            createdAtMs: ms,
             content: String(data.content || ''),
             category: String(data.category || 'عام'),
             privacy: 'only_me',
             editedAt:
               typeof data.editedAt === 'number' ? data.editedAt : undefined,
             sharesCount: Number(data.sharesCount ?? 0),
+            postBgTheme:
+              typeof data.postBgTheme === 'string' ? data.postBgTheme : undefined,
+            feelingMood:
+              typeof data.feelingMood === 'string' ? data.feelingMood : undefined,
+            quotedPost:
+              data.quotedPost && typeof data.quotedPost === 'object'
+                ? (data.quotedPost as PostQuoteSnapshot)
+                : undefined,
+            linkedNovelId:
+              typeof data.linkedNovelId === 'string' ? data.linkedNovelId : undefined,
+            linkedNovelTitle:
+              typeof data.linkedNovelTitle === 'string' ? data.linkedNovelTitle : undefined,
+            audioNoteUrl:
+              typeof data.audioNoteUrl === 'string' ? data.audioNoteUrl : undefined,
+            audioDurationSec:
+              typeof data.audioDurationSec === 'number' ? data.audioDurationSec : undefined,
+            hasSpoiler: Boolean(data.hasSpoiler),
+            threadParts: Array.isArray(data.threadParts)
+              ? data.threadParts.filter((x): x is string => typeof x === 'string')
+              : undefined,
             mediaType:
               data.mediaType === 'image' || data.mediaType === 'video' || data.mediaType === 'pdf'
                 ? data.mediaType
@@ -1572,8 +1615,7 @@ export default function App() {
   const isReadablePublishedNovel = useMemo(
     () =>
       Boolean(activeNovelId) &&
-      (PUBLISHED_FANTASY_NOVELS.some((n) => n.id === activeNovelId) ||
-        cloudPublishedNovels.some((n) => n.id === activeNovelId)),
+      cloudPublishedNovels.some((n) => n.id === activeNovelId),
     [activeNovelId, cloudPublishedNovels]
   );
 
@@ -1802,18 +1844,12 @@ export default function App() {
   }, [activeAuthUid, accountEpoch, activeSlotId]);
 
   const displayedPublishedNovels = useMemo(
-    () =>
-      mergeNovelsCatalog(
-        cloudPublishedNovels,
-        PUBLISHED_FANTASY_NOVELS,
-        CURATED_BROWSER_NOVELS
-      ),
+    () => mergeNovelsCatalog(cloudPublishedNovels),
     [cloudPublishedNovels]
   );
 
   const allReadableNovels = useMemo(
-    () =>
-      mergeNovelsCatalog(displayedPublishedNovels, novels, ALL_ORIGINAL_NOVELS),
+    () => mergeNovelsCatalog(displayedPublishedNovels, novels),
     [displayedPublishedNovels, novels]
   );
 
@@ -1988,14 +2024,8 @@ export default function App() {
     setNotifications(loaded.notifications);
     setMessages(loaded.messages);
     setSettings(loaded.settings);
-    setActiveNovelId(
-      PUBLISHED_FANTASY_NOVELS[0]?.id ?? loaded.novels[0]?.id ?? 'warith-al-anqa'
-    );
-    setActiveChapterId(
-      PUBLISHED_FANTASY_NOVELS[0]?.chapters[0]?.id ??
-        loaded.novels[0]?.chapters[0]?.id ??
-        'phoenix-ch-1'
-    );
+    setActiveNovelId(loaded.novels[0]?.id ?? '');
+    setActiveChapterId(loaded.novels[0]?.chapters[0]?.id ?? '');
     setChatThreads(targetCache.chatThreads);
     setRegisteredUsers((prev) =>
       mergeAndPersistKnownUsers(
@@ -2350,11 +2380,17 @@ export default function App() {
     await rtc.hangUp();
     if (auth.currentUser) {
       try {
-        await updateDoc(doc(db, 'users', auth.currentUser.uid), {
-          isOnline: false,
-          lastSeenAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        const uid = auth.currentUser.uid;
+        await setDoc(
+          doc(db, 'users', uid),
+          {
+            uid,
+            isOnline: false,
+            lastSeenAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
       } catch {
         // Ignore
       }
@@ -2414,6 +2450,7 @@ export default function App() {
     pendingSwitchAccount ||
       openedFile ||
       pdfPickerOpen ||
+      universeHubOpen ||
       accountMenuOpen ||
       layoutMenuOpen ||
       filterDropdownOpen ||
@@ -2436,6 +2473,7 @@ export default function App() {
     pendingSwitchAccount,
     openedFile,
     pdfPickerOpen,
+    universeHubOpen,
     accountMenuOpen,
     layoutMenuOpen,
     filterDropdownOpen,
@@ -2459,6 +2497,10 @@ export default function App() {
       }
       if (pdfPickerOpen) {
         setPdfPickerOpen(false);
+        return;
+      }
+      if (universeHubOpen) {
+        setUniverseHubOpen(false);
         return;
       }
       if (accountMenuOpen || layoutMenuOpen || filterDropdownOpen) {
@@ -2489,6 +2531,7 @@ export default function App() {
     pendingSwitchAccount,
     openedFile,
     pdfPickerOpen,
+    universeHubOpen,
     accountMenuOpen,
     layoutMenuOpen,
     filterDropdownOpen,
@@ -2627,8 +2670,10 @@ export default function App() {
 
     if (auth.currentUser) {
       try {
+        const safeNovelDocId =
+          novel.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `novel_${Date.now()}`;
         await setDoc(
-          doc(db, 'users', auth.currentUser.uid, 'saved_novels', novel.id),
+          doc(db, 'users', auth.currentUser.uid, 'saved_novels', safeNovelDocId),
           {
             sourceNovelId: novel.id,
             title: novel.title.slice(0, 120),
@@ -2658,9 +2703,12 @@ export default function App() {
     );
     if (auth.currentUser && sourceId) {
       try {
-        await deleteDoc(
-          doc(db, 'users', auth.currentUser.uid, 'saved_novels', sourceId)
-        );
+        const safeSourceId = sourceId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+        if (safeSourceId) {
+          await deleteDoc(
+            doc(db, 'users', auth.currentUser.uid, 'saved_novels', safeSourceId)
+          );
+        }
       } catch {
         // Ignore
       }
@@ -2956,7 +3004,8 @@ export default function App() {
     category = 'عام',
     mediaFile?: File | null,
     privacy: PostPrivacy = 'public',
-    pollOptionLabels?: string[]
+    pollOptionLabels?: string[],
+    extras?: PostCreateExtras
   ) => {
     const now = new Date();
     const dateStr = now.toLocaleDateString('en-GB');
@@ -3009,6 +3058,35 @@ export default function App() {
       syncPayload.pollOptions = builtPollOptions;
       syncPayload.pollTotalVotes = 0;
       syncPayload.pollVoters = {};
+    }
+    if (extras?.postBgTheme) syncPayload.postBgTheme = extras.postBgTheme.slice(0, 40);
+    if (extras?.feelingMood) syncPayload.feelingMood = extras.feelingMood.slice(0, 60);
+    if (extras?.quotedPost) {
+      syncPayload.quotedPost = {
+        postId: extras.quotedPost.postId.slice(0, 120),
+        author: extras.quotedPost.author.slice(0, 80),
+        content: extras.quotedPost.content.slice(0, 400),
+        category: extras.quotedPost.category.slice(0, 60),
+      };
+    }
+    if (extras?.linkedNovelId && extras?.linkedNovelTitle) {
+      syncPayload.linkedNovelId = extras.linkedNovelId.slice(0, 120);
+      syncPayload.linkedNovelTitle = extras.linkedNovelTitle.slice(0, 140);
+    }
+    if (extras?.audioNoteUrl && extras.audioNoteUrl.length <= 420000) {
+      syncPayload.audioNoteUrl = extras.audioNoteUrl;
+      if (typeof extras.audioDurationSec === 'number') {
+        syncPayload.audioDurationSec = Math.max(1, Math.min(180, Math.round(extras.audioDurationSec)));
+      }
+    }
+    if (extras?.hasSpoiler) {
+      syncPayload.hasSpoiler = true;
+    }
+    if (Array.isArray(extras?.threadParts) && extras.threadParts.length > 0) {
+      syncPayload.threadParts = extras.threadParts
+        .map((p) => p.trim().slice(0, 600))
+        .filter(Boolean)
+        .slice(0, 6);
     }
     if (settings.photoUrl && settings.photoUrl.length <= 115000) {
       syncPayload.authorPhoto = settings.photoUrl;
@@ -3127,10 +3205,20 @@ export default function App() {
       author: safeAuthorName,
       verified: true,
       timestamp: `${dateStr} .. ${timeStr}`,
+      createdAtMs: Date.now(),
       content: safeContent,
       category: safeCategory,
       privacy,
       sharesCount: 0,
+      postBgTheme: extras?.postBgTheme,
+      feelingMood: extras?.feelingMood,
+      quotedPost: extras?.quotedPost,
+      linkedNovelId: extras?.linkedNovelId,
+      linkedNovelTitle: extras?.linkedNovelTitle,
+      audioNoteUrl: extras?.audioNoteUrl,
+      audioDurationSec: extras?.audioDurationSec,
+      hasSpoiler: extras?.hasSpoiler,
+      threadParts: extras?.threadParts,
       mediaType: preparedMedia?.mediaType,
       mediaUrl: preparedMedia?.mediaUrl ?? preparedMedia?.localPreviewUrl,
       mediaPosterUrl: uploadedVideoMeta?.mediaPosterUrl ?? preparedMedia?.mediaPosterUrl,
@@ -3398,7 +3486,9 @@ export default function App() {
 
     const fbUser = auth.currentUser;
     if (fbUser) {
-      const ref = doc(db, 'users', fbUser.uid, 'favorite_novels', targetId);
+      const safeFavId =
+        targetId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `fav_${Date.now()}`;
+      const ref = doc(db, 'users', fbUser.uid, 'favorite_novels', safeFavId);
       try {
         if (isFav) {
           await deleteDoc(ref);
@@ -4409,10 +4499,10 @@ export default function App() {
         ) : (
           <motion.div
             key="main-platform"
-            initial={{ opacity: 0, scale: 0.95 }}
+            initial={{ opacity: 0, scale: 0.98 }}
             animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, scale: 0.98 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             className={`relative z-10 h-[100lvh] w-screen overflow-hidden flex items-center justify-center p-2 sm:p-3 ${
               settings.menuHardwareAcceleration !== false ? 'menu-gpu-accel' : ''
             } ${
@@ -4625,9 +4715,23 @@ export default function App() {
                     }}
                     aria-label="مركز الميزات الضخمة"
                     title="مركز الميزات الضخمة (غرف القراءة، المجموعات، الريلز، التأليف، الصوتيات، الثيمات...)"
-                    className="btn-3d-gold relative w-10 h-10 rounded-full bg-gradient-to-br from-amber-400/25 via-cyan-500/25 to-fuchsia-500/25 border-2 border-amber-300/85 hover:border-cyan-300 flex items-center justify-center text-amber-200 hover:text-white cursor-pointer transition-transform hover:scale-105"
+                    className="btn-3d-gold relative w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-br from-amber-400/25 via-cyan-500/25 to-fuchsia-500/25 border-2 border-amber-300/85 hover:border-cyan-300 flex items-center justify-center text-amber-200 hover:text-white cursor-pointer transition-transform hover:scale-105 shrink-0"
                   >
                     <Sparkles className="w-4 h-4" />
+                  </button>
+
+                  {/* Stationary Compact Top-Bar Button for Universe Hub */}
+                  <button
+                    type="button"
+                    onClick={() => setUniverseHubOpen(true)}
+                    aria-label="الكون الشامل للميزات"
+                    title="الكون الشامل للميزات"
+                    dir="rtl"
+                    className="h-9 px-2.5 sm:px-3 rounded-xl bg-slate-950/90 hover:bg-fuchsia-950/70 border border-fuchsia-400/60 hover:border-cyan-300 text-fuchsia-100 hover:text-white flex items-center gap-1.5 text-[11px] font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                    <span className="hidden sm:inline">الكون الشامل</span>
+                    <span className="sm:hidden">الكون</span>
                   </button>
                 </div>
 
@@ -4882,6 +4986,11 @@ export default function App() {
                             onPublishNovel={handlePublishNovel}
                             onAddNovelComment={handleAddNovelComment}
                             onUpdateReaderSettings={handleUpdateSettings}
+                            onOpenConnectedLibraries={() => {
+                              setLibraryDefaultTab('connected');
+                              openFlyingPanel('library', libraryRef.current);
+                            }}
+                            onOpenPdfPicker={() => setPdfPickerOpen(true)}
                             onExpand={() =>
                               openFlyingPanel('novels', novelsRef.current)
                             }
@@ -4898,6 +5007,8 @@ export default function App() {
                             userName={settings.userName}
                             currentUid={authUser?.uid ?? ''}
                             photoUrl={settings.photoUrl}
+                            registeredUsers={registeredUsers}
+                            allNovels={allReadableNovels}
                             favoritePostIds={favoritePostIds}
                             favoritePosts={favoritedPosts}
                             favoriteNovels={favoritedNovels}
@@ -5045,14 +5156,14 @@ export default function App() {
                         key={`${item.id}-${index}`}
                         type="button"
                         onClick={(e) => openFlyingPanel(item.id, e.currentTarget)}
-                        className={`group relative flex-1 max-w-[108px] flex flex-col items-center justify-center transition-all duration-300 hover:-translate-y-2 cursor-pointer ${
+                        className={`group relative flex-1 max-w-[108px] flex flex-col items-center justify-center transition-transform duration-150 hover:-translate-y-2 cursor-pointer ${
                           isHero
                             ? 'h-[82px] drop-shadow-[0_6px_0_rgba(146,64,14,0.95)]'
                             : 'h-[70px] drop-shadow-[0_5px_0_rgba(12,74,110,0.95)]'
                         }`}
                       >
                         <div
-                          className={`hex-dock-btn absolute inset-0 transition-all duration-300 ${
+                          className={`hex-dock-btn absolute inset-0 transition-colors duration-150 ${
                             isHero
                               ? 'bg-gradient-to-b from-amber-300 via-amber-500 to-orange-600 shadow-[0_0_32px_rgba(251,191,36,0.85)]'
                               : 'bg-gradient-to-b from-cyan-400/90 via-blue-500/75 to-purple-500/85 group-hover:from-cyan-300 group-hover:to-amber-300'
@@ -5137,6 +5248,11 @@ export default function App() {
             onPublishNovel={handlePublishNovel}
             onAddNovelComment={handleAddNovelComment}
             onUpdateReaderSettings={handleUpdateSettings}
+            onOpenConnectedLibraries={() => {
+              setLibraryDefaultTab('connected');
+              openFlyingPanel('library', libraryRef.current);
+            }}
+            onOpenPdfPicker={() => setPdfPickerOpen(true)}
             onExpand={() => {}}
           />
         )}
@@ -5148,12 +5264,18 @@ export default function App() {
             userName={settings.userName}
             currentUid={authUser?.uid ?? ''}
             photoUrl={settings.photoUrl}
+            registeredUsers={registeredUsers}
+            allNovels={allReadableNovels}
             favoritePostIds={favoritePostIds}
             favoritePosts={favoritedPosts}
             favoriteNovels={favoritedNovels}
             pendingAttachment={pendingPostAttachment}
             onConsumePendingAttachment={() => setPendingPostAttachment(null)}
             onOpenCreativeStudio={() => setExpandedPanel('creative')}
+            onOpenUserChat={(uid) => {
+              setSelectedChatPeerId(uid);
+              setExpandedPanel('chat');
+            }}
             onToggleFavoritePost={(post) =>
               void handleToggleFavoritePost(post)
             }
@@ -5229,6 +5351,7 @@ export default function App() {
             activeNovelId={activeNovelId}
             currentUserName={settings.userName}
             currentUserEmail={auth.currentUser?.email || ''}
+            currentUid={authUser?.uid ?? ''}
             onSelectNovel={handleSelectNovel}
             onOpenReader={(novelId) => {
               handleSelectNovel(novelId);
@@ -5338,7 +5461,18 @@ export default function App() {
             posts={displayedPosts}
             registeredUsers={registeredUsers}
             initialTab={megaHubInitialTab}
+            favoritePostIds={favoritePostIds}
             onAddPost={handleAddPost}
+            onToggleFavoritePost={(post) => void handleToggleFavoritePost(post)}
+            onToggleLike={(postId) => void handleToggleLike(postId)}
+            onReactPost={(postId, reaction) => void handleReactPost(postId, reaction)}
+            onAddComment={(postId, txt) => void handleAddComment(postId, txt)}
+            onCommentsSynced={handleCommentsSynced}
+            onSharePost={(post) => void handleSharePost(post)}
+            onOpenNovel={(novelId) => {
+              handleSelectNovel(novelId);
+              setExpandedPanel('novels');
+            }}
             onPublishNovel={handlePublishNovel}
             onReplayOnboarding={handleReplayOnboarding}
             onToast={showToast}
@@ -5470,6 +5604,35 @@ export default function App() {
           setMegaHubInitialTab('watch');
           openFlyingPanel(pid);
         }}
+        onToast={showToast}
+      />
+
+
+
+      {/* Full 26-Feature Universe Hub Modal with Detailed Per-Feature Settings */}
+      <UniverseHubModal
+        isOpen={universeHubOpen}
+        onClose={() => setUniverseHubOpen(false)}
+        userName={settings.userName || authUser?.displayName || 'عضو منصة عاصم'}
+        novels={allReadableNovels}
+        posts={displayedPosts}
+        registeredUsers={registeredUsers}
+        onOpenLiveStream={() => {
+          setUniverseHubOpen(false);
+          setMegaHubInitialTab('live');
+          openFlyingPanel('mega_hub');
+        }}
+        onOpenChatWithUser={(uid) => {
+          setUniverseHubOpen(false);
+          setSelectedChatPeerId(uid);
+          openFlyingPanel('chat');
+        }}
+        onOpenNovel={(novelId) => {
+          setUniverseHubOpen(false);
+          handleSelectNovel(novelId);
+          openFlyingPanel('novels');
+        }}
+        onAddPost={handleAddPost}
         onToast={showToast}
       />
     </div>

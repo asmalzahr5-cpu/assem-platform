@@ -28,6 +28,7 @@ import {
 import { ALL_ORIGINAL_NOVELS } from '../../data/originalNovels';
 import { auth, authFetch } from '../../firebase';
 import { ThreeSceneStudio } from './ThreeSceneStudio';
+import { AssemAiImageCreator } from './AssemAiImageCreator';
 import { resolveClientKnowledgeFallback } from '../../utils/clientKnowledgeFallback';
 import {
   addLocalSemanticItem,
@@ -48,6 +49,7 @@ import type { AppSettings } from '../../types';
 
 export type AiHubToolId =
   | 'chatbot'
+  | 'image_gen'
   | 'voice'
   | 'translate'
   | 'docs'
@@ -132,6 +134,7 @@ interface SqlWorkspaceRow {
 
 const TOOL_TABS: Array<{ id: AiHubToolId; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'chatbot', label: 'المحادثة الذكية', icon: Bot },
+  { id: 'image_gen', label: 'إنشاء الصور بالوصف', icon: ImageIcon },
   { id: 'voice', label: 'محادثة صوتية', icon: Mic },
   { id: 'translate', label: 'ترجمة فورية', icon: Languages },
   { id: 'docs', label: 'تحليل الملفات', icon: FileText },
@@ -2292,6 +2295,17 @@ export const AiToolsHub: React.FC<AiToolsHubProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* 1B. DESCRIPTION-DRIVEN IMAGE CREATOR */}
+      {activeTab === 'image_gen' && (
+        <AssemAiImageCreator
+          cardSurface={cardSurface}
+          innerSurface={innerSurface}
+          primaryBtn={primaryBtn}
+          onSaveToSqlWorkspace={saveToSqlWorkspace}
+          onToast={onToast}
+        />
       )}
 
       {/* 8. THREE.JS INTERACTIVE 3D STUDIO */}

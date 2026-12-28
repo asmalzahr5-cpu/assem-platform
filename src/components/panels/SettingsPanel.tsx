@@ -3850,12 +3850,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <span className="text-xs text-sky-200 block">
                   سرعة طيران وتكبير القوائم
                 </span>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {(
                     [
-                      ['ultra-slow', 'بطيء مهيب'],
-                      ['slow', 'بطيء سلس'],
-                      ['normal', 'سريع'],
+                      ['turbo', 'فائق السلاسة'],
+                      ['normal', 'سريع سلس'],
+                      ['slow', 'متوسط سلس'],
+                      ['ultra-slow', 'مهيب'],
                     ] as const
                   ).map(([speed, label]) => (
                     <button

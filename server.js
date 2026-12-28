@@ -3293,6 +3293,278 @@ ${liveFallback.reply.slice(
       res.status(500).json({ error: msg });
     }
   });
+  app.post("/api/ai/assem-create-image", async (req, res) => {
+    try {
+      const {
+        prompt = "",
+        style = "realistic",
+        aspectRatio = "1:1",
+        mode = "auto"
+      } = req.body || {};
+      const cleanPrompt = String(prompt || "").trim();
+      if (!cleanPrompt) {
+        res.status(400).json({ error: "\u064A\u0631\u062C\u0649 \u0643\u062A\u0627\u0628\u0629 \u0648\u0635\u0641 \u0627\u0644\u0635\u0648\u0631\u0629 \u0623\u0648\u0644\u0627\u064B" });
+        return;
+      }
+      const ai = getGeminiClient();
+      let plan = {
+        englishQuery: cleanPrompt,
+        arabicTitle: cleanPrompt.slice(0, 48),
+        mood: "cosmic",
+        skyTop: "#08102a",
+        skyMid: "#1e1b4b",
+        horizonGlow: "#f59e0b",
+        terrainColor: "#0f172a",
+        accentColor: "#38bdf8",
+        subjects: ["mountain", "stars"],
+        weatherEffect: "glow"
+      };
+      if (ai) {
+        try {
+          const interaction = await Promise.race([
+            ai.interactions.create({
+              model: "gemini-3.5-flash-lite",
+              input: `Analyze this visual description: "${cleanPrompt}". Desired style: "${style}", aspectRatio: "${aspectRatio}". Output JSON describing an accurate English photographic search query (2-5 clear nouns) and rich lighting/scene colors.`,
+              store: false,
+              response_format: {
+                type: "text",
+                mime_type: "application/json",
+                schema: {
+                  type: "object",
+                  properties: {
+                    englishQuery: { type: "string" },
+                    arabicTitle: { type: "string" },
+                    mood: { type: "string" },
+                    skyTop: { type: "string" },
+                    skyMid: { type: "string" },
+                    horizonGlow: { type: "string" },
+                    terrainColor: { type: "string" },
+                    accentColor: { type: "string" },
+                    subjects: { type: "array", items: { type: "string" } },
+                    weatherEffect: { type: "string" }
+                  },
+                  required: [
+                    "englishQuery",
+                    "arabicTitle",
+                    "mood",
+                    "skyTop",
+                    "skyMid",
+                    "horizonGlow",
+                    "terrainColor",
+                    "accentColor",
+                    "subjects",
+                    "weatherEffect"
+                  ]
+                }
+              }
+            }),
+            new Promise(
+              (_, reject) => setTimeout(() => reject(new Error("Gemini planner timeout")), 12e3)
+            )
+          ]);
+          const jsonText = interaction.output_text?.trim();
+          if (jsonText) {
+            const parsed = JSON.parse(jsonText);
+            if (parsed.englishQuery) plan = { ...plan, ...parsed };
+          }
+        } catch {
+        }
+      }
+      let realPhotos = [];
+      if (mode !== "art") {
+        const candidates = await searchWebImagesCombined(plan.englishQuery || cleanPrompt);
+        const topCandidates = candidates.slice(0, 4);
+        const downloaded = await Promise.all(
+          topCandidates.map(async (item) => {
+            try {
+              const targetUrl = item.thumbUrl || item.fullUrl;
+              if (!targetUrl || isBlockedPrivateUrl(targetUrl)) return null;
+              const imgResp = await fetch(targetUrl, {
+                headers: { "User-Agent": BROWSER_USER_AGENT },
+                signal: AbortSignal.timeout(5500)
+              });
+              if (!imgResp.ok) return null;
+              const rawCt = (imgResp.headers.get("content-type") || "image/jpeg").split(";")[0].trim().toLowerCase();
+              if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(rawCt)) return null;
+              const buf = Buffer.from(await imgResp.arrayBuffer());
+              if (buf.byteLength < 800 || buf.byteLength > 45e5) return null;
+              return {
+                title: item.title || plan.arabicTitle,
+                dataUrl: `data:${rawCt};base64,${buf.toString("base64")}`,
+                sourceUrl: item.fullUrl || item.thumbUrl,
+                source: item.source
+              };
+            } catch {
+              return null;
+            }
+          })
+        );
+        realPhotos = downloaded.filter((x) => Boolean(x));
+      }
+      res.json({
+        plan,
+        photos: realPhotos
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "\u062A\u0639\u0630\u0631 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u0635\u0648\u0631\u0629";
+      res.status(500).json({ error: msg });
+    }
+  });
+  app.post("/api/ai/ocr-book", async (req, res) => {
+    try {
+      const {
+        dataUrl = "",
+        fixDiacritics = true,
+        includeSummary = true
+      } = req.body || {};
+      const match = String(dataUrl).match(/^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        res.status(400).json({ error: "\u064A\u0631\u062C\u0649 \u0631\u0641\u0639 \u0635\u0648\u0631\u0629 \u0635\u0627\u0644\u062D\u0629 \u0628\u0635\u064A\u063A\u0629 PNG \u0623\u0648 JPG \u0623\u0648 WebP" });
+        return;
+      }
+      const mimeType = match[1];
+      const base64Data = match[2];
+      if (base64Data.length > 7e6) {
+        res.status(400).json({ error: "\u062D\u062C\u0645 \u0627\u0644\u0635\u0648\u0631\u0629 \u0643\u0628\u064A\u0631 \u062C\u062F\u0627\u064B\u060C \u064A\u0631\u062C\u0649 \u0627\u062E\u062A\u064A\u0627\u0631 \u0635\u0648\u0631\u0629 \u0623\u0635\u063A\u0631" });
+        return;
+      }
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({ error: "\u062E\u062F\u0645\u0629 \u0627\u0644\u062A\u062D\u0644\u064A\u0644 \u0627\u0644\u0628\u0635\u0631\u064A \u063A\u064A\u0631 \u0645\u062A\u0648\u0641\u0631\u0629 \u0645\u0624\u0642\u062A\u0627\u064B \u0641\u064A \u0627\u0644\u062E\u0627\u062F\u0645." });
+        return;
+      }
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model: "gemini-3.5-flash-lite",
+          store: false,
+          input: [
+            {
+              type: "image",
+              mime_type: mimeType,
+              data: base64Data
+            },
+            {
+              type: "text",
+              text: `Extract all readable text verbatim from this book page or image cleanly.${fixDiacritics ? " Correct broken line wraps and punctuation carefully while preserving Arabic & English accuracy." : ""}${includeSummary ? " Also provide a concise Arabic summary and up to 4 notable vocabulary terms with brief Arabic explanations." : ""}`
+            }
+          ],
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                extractedText: { type: "string" },
+                detectedLanguage: { type: "string" },
+                summary: { type: "string" },
+                vocabulary: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      word: { type: "string" },
+                      meaning: { type: "string" }
+                    },
+                    required: ["word", "meaning"]
+                  }
+                }
+              },
+              required: ["extractedText", "detectedLanguage", "summary", "vocabulary"]
+            }
+          }
+        }),
+        new Promise(
+          (_, reject) => setTimeout(() => reject(new Error("OCR timeout")), 22e3)
+        )
+      ]);
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        res.status(502).json({ error: "\u0644\u0645 \u064A\u062A\u0645 \u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0646\u0635 \u0648\u0627\u0636\u062D \u0645\u0646 \u0627\u0644\u0635\u0648\u0631\u0629" });
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      res.json(parsed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "\u062A\u0639\u0630\u0631 \u0642\u0631\u0627\u0621\u0629 \u0627\u0644\u0646\u0635 \u0645\u0646 \u0627\u0644\u0635\u0648\u0631\u0629";
+      res.status(500).json({ error: msg });
+    }
+  });
+  app.post("/api/ai/bilingual-translate", async (req, res) => {
+    try {
+      const {
+        text: text2 = "",
+        targetLang = "English",
+        includePhonetics = true
+      } = req.body || {};
+      const cleanText = String(text2 || "").trim().slice(0, 2600);
+      if (!cleanText) {
+        res.status(400).json({ error: "\u064A\u0631\u062C\u0649 \u0625\u062F\u062E\u0627\u0644 \u0646\u0635 \u0644\u0644\u0642\u0631\u0627\u0621\u0629 \u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629" });
+        return;
+      }
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({ error: "\u062E\u062F\u0645\u0629 \u0627\u0644\u062A\u0631\u062C\u0645\u0629 \u0627\u0644\u0633\u062D\u0627\u0628\u064A\u0629 \u063A\u064A\u0631 \u0645\u062A\u0648\u0641\u0631\u0629 \u062D\u0627\u0644\u064A\u0627\u064B." });
+        return;
+      }
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model: "gemini-3.5-flash-lite",
+          store: false,
+          input: `Split this Arabic literary text into 3-6 natural short sentences and translate each sentence into ${targetLang}.${includePhonetics ? " Include a brief Arabic phonetic pronunciation guide for the translated sentence." : ""} Also extract 4 useful vocabulary flashcards from the translation.
+
+Text:
+${cleanText}`,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                pairs: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      arabic: { type: "string" },
+                      translated: { type: "string" },
+                      phonetic: { type: "string" }
+                    },
+                    required: ["arabic", "translated", "phonetic"]
+                  }
+                },
+                flashcards: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      term: { type: "string" },
+                      meaningAr: { type: "string" },
+                      example: { type: "string" }
+                    },
+                    required: ["term", "meaningAr", "example"]
+                  }
+                }
+              },
+              required: ["pairs", "flashcards"]
+            }
+          }
+        }),
+        new Promise(
+          (_, reject) => setTimeout(() => reject(new Error("Translate timeout")), 18e3)
+        )
+      ]);
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        res.status(502).json({ error: "\u062A\u0639\u0630\u0631 \u062A\u062C\u0647\u064A\u0632 \u0627\u0644\u0642\u0631\u0627\u0621\u0629 \u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629" });
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      res.json(parsed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "\u062A\u0639\u0630\u0631 \u062A\u0631\u062C\u0645\u0629 \u0627\u0644\u0646\u0635";
+      res.status(500).json({ error: msg });
+    }
+  });
   app.post("/api/browser/search", async (req, res) => {
     try {
       const { query = "", engine = "all" } = req.body || {};

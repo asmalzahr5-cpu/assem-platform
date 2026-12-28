@@ -1,22 +1,45 @@
+import type {
+  StoryAudience,
+  StoryBgEffect,
+  StoryExpiryOption,
+  StoryFilterId,
+  StoryFontPresetId,
+  StoryReplyPolicy,
+  StoryTextAlign,
+  StoryTextAnimation,
+  StoryTextSize,
+  StoryThemePresetId,
+} from './storySettingsStore';
+
 export type StoryKind = 'text' | 'image' | 'video';
 
-export type StoryThemeId =
-  | 'cosmic-nebula'
-  | 'golden-phoenix'
-  | 'emerald-night'
-  | 'royal-sunset'
-  | 'ocean-aurora'
-  | 'crimson-silk'
-  | 'midnight-velvet'
-  | 'amber-desert';
+export type StoryThemeId = StoryThemePresetId;
 
-export type StoryFontId = 'cairo' | 'amiri' | 'tajawal';
+export type StoryFontId = StoryFontPresetId;
 
 export interface StoryReply {
   id: string;
   author: string;
   text: string;
   createdAtMs: number;
+  anonymous?: boolean;
+}
+
+export interface StoryPollData {
+  question: string;
+  options: Array<{ id: string; text: string; votes: number }>;
+  userVotedId?: string;
+}
+
+export interface StoryQuestionBoxData {
+  prompt: string;
+  allowAnonymous: boolean;
+  answers: Array<{ id: string; author: string; text: string; atMs: number }>;
+}
+
+export interface StoryCountdownData {
+  title: string;
+  targetMs: number;
 }
 
 export interface UserStory {
@@ -29,10 +52,35 @@ export interface UserStory {
   mediaUrl?: string;
   themeId: StoryThemeId;
   fontId?: StoryFontId;
+  bgEffect?: StoryBgEffect;
+  textAlign?: StoryTextAlign;
+  textSize?: StoryTextSize;
+  textAnim?: StoryTextAnimation;
+  filter?: StoryFilterId;
   moodLabel?: string;
   moodEmoji?: string;
+  audience?: StoryAudience;
+  replyPolicy?: StoryReplyPolicy;
+  allowReactions?: boolean;
+  allowReshare?: boolean;
+  protectContent?: boolean;
+  showWatermark?: boolean;
+  expiryHours?: StoryExpiryOption;
+  expiresAtMs?: number;
+  durationSec?: number;
+  pinnedHighlight?: boolean;
+  highlightAlbum?: string;
+  archived?: boolean;
+  poll?: StoryPollData;
+  questionBox?: StoryQuestionBoxData;
+  countdown?: StoryCountdownData;
+  locationLabel?: string;
+  bookLabel?: string;
+  musicLabel?: string;
+  linkUrl?: string;
   createdAtMs: number;
   views: number;
+  viewerNames?: string[];
   reactions: Record<string, number>;
   replies: StoryReply[];
   viewed?: boolean;
@@ -94,6 +142,30 @@ export const STORY_THEMES: StoryTheme[] = [
     gradientClass: 'bg-gradient-to-br from-stone-900 via-amber-900 to-yellow-800',
     ringClass: 'from-yellow-300 via-amber-400 to-stone-400',
   },
+  {
+    id: 'quantum-teal',
+    label: 'فيروزي مستقبلي',
+    gradientClass: 'bg-gradient-to-br from-slate-950 via-cyan-900 to-emerald-800',
+    ringClass: 'from-cyan-300 via-teal-400 to-emerald-400',
+  },
+  {
+    id: 'velvet-orchid',
+    label: 'أوركيد مخملي',
+    gradientClass: 'bg-gradient-to-br from-purple-950 via-fuchsia-900 to-pink-800',
+    ringClass: 'from-fuchsia-300 via-pink-400 to-purple-400',
+  },
+  {
+    id: 'desert-rose',
+    label: 'وردة الصحراء',
+    gradientClass: 'bg-gradient-to-br from-stone-950 via-rose-950 to-orange-900',
+    ringClass: 'from-rose-300 via-orange-300 to-amber-300',
+  },
+  {
+    id: 'arctic-glass',
+    label: 'زجاج قطبي',
+    gradientClass: 'bg-gradient-to-br from-slate-900 via-blue-950 to-cyan-950',
+    ringClass: 'from-sky-200 via-blue-300 to-cyan-300',
+  },
 ];
 
 export const STORY_MOODS: Array<{ emoji: string; label: string }> = [
@@ -105,9 +177,11 @@ export const STORY_MOODS: Array<{ emoji: string; label: string }> = [
   { emoji: '🎧', label: 'يستمع' },
   { emoji: '🚀', label: 'إنجاز جديد' },
   { emoji: '💛', label: 'ممتن' },
+  { emoji: '🎯', label: 'تركيز عميق' },
+  { emoji: '🌍', label: 'رحلة جديدة' },
 ];
 
-export const STORY_REACTIONS = ['❤️', '🔥', '✨', '👏', '📚', '😮'];
+export const STORY_REACTIONS = ['❤️', '🔥', '✨', '👏', '📚', '😮', '💡', '😂'];
 
 export interface DailyQuote {
   text: string;
@@ -158,107 +232,44 @@ export const DAILY_LITERARY_QUOTES: DailyQuote[] = [
   },
 ];
 
-const STORIES_STORAGE_KEY = 'assem_stories_v1';
-const STORY_TTL_MS = 48 * 60 * 60 * 1000;
-
-function createSeedStories(): UserStory[] {
-  const now = Date.now();
-  return [
-    {
-      id: 'seed-story-1',
-      authorName: 'عاصم زاهر',
-      isOwn: false,
-      kind: 'text',
-      text: 'أهلاً بكم في مساحة القصص والحالات ✨\nشاركوا لحظاتكم، اقتباساتكم المفضلة، وصور كتبكم اليومية!',
-      themeId: 'cosmic-nebula',
-      fontId: 'cairo',
-      moodEmoji: '✨',
-      moodLabel: 'مستلهم',
-      createdAtMs: now - 25 * 60 * 1000,
-      views: 128,
-      reactions: { '❤️': 42, '✨': 29, '🔥': 18 },
-      replies: [
-        {
-          id: 'seed-rep-1',
-          author: 'قارئ عاصم',
-          text: 'إضافة رائعة جداً والواجهة فخمة!',
-          createdAtMs: now - 12 * 60 * 1000,
-        },
-      ],
-      viewed: false,
-    },
-    {
-      id: 'seed-story-2',
-      authorName: 'نادي الفانتازيا',
-      isOwn: false,
-      kind: 'text',
-      text: '«في أرض زيكولا لا تُشترى الأحلام بالذهب، بل بما يبقى من ذكائك...»\nما الرواية الخيالية التي لا تُنسى لديك؟',
-      themeId: 'golden-phoenix',
-      fontId: 'amiri',
-      moodEmoji: '📚',
-      moodLabel: 'يقرأ الآن',
-      createdAtMs: now - 95 * 60 * 1000,
-      views: 94,
-      reactions: { '📚': 37, '❤️': 24 },
-      replies: [],
-      viewed: false,
-    },
-    {
-      id: 'seed-story-3',
-      authorName: 'ليالي الأدب',
-      isOwn: false,
-      kind: 'text',
-      text: 'أجمل ساعة في اليوم: هدوء المساء + كوب قهوة + فصل جديد من رواية دافئة ☕🌙',
-      themeId: 'emerald-night',
-      fontId: 'tajawal',
-      moodEmoji: '☕',
-      moodLabel: 'قهوة مسائية',
-      createdAtMs: now - 3 * 60 * 60 * 1000,
-      views: 76,
-      reactions: { '❤️': 31, '👏': 12 },
-      replies: [],
-      viewed: false,
-    },
-    {
-      id: 'seed-story-4',
-      authorName: 'همسات القمر',
-      isOwn: false,
-      kind: 'text',
-      text: 'أكثر من ١٧ ألف كتاب ورواية صارت بين أيديكم الآن في مكتبات المنصة. ابدأ رحلتك القادمة!',
-      themeId: 'royal-sunset',
-      fontId: 'cairo',
-      moodEmoji: '🚀',
-      moodLabel: 'إنجاز جديد',
-      createdAtMs: now - 5 * 60 * 60 * 1000,
-      views: 112,
-      reactions: { '🔥': 45, '👏': 28 },
-      replies: [],
-      viewed: false,
-    },
-  ];
-}
+const STORY_DRAFT_KEY = 'assem_story_draft_v2';
 
 export function loadStories(): UserStory[] {
+  return [];
+}
+
+export function saveStories(_stories: UserStory[]): void {
+  // Stories are now persisted solely in Cloud Firestore so views and counts are 100% real.
+}
+
+export interface StoryComposerDraft {
+  text: string;
+  themeId: StoryThemeId;
+  fontId: StoryFontId;
+  bgEffect: StoryBgEffect;
+  moodLabel?: string;
+}
+
+export function loadStoryDraft(): StoryComposerDraft | null {
   try {
-    const raw = localStorage.getItem(STORIES_STORAGE_KEY);
-    if (!raw) return createSeedStories();
-    const parsed = JSON.parse(raw) as UserStory[];
-    if (!Array.isArray(parsed) || parsed.length === 0) return createSeedStories();
-    const now = Date.now();
-    const active = parsed.filter(
-      (s) => s && typeof s.id === 'string' && (!s.isOwn || now - s.createdAtMs < STORY_TTL_MS)
-    );
-    return active.length > 0 ? active : createSeedStories();
+    const raw = localStorage.getItem(STORY_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoryComposerDraft;
+    return parsed && typeof parsed.text === 'string' ? parsed : null;
   } catch {
-    return createSeedStories();
+    return null;
   }
 }
 
-export function saveStories(stories: UserStory[]): void {
+export function saveStoryDraft(draft: StoryComposerDraft | null): void {
   try {
-    localStorage.setItem(STORIES_STORAGE_KEY, JSON.stringify(stories.slice(0, 40)));
+    if (!draft || !draft.text.trim()) {
+      localStorage.removeItem(STORY_DRAFT_KEY);
+      return;
+    }
+    localStorage.setItem(STORY_DRAFT_KEY, JSON.stringify(draft));
   } catch {
-    // Ignore quota errors (e.g., large data URLs)
+    // ignore
   }
 }
 
@@ -273,5 +284,30 @@ export function formatStoryTimeAgo(ms: number): string {
   if (mins < 60) return `منذ ${mins} د`;
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `منذ ${hrs} س`;
-  return 'أمس';
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'أمس';
+  return `منذ ${days} ي`;
+}
+
+export function formatStoryRemaining(expiresAtMs?: number, pinned?: boolean): string {
+  if (pinned || !expiresAtMs) return 'مثبّتة';
+  const diffMs = expiresAtMs - Date.now();
+  if (diffMs <= 0) return 'منتهية';
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return `متبقي ${Math.max(1, mins)} د`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 48) return `متبقي ${hrs} س`;
+  const days = Math.floor(hrs / 24);
+  return `متبقي ${days} ي`;
+}
+
+export function formatCountdownLabel(targetMs: number): string {
+  const diff = Math.max(0, targetMs - Date.now());
+  if (diff === 0) return 'انطلق الآن!';
+  const d = Math.floor(diff / 86400000);
+  const h = Math.floor((diff % 86400000) / 3600000);
+  const m = Math.floor((diff % 3600000) / 60000);
+  const s = Math.floor((diff % 60000) / 1000);
+  if (d > 0) return `${d}ي : ${String(h).padStart(2, '0')}س : ${String(m).padStart(2, '0')}د`;
+  return `${String(h).padStart(2, '0')} : ${String(m).padStart(2, '0')} : ${String(s).padStart(2, '0')}`;
 }

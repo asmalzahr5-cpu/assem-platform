@@ -31,6 +31,7 @@ import type {
   MediaFileItem,
   Novel,
   NovelComment,
+  PostCreateExtras,
   PostPrivacy,
   RegisteredUser,
   SavedAccountProfile,
@@ -118,7 +119,9 @@ interface WhatsAppLayoutProps {
     content: string,
     category?: string,
     mediaFile?: File | null,
-    privacy?: PostPrivacy
+    privacy?: PostPrivacy,
+    pollOptionLabels?: string[],
+    extras?: PostCreateExtras
   ) => void | Promise<void>;
   onEditPost?: (
     postId: string,
@@ -498,12 +501,18 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
               userName={props.settings.userName}
               currentUid={props.authUser?.uid ?? ''}
               photoUrl={props.settings.photoUrl}
+              registeredUsers={props.registeredUsers}
+              allNovels={props.novels}
               favoritePostIds={props.favoritePostIds}
               favoritePosts={props.favoritePosts}
               favoriteNovels={props.favoriteNovels}
               pendingAttachment={props.pendingPostAttachment}
               onConsumePendingAttachment={props.onConsumePendingPostAttachment}
               onOpenCreativeStudio={() => setActiveTab('creative')}
+              onOpenUserChat={(uid) => {
+                props.onSelectChatPeer(uid);
+                setActiveTab('chats');
+              }}
               onToggleFavoritePost={props.onToggleFavoritePost}
               onToggleFavoriteNovel={props.onToggleFavoriteNovel}
               onOpenNovel={(id) => {

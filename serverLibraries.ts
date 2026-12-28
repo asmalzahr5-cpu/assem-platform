@@ -52,7 +52,7 @@ const IA_PDF_URL_CACHE = new Map<string, { url: string; ts: number }>();
 const IA_PDF_CACHE_TTL_MS = 60 * 60 * 1000;
 
 const FANTASY_POPULAR_ARCHIVE_EXPR =
-  'mediatype:texts AND NOT language:urd AND NOT language:fas AND (format:"Text PDF" OR format:"Image Container PDF") AND title:("أرض زيكولا" OR "أماريتا" OR "بساتين عربستان" OR "خوف" OR "زوجتي من الجن" OR "أنتيخريستوس" OR "قواعد جارتين" OR "ما وراء الطبيعة" OR "يوتوبيا" OR "الفيل الأزرق" OR "وادي الذئاب المنسية")';
+  'mediatype:texts AND language:ara AND NOT language:urd AND NOT language:fas AND (format:"Text PDF" OR format:"Image Container PDF") AND (subject:("أدب" OR "روايات" OR "قصص" OR "خيال" OR "فلسفة") OR title:("ألف ليلة" OR "كليلة ودمنة" OR "مؤسسة هنداوي" OR "الأيام" OR "حي بن يقظان"))';
 
 const ARCHIVE_CLEAN_ARABIC_FILTER =
   'mediatype:texts AND language:ara AND NOT language:urd AND NOT language:fas AND (format:"Text PDF" OR format:"Image Container PDF")';
@@ -206,6 +206,24 @@ async function runInBatches<T, R>(
   return results;
 }
 
+async function withSoftTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  fallback: T
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.catch(() => fallback),
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function isolateFoulaMainSection(html: string): string {
   let clean = html
     .replace(/<aside[\s\S]*?<\/aside>/gi, ' ')
@@ -231,7 +249,7 @@ async function scrapeFoulaBookListUrls(listUrl: string): Promise<string[]> {
   try {
     const r = await fetch(listUrl, {
       headers: { 'User-Agent': UA, 'Accept-Language': 'ar,en;q=0.9' },
-      signal: AbortSignal.timeout(7500),
+      signal: AbortSignal.timeout(3500),
     });
     if (!r.ok) return [];
     const rawHtml = await r.text();
@@ -259,7 +277,7 @@ async function fetchFoulaBookDetails(
   targetLibraryId: ExternalLibraryId,
   limit = 28
 ): Promise<ExternalBookSummary[]> {
-  const uniqueUrls = [...new Set(urls)].slice(0, limit);
+  const uniqueUrls = [...new Set(urls)].slice(0, Math.min(limit, 10));
   if (uniqueUrls.length === 0) return [];
 
   const themes: Array<'phoenix' | 'cosmos' | 'hope' | 'portal'> = [
@@ -271,12 +289,12 @@ async function fetchFoulaBookDetails(
 
   const details = await runInBatches(
     uniqueUrls,
-    12,
+    10,
     async (bookUrl, idx): Promise<ExternalBookSummary | null> => {
       try {
         const br = await fetch(bookUrl, {
           headers: { 'User-Agent': UA, 'Accept-Language': 'ar,en;q=0.9' },
-          signal: AbortSignal.timeout(4800),
+          signal: AbortSignal.timeout(3200),
         });
         if (!br.ok) return null;
         const bh = await br.text();
@@ -561,52 +579,9 @@ async function fetchArchiveCatalog(
   const cleanQ = query.trim();
   const fullQuery = cleanQ ? `${baseFilter} AND (${cleanQ})` : baseFilter;
 
-  // For bulk pulls (rows > 32), resolve dynamically on read/download so 120+ books load in ~1.2s
-  if (rows > 32) {
-    return fetchArchiveBulkFast(libraryId, fullQuery, rows, page, useRelevanceSort);
-  }
-
-  try {
-    const sortParam = useRelevanceSort ? '' : '&sort[]=downloads+desc';
-
-    const searchUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
-      fullQuery
-    )}&fl[]=identifier,title,creator,downloads,subject,description${sortParam}&rows=${rows}&page=${page}&output=json`;
-
-    const r = await fetch(searchUrl, {
-      headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(11000),
-    });
-    if (!r.ok) return [];
-    const data = (await r.json()) as {
-      response?: {
-        docs?: Array<{
-          identifier?: string;
-          title?: string | string[];
-          creator?: string | string[];
-          downloads?: number;
-          subject?: string | string[];
-          description?: string | string[];
-        }>;
-      };
-    };
-
-    const docs = data.response?.docs ?? [];
-    const resolved = await runInBatches(docs, 20, (doc, idx) =>
-      resolveArchivePdfBook(doc, libraryId, idx)
-    );
-
-    const seenTitles = new Set<string>();
-    return resolved.filter((b): b is ExternalBookSummary => {
-      if (!b) return false;
-      const key = normalizeArabicForMatch(b.title);
-      if (!key || seenTitles.has(key)) return false;
-      seenTitles.add(key);
-      return true;
-    });
-  } catch {
-    return [];
-  }
+  // Always use fast Archive.org bulk metadata search; exact PDF file URLs are resolved lazily
+  // and cached on click/open in /api/libraries/pdf so catalog pages load in ~1s instead of 10s+.
+  return fetchArchiveBulkFast(libraryId, fullQuery, Math.max(rows, 20), page, useRelevanceSort);
 }
 
 async function searchOpenLibraryPdfBooks(
@@ -716,7 +691,7 @@ async function analyzeBookSearchQuery(
         },
       }),
       new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Search intent timeout')), 4500)
+        setTimeout(() => reject(new Error('Search intent timeout')), 1800)
       ),
     ]);
 
@@ -864,20 +839,24 @@ async function searchRealBooksSmart(
     foulaQueries.find((t) => /[a-zA-Z]{3,}/.test(t)) || intent.canonicalTitle || primarySearch;
 
   const [foulaUrlBatches, archiveTargeted, archiveBroad, openLibBooks] = await Promise.all([
-    Promise.all(
-      foulaQueries.map((fq) =>
-        scrapeFoulaBookListUrls(
-          `https://foulabook.com/ar/search?q=${encodeURIComponent(fq)}${
-            page > 1 ? `&page=${page}` : ''
-          }`
+    withSoftTimeout(
+      Promise.all(
+        foulaQueries.slice(0, 2).map((fq) =>
+          scrapeFoulaBookListUrls(
+            `https://foulabook.com/ar/search?q=${encodeURIComponent(fq)}${
+              page > 1 ? `&page=${page}` : ''
+            }`
+          )
         )
-      )
+      ),
+      3500,
+      [] as string[][]
     ),
     fetchArchiveCatalog(
       globalSearch ? 'noorbook' : targetLibraryId,
       '',
       strictArchiveQuery,
-      16,
+      20,
       page,
       true
     ),
@@ -886,25 +865,36 @@ async function searchRealBooksSmart(
           globalSearch ? 'archive_books' : targetLibraryId,
           '',
           broadArchiveQuery,
-          16,
+          20,
           page,
           false
         )
       : Promise.resolve([]),
-    searchOpenLibraryPdfBooks(
-      latinOrPrimary,
-      globalSearch ? 'archive_books' : targetLibraryId,
-      page,
-      6
+    withSoftTimeout(
+      searchOpenLibraryPdfBooks(
+        latinOrPrimary,
+        globalSearch ? 'archive_books' : targetLibraryId,
+        page,
+        6
+      ),
+      3500,
+      [] as ExternalBookSummary[]
     ),
   ]);
 
   const allFoulaUrls = [...new Set(foulaUrlBatches.flat())];
-  const foulaBooks = await fetchFoulaBookDetails(
-    allFoulaUrls,
-    globalSearch ? 'foulabook' : targetLibraryId,
-    18
-  );
+  const foulaBooks =
+    allFoulaUrls.length > 0
+      ? await withSoftTimeout(
+          fetchFoulaBookDetails(
+            allFoulaUrls,
+            globalSearch ? 'foulabook' : targetLibraryId,
+            8
+          ),
+          3500,
+          [] as ExternalBookSummary[]
+        )
+      : [];
 
   let merged = deduplicateBooks([
     ...foulaBooks,
@@ -975,64 +965,54 @@ async function fetchFoulaBookCatalog(
 
   if (categorySlug) {
     const p1 = (page - 1) * 2 + 1;
-    const p2 = p1 + 1;
-    const [u1, u2, bulkArch] = await Promise.all([
-      scrapeFoulaBookListUrls(
-        `https://foulabook.com/ar/books/${encodeURIComponent(categorySlug)}?page=${p1}`
+    const [foula, bulkArch] = await Promise.all([
+      withSoftTimeout(
+        scrapeFoulaBookListUrls(
+          `https://foulabook.com/ar/books/${encodeURIComponent(categorySlug)}?page=${p1}`
+        ).then((urls) => fetchFoulaBookDetails(urls.slice(0, 8), 'foulabook', 8)),
+        3600,
+        [] as ExternalBookSummary[]
       ),
-      scrapeFoulaBookListUrls(
-        `https://foulabook.com/ar/books/${encodeURIComponent(categorySlug)}?page=${p2}`
+      fetchArchiveBulkFast(
+        'foulabook',
+        `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (${
+          categorySlug === 'غرائب-وأساطير' || categorySlug === 'كتب-الخيال-العلم'
+            ? 'خيال OR أساطير OR مغامرات OR قصص OR حكايات'
+            : 'رواية OR أدب OR كتاب OR قصة OR فكر'
+        })`,
+        Math.max(limit, 24),
+        page
       ),
-      isBulk
-        ? fetchArchiveBulkFast(
-            'foulabook',
-            `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (${
-              categorySlug === 'غرائب-وأساطير' || categorySlug === 'كتب-الخيال-العلم'
-                ? 'خيال OR فانتازيا OR أساطير OR "أرض زيكولا" OR "بساتين عربستان" OR "خوف"'
-                : 'رواية OR أدب OR كتاب OR قصة OR فكر'
-            })`,
-            limit,
-            page
-          )
-        : Promise.resolve([]),
     ]);
-    const foula = await fetchFoulaBookDetails(
-      [...u1, ...u2],
-      'foulabook',
-      isBulk ? 36 : limit
-    );
     return deduplicateBooks([...foula, ...bulkArch]).slice(0, limit);
   }
 
   const p1 = (page - 1) * 2 + 1;
-  const p2 = p1 + 1;
   const extraSlug = ROTATING_FOULA_SLUGS[(page - 1) % ROTATING_FOULA_SLUGS.length];
   const catPage = Math.max(1, Math.ceil(page / 3));
 
-  const [u1, u2, u3, bulkFantasy, bulkArchive] = await Promise.all([
-    scrapeFoulaBookListUrls(`https://foulabook.com/ar/books?page=${p1}`),
-    scrapeFoulaBookListUrls(`https://foulabook.com/ar/books?page=${p2}`),
-    scrapeFoulaBookListUrls(
-      `https://foulabook.com/ar/books/${encodeURIComponent(extraSlug)}?page=${catPage}`
+  const [foulaBooks, bulkFantasy, bulkArchive] = await Promise.all([
+    withSoftTimeout(
+      Promise.all([
+        scrapeFoulaBookListUrls(`https://foulabook.com/ar/books?page=${p1}`),
+        scrapeFoulaBookListUrls(
+          `https://foulabook.com/ar/books/${encodeURIComponent(extraSlug)}?page=${catPage}`
+        ),
+      ]).then(([a, b]) => fetchFoulaBookDetails([...a, ...b], 'foulabook', 8)),
+      3800,
+      [] as ExternalBookSummary[]
     ),
     page === 1
-      ? fetchArchiveBulkFast('foulabook', FANTASY_POPULAR_ARCHIVE_EXPR, 36, 1, true)
+      ? fetchArchiveBulkFast('foulabook', FANTASY_POPULAR_ARCHIVE_EXPR, Math.max(limit, 28), 1, true)
       : Promise.resolve([]),
-    isBulk
-      ? fetchArchiveBulkFast(
-          'foulabook',
-          `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (title:(رواية OR روايات OR فانتازيا OR خيال OR قصة) OR subject:(روايات OR قصص OR خيال))`,
-          limit,
-          page
-        )
-      : Promise.resolve([]),
+    fetchArchiveBulkFast(
+      'foulabook',
+      `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (title:(رواية OR روايات OR فانتازيا OR خيال OR قصة) OR subject:(روايات OR قصص OR خيال))`,
+      Math.max(limit, 28),
+      page
+    ),
   ]);
-  const foula = await fetchFoulaBookDetails(
-    [...u1, ...u2, ...u3],
-    'foulabook',
-    isBulk ? 40 : limit
-  );
-  return deduplicateBooks([...bulkFantasy, ...foula, ...bulkArchive]).slice(0, limit);
+  return deduplicateBooks([...bulkFantasy, ...foulaBooks, ...bulkArchive]).slice(0, limit);
 }
 
 async function fetchKotobatiCatalog(
@@ -1048,19 +1028,19 @@ async function fetchKotobatiCatalog(
   > = {
     'فانتازيا-وأساطير': {
       foulaSlugs: ['غرائب-وأساطير', 'كتب-الخيال-العلم'],
-      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND ("أرض زيكولا" OR "أماريتا" OR "بساتين عربستان" OR "خوف" OR "زوجتي من الجن" OR "قواعد جارتين" OR فانتازيا OR خيال OR أساطير)`,
+      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (خيال OR أساطير OR مغامرات OR حكايات OR تراث)`,
     },
     'الأدب-العربي': {
       foulaSlugs: ['الأدب-العربي'],
-      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (رواية OR "الأدب العربي" OR نجيب OR "أحمد خالد توفيق")`,
+      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (أدب OR رواية OR "مؤسسة هنداوي" OR "الأدب العربي")`,
     },
     'الأدب-العالمي': {
       foulaSlugs: ['الأدب-العالمي'],
-      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (مترجمة OR دوستويفسكي OR أجاثا OR كافكا OR أورويل)`,
+      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND ("الأدب العالمي" OR مترجمة OR رواية OR قصة)`,
     },
     'غرائب-وأساطير': {
       foulaSlugs: ['غرائب-وأساطير', 'كتب-الخيال-العلم'],
-      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (خيال OR أساطير OR فانتازيا OR غموض OR "أرض زيكولا")`,
+      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (خيال OR أساطير OR غرائب OR حكايات)`,
     },
     'كتب-الخيال-العلم': {
       foulaSlugs: ['كتب-الخيال-العلم', 'غرائب-وأساطير'],
@@ -1096,27 +1076,27 @@ async function fetchKotobatiCatalog(
     mapped?.archiveExpr ||
     `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (title:(رواية OR روايات OR فانتازيا OR خيال OR قصة) OR subject:(روايات OR قصص OR أدب))`;
 
-  const [urls1, urls2, archiveFiction, fantasySeed] = await Promise.all([
-    scrapeFoulaBookListUrls(
-      `https://foulabook.com/ar/books/${encodeURIComponent(s1)}?page=${page}`
+  const [foulaCombined, archiveFiction, fantasySeed] = await Promise.all([
+    withSoftTimeout(
+      Promise.all([
+        scrapeFoulaBookListUrls(
+          `https://foulabook.com/ar/books/${encodeURIComponent(s1)}?page=${page}`
+        ),
+        scrapeFoulaBookListUrls(
+          `https://foulabook.com/ar/books/${encodeURIComponent(s2)}?page=${page}`
+        ),
+      ]).then(([a, b]) =>
+        fetchFoulaBookDetails([...a.slice(0, 5), ...b.slice(0, 5)], 'kotobati', 8)
+      ),
+      3800,
+      [] as ExternalBookSummary[]
     ),
-    scrapeFoulaBookListUrls(
-      `https://foulabook.com/ar/books/${encodeURIComponent(s2)}?page=${page}`
-    ),
-    fetchArchiveCatalog('kotobati', '', archiveQuery, isBulk ? limit : 26, page),
+    fetchArchiveCatalog('kotobati', '', archiveQuery, isBulk ? limit : 28, page),
     page === 1 && (!cleanCat || cleanCat === 'فانتازيا-وأساطير' || cleanCat === 'غرائب-وأساطير')
-      ? fetchArchiveBulkFast('kotobati', FANTASY_POPULAR_ARCHIVE_EXPR, 36, 1, true)
+      ? fetchArchiveBulkFast('kotobati', FANTASY_POPULAR_ARCHIVE_EXPR, 32, 1, true)
       : Promise.resolve([]),
   ]);
 
-  const foulaMixedUrls = isBulk
-    ? [...urls1, ...urls2]
-    : [...urls1.slice(0, 12), ...urls2.slice(0, 10)];
-  const foulaCombined = await fetchFoulaBookDetails(
-    foulaMixedUrls,
-    'kotobati',
-    isBulk ? 30 : 22
-  );
   return deduplicateBooks([...fantasySeed, ...foulaCombined, ...archiveFiction]).slice(0, limit);
 }
 
@@ -1133,7 +1113,7 @@ async function fetchNoorBookCatalog(
   > = {
     'فانتازيا-وأساطير': {
       foulaSlug: 'غرائب-وأساطير',
-      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND ("أرض زيكولا" OR "أماريتا" OR "بساتين عربستان" OR "خوف" OR "زوجتي من الجن" OR فانتازيا OR خيال OR أساطير)`,
+      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (خيال OR أساطير OR مغامرات OR قصص OR حكايات)`,
     },
     'الأدب-العربي': {
       foulaSlug: 'الأدب-العربي',
@@ -1196,24 +1176,27 @@ async function fetchNoorBookCatalog(
     mapped?.archiveExpr ||
     `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (title:(رواية OR روايات OR فانتازيا OR خيال OR تنمية OR فلسفة) OR subject:(روايات OR أدب)) AND NOT "شمس المعارف"`;
 
-  const [noorMirrors, noorFoula1, noorFoula2, fantasySeed] = await Promise.all([
-    fetchArchiveCatalog('noorbook', '', archiveQuery, isBulk ? limit : 26, page),
-    scrapeFoulaBookListUrls(
-      `https://foulabook.com/ar/books/${encodeURIComponent(s1)}?page=${cleanCat ? page : foulaPage}`
-    ),
-    scrapeFoulaBookListUrls(
-      `https://foulabook.com/ar/books/${encodeURIComponent(s2)}?page=${foulaPage}`
+  const [noorMirrors, foulaBooks, fantasySeed] = await Promise.all([
+    fetchArchiveCatalog('noorbook', '', archiveQuery, isBulk ? limit : 28, page),
+    withSoftTimeout(
+      Promise.all([
+        scrapeFoulaBookListUrls(
+          `https://foulabook.com/ar/books/${encodeURIComponent(s1)}?page=${cleanCat ? page : foulaPage}`
+        ),
+        scrapeFoulaBookListUrls(
+          `https://foulabook.com/ar/books/${encodeURIComponent(s2)}?page=${foulaPage}`
+        ),
+      ]).then(([a, b]) =>
+        fetchFoulaBookDetails([...a.slice(0, 5), ...b.slice(0, 5)], 'noorbook', 8)
+      ),
+      3800,
+      [] as ExternalBookSummary[]
     ),
     page === 1 && (!cleanCat || cleanCat === 'فانتازيا-وأساطير')
-      ? fetchArchiveBulkFast('noorbook', FANTASY_POPULAR_ARCHIVE_EXPR, 36, 1, true)
+      ? fetchArchiveBulkFast('noorbook', FANTASY_POPULAR_ARCHIVE_EXPR, 32, 1, true)
       : Promise.resolve([]),
   ]);
 
-  const foulaBooks = await fetchFoulaBookDetails(
-    isBulk ? [...noorFoula1, ...noorFoula2] : [...noorFoula1.slice(0, 12), ...noorFoula2.slice(0, 10)],
-    'noorbook',
-    isBulk ? 30 : 22
-  );
   return deduplicateBooks([...fantasySeed, ...foulaBooks, ...noorMirrors]).slice(0, limit);
 }
 
@@ -1255,10 +1238,12 @@ async function fetchHindawiCatalog(
 
   const [archClassic, foulaClassic] = await Promise.all([
     fetchArchiveCatalog('hindawi_archive', '', archiveExpr, limit, page),
-    scrapeFoulaBookListUrls(
-      `https://foulabook.com/ar/books/${encodeURIComponent(foulaSlug)}?page=${page}`
-    ).then((urls) =>
-      fetchFoulaBookDetails(urls.slice(0, isBulk ? 24 : 14), 'hindawi_archive', isBulk ? 24 : 14)
+    withSoftTimeout(
+      scrapeFoulaBookListUrls(
+        `https://foulabook.com/ar/books/${encodeURIComponent(foulaSlug)}?page=${page}`
+      ).then((urls) => fetchFoulaBookDetails(urls.slice(0, 8), 'hindawi_archive', 8)),
+      3600,
+      [] as ExternalBookSummary[]
     ),
   ]);
 
@@ -1274,15 +1259,15 @@ async function fetchArchiveNovelsCatalog(
   const cleanCat = (category || '').trim();
   const catMap: Record<string, { archiveExpr: string; foulaSlug: string }> = {
     'روايات-عربية': {
-      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (رواية OR روايات) AND (عربية OR محفوظ OR رضوى OR غسان OR أحلام OR "أرض زيكولا" OR "بساتين عربستان")`,
+      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (أدب OR رواية OR قصص) AND ("مؤسسة هنداوي" OR "الأدب العربي" OR "جرجي زيدان" OR "طه حسين")`,
       foulaSlug: 'الأدب-العربي',
     },
     'روايات-عالمية': {
-      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (رواية OR روايات) AND (مترجمة OR دوستويفسكي OR أجاثا OR تولستوي OR أورويل)`,
+      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (رواية OR روايات) AND ("الأدب العالمي" OR مترجمة OR كلاسيكيات)`,
       foulaSlug: 'الأدب-العالمي',
     },
     'خيال-علمي-وفانتازيا': {
-      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND ("أرض زيكولا" OR "أماريتا" OR "بساتين عربستان" OR "خوف" OR "زوجتي من الجن" OR خيال OR فانتازيا OR غرائب OR أساطير)`,
+      archiveExpr: `${ARCHIVE_CLEAN_ARABIC_FILTER} AND (خيال OR أساطير OR غرائب OR حكايات OR مغامرات)`,
       foulaSlug: 'غرائب-وأساطير',
     },
     'روايات-تاريخية': {
@@ -1304,13 +1289,15 @@ async function fetchArchiveNovelsCatalog(
 
   const [archNovels, foulaNovels, fantasySeed] = await Promise.all([
     fetchArchiveCatalog('archive_novels', '', archiveExpr, limit, page),
-    scrapeFoulaBookListUrls(
-      `https://foulabook.com/ar/books/${encodeURIComponent(foulaSlug)}?page=${page}`
-    ).then((urls) =>
-      fetchFoulaBookDetails(urls.slice(0, isBulk ? 24 : 14), 'archive_novels', isBulk ? 24 : 14)
+    withSoftTimeout(
+      scrapeFoulaBookListUrls(
+        `https://foulabook.com/ar/books/${encodeURIComponent(foulaSlug)}?page=${page}`
+      ).then((urls) => fetchFoulaBookDetails(urls.slice(0, 8), 'archive_novels', 8)),
+      3600,
+      [] as ExternalBookSummary[]
     ),
     page === 1 && (!cleanCat || cleanCat === 'خيال-علمي-وفانتازيا' || cleanCat === 'روايات-عربية')
-      ? fetchArchiveBulkFast('archive_novels', FANTASY_POPULAR_ARCHIVE_EXPR, 36, 1, true)
+      ? fetchArchiveBulkFast('archive_novels', FANTASY_POPULAR_ARCHIVE_EXPR, 32, 1, true)
       : Promise.resolve([]),
   ]);
 
@@ -1359,10 +1346,12 @@ async function fetchArchiveBooksCatalog(
 
   const [archBooks, foulaBooks] = await Promise.all([
     fetchArchiveCatalog('archive_books', '', archiveExpr, limit, page),
-    scrapeFoulaBookListUrls(
-      `https://foulabook.com/ar/books/${encodeURIComponent(foulaSlug)}?page=${page}`
-    ).then((urls) =>
-      fetchFoulaBookDetails(urls.slice(0, isBulk ? 24 : 12), 'archive_books', isBulk ? 24 : 12)
+    withSoftTimeout(
+      scrapeFoulaBookListUrls(
+        `https://foulabook.com/ar/books/${encodeURIComponent(foulaSlug)}?page=${page}`
+      ).then((urls) => fetchFoulaBookDetails(urls.slice(0, 8), 'archive_books', 8)),
+      3600,
+      [] as ExternalBookSummary[]
     ),
   ]);
 

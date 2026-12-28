@@ -70,7 +70,7 @@ function createFirestoreInstance(slotApp: FirebaseApp): Firestore {
     return initializeFirestore(
       slotApp,
       {
-        experimentalForceLongPolling: true,
+        experimentalAutoDetectLongPolling: true,
         localCache: memoryLocalCache(),
       },
       firebaseConfig.firestoreDatabaseId
@@ -201,6 +201,7 @@ export function handleFirestoreError(
 }
 
 let inFlightTest: Promise<void> | null = null;
+let lastSuccessfulTestMs = 0;
 
 export async function testConnection(throwOnError = false): Promise<void> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -211,19 +212,32 @@ export async function testConnection(throwOnError = false): Promise<void> {
     if (throwOnError) throw new Error('Invalid Firebase configuration');
     return;
   }
+  // /test/connection requires authentication; skip unauthenticated startup probes
+  if (!throwOnError && !auth.currentUser) {
+    return;
+  }
+  // Skip redundant probes within 30s of a confirmed healthy connection
+  if (!throwOnError && lastSuccessfulTestMs > 0 && Date.now() - lastSuccessfulTestMs < 30_000) {
+    return;
+  }
   if (inFlightTest) return inFlightTest;
 
   inFlightTest = (async () => {
     try {
       await getDocFromServer(doc(db, 'test', 'connection'));
+      lastSuccessfulTestMs = Date.now();
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       if (
         msg.includes('permission-denied') ||
         msg.includes('Missing or insufficient permissions') ||
-        msg.includes('not-found') ||
-        msg.includes('offline')
+        msg.includes('not-found')
       ) {
+        // Server responded cleanly (reached backend)
+        lastSuccessfulTestMs = Date.now();
+        return;
+      }
+      if (msg.includes('offline') || msg.includes('unavailable')) {
         return;
       }
       if (throwOnError) throw error;

@@ -15,27 +15,20 @@ import {
 } from 'firebase/firestore';
 import {
   BarChart3,
-  Bookmark,
   BookOpen,
-  ChevronDown,
-  ChevronUp,
   Film,
-  Heart,
   Lock,
   Pause,
   Pin,
   Play,
   Plus,
   Send,
-  Share2,
   Trash2,
   Users,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { db } from '../../firebase';
-import type { Novel, SocialPost } from '../../types';
-import { UniversalVideoPlayer } from '../UniversalVideoPlayer';
+import type { Novel } from '../../types';
+import { Reels2050Studio, type Reels2050StudioProps } from './Reels2050Studio';
 import {
   awardMegaXp,
   loadMegaState,
@@ -1043,224 +1036,8 @@ export const GroupsChannelsTab: React.FC<GroupsChannelsTabProps> = ({
   );
 };
 
-export interface ReelsTabProps {
-  posts: SocialPost[];
-  megaState: MegaState;
-  onToast: (msg: string) => void;
-}
+export type ReelsTabProps = Reels2050StudioProps;
 
-const SHOWCASE_REELS = [
-  {
-    id: 'showcase-reel-1',
-    title: 'رحلة بين مجرات الخيال العربي',
-    author: 'منصة عاصم',
-    caption: 'تصفح الروايات والقراءة الليلية المريحة مع صوت المطر ومؤقت النوم من استوديو الكتب المسموعة.',
-    gradient: 'from-cyan-900 via-slate-900 to-indigo-950',
-    emoji: '🌌',
-  },
-  {
-    id: 'showcase-reel-2',
-    title: 'اكتب روايتك وانشرها للعالم',
-    author: 'استوديو التأليف',
-    caption: 'أنشئ الفصول والشخصيات وصدّر كتابك كملف قابل للطباعة أو انشره مباشرة لقرّاء المنصة.',
-    gradient: 'from-amber-900/90 via-slate-900 to-rose-950',
-    emoji: '✍️',
-  },
-  {
-    id: 'showcase-reel-3',
-    title: 'فيديو سلس لجميع الأعضاء',
-    author: 'المجتمع',
-    caption: 'أي فيديو تشاركه في المجتمع أو الدردشة يعمل تلقائياً وبسلاسة لدى كل المستخدمين مع حفظ مؤقت محلي.',
-    gradient: 'from-emerald-900/90 via-slate-900 to-cyan-950',
-    emoji: '🎬',
-  },
-];
-
-export const ReelsTab: React.FC<ReelsTabProps> = ({ posts, megaState, onToast }) => {
-  const videoPosts = useMemo(
-    () => posts.filter((p) => p.mediaType === 'video'),
-    [posts]
-  );
-  const [index, setIndex] = useState(0);
-  const [muted, setMuted] = useState(megaState.settings.reelsStartMuted);
-
-  const items = videoPosts.length > 0 ? videoPosts : SHOWCASE_REELS;
-  const safeIdx = Math.min(index, items.length - 1);
-  const current = items[safeIdx];
-  const isVideoPost = videoPosts.length > 0;
-
-  const isLiked = megaState.likedReelIds.includes(current.id);
-  const isSaved = megaState.savedReelIds.includes(current.id);
-
-  const stepReel = (delta: number) => {
-    const next = (safeIdx + delta + items.length) % items.length;
-    setIndex(next);
-    awardMegaXp(5, { reelsWatched: 1 });
-  };
-
-  const toggleLike = () => {
-    const st = loadMegaState();
-    const exists = st.likedReelIds.includes(current.id);
-    const likedReelIds = exists
-      ? st.likedReelIds.filter((id) => id !== current.id)
-      : [...st.likedReelIds, current.id];
-    saveMegaState({ ...st, likedReelIds });
-    if (!exists) awardMegaXp(5);
-  };
-
-  const toggleSave = () => {
-    const st = loadMegaState();
-    const exists = st.savedReelIds.includes(current.id);
-    const savedReelIds = exists
-      ? st.savedReelIds.filter((id) => id !== current.id)
-      : [...st.savedReelIds, current.id];
-    saveMegaState({ ...st, savedReelIds });
-    onToast(exists ? 'تمت الإزالة من المحفوظات.' : 'تم حفظ المقطع في مفضلتك.');
-  };
-
-  return (
-    <div className="flex flex-col items-center gap-3">
-      <div className="flex items-center justify-between w-full max-w-md">
-        <div>
-          <h3 className="text-lg font-display font-black text-white">ريلز عاصم</h3>
-          <p className="text-[11px] text-slate-400">
-            {videoPosts.length > 0
-              ? `${videoPosts.length} مقطع فيديو حقيقي من المجتمع`
-              : 'مقاطع تعريفية — شارك أي فيديو في المجتمع ليظهر هنا تلقائياً'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setMuted((m) => !m)}
-          className="p-2 rounded-xl bg-white/10 text-white cursor-pointer"
-          title={muted ? 'تشغيل الصوت' : 'كتم الصوت'}
-        >
-          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-        </button>
-      </div>
-
-      <div className="relative w-full max-w-sm h-[430px] rounded-3xl overflow-hidden border border-cyan-400/35 bg-slate-950 shadow-2xl">
-        {isVideoPost ? (
-          <div className="w-full h-full flex items-center justify-center bg-black">
-            <UniversalVideoPlayer
-              key={current.id}
-              cacheKey={(current as SocialPost).id}
-              chunkCollectionPath={
-                (current as SocialPost).mediaChunkCount
-                  ? (current as SocialPost).privacy === 'only_me' && (current as SocialPost).authorId
-                    ? [
-                        'users',
-                        (current as SocialPost).authorId!,
-                        'private_posts',
-                        (current as SocialPost).id,
-                        'media_chunks',
-                      ]
-                    : ['posts', (current as SocialPost).id, 'media_chunks']
-                  : undefined
-              }
-              chunkCount={(current as SocialPost).mediaChunkCount}
-              srcUrl={(current as SocialPost).mediaUrl}
-              posterUrl={(current as SocialPost).mediaPosterUrl}
-              fileName={(current as SocialPost).mediaName}
-              mimeType={(current as SocialPost).mediaMimeType}
-              sizeBytes={(current as SocialPost).mediaSizeBytes}
-              defaultLoop={megaState.settings.reelsLoop}
-              defaultMuted={muted}
-              className="w-full h-full object-contain"
-            />
-          </div>
-        ) : (
-          <div
-            className={`w-full h-full bg-gradient-to-br ${(current as typeof SHOWCASE_REELS[0]).gradient} p-6 flex flex-col items-center justify-center text-center gap-4`}
-          >
-            <span className="text-6xl">{(current as typeof SHOWCASE_REELS[0]).emoji}</span>
-            <h4 className="text-xl font-display font-black text-white">
-              {(current as typeof SHOWCASE_REELS[0]).title}
-            </h4>
-            <p className="text-sm text-slate-200 leading-relaxed">
-              {(current as typeof SHOWCASE_REELS[0]).caption}
-            </p>
-          </div>
-        )}
-
-        {/* Caption overlay */}
-        {megaState.settings.reelsShowCaptions && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent p-4 pl-14">
-            <p className="text-xs font-bold text-amber-200">
-              {isVideoPost ? (current as SocialPost).author : (current as typeof SHOWCASE_REELS[0]).author}
-            </p>
-            <p className="text-xs text-white line-clamp-2 mt-0.5">
-              {isVideoPost
-                ? (current as SocialPost).content
-                : (current as typeof SHOWCASE_REELS[0]).caption}
-            </p>
-          </div>
-        )}
-
-        {/* Side actions */}
-        <div className="absolute left-3 bottom-16 flex flex-col items-center gap-3">
-          <button
-            type="button"
-            onClick={toggleLike}
-            className={`w-10 h-10 rounded-full flex items-center justify-center cursor-pointer backdrop-blur-md border ${
-              isLiked
-                ? 'bg-rose-500 text-white border-rose-300'
-                : 'bg-black/55 text-white border-white/20'
-            }`}
-          >
-            <Heart className={`w-5 h-5 ${isLiked ? 'fill-current' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={toggleSave}
-            className={`w-10 h-10 rounded-full flex items-center justify-center cursor-pointer backdrop-blur-md border ${
-              isSaved
-                ? 'bg-amber-400 text-slate-950 border-amber-200'
-                : 'bg-black/55 text-white border-white/20'
-            }`}
-          >
-            <Bookmark className={`w-5 h-5 ${isSaved ? 'fill-current' : ''}`} />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void navigator.clipboard?.writeText(
-                isVideoPost
-                  ? (current as SocialPost).content
-                  : (current as typeof SHOWCASE_REELS[0]).title
-              );
-              onToast('تم نسخ وصف المقطع لمشاركته.');
-            }}
-            className="w-10 h-10 rounded-full flex items-center justify-center cursor-pointer backdrop-blur-md bg-black/55 text-white border border-white/20"
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Navigation Arrows */}
-        <div className="absolute right-3 top-1/2 -translate-y-1/2 flex flex-col gap-2">
-          <button
-            type="button"
-            onClick={() => stepReel(-1)}
-            className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/20 flex items-center justify-center cursor-pointer"
-          >
-            <ChevronUp className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => stepReel(1)}
-            className="w-9 h-9 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/20 flex items-center justify-center cursor-pointer"
-          >
-            <ChevronDown className="w-5 h-5" />
-          </button>
-        </div>
-      </div>
-
-      {megaState.settings.reelsSwipeHints && (
-        <span className="text-[11px] text-slate-400">
-          {safeIdx + 1} / {items.length} — استخدم الأسهم للتنقل بين المقاطع
-        </span>
-      )}
-    </div>
-  );
+export const ReelsTab: React.FC<ReelsTabProps> = (props) => {
+  return <Reels2050Studio {...props} />;
 };

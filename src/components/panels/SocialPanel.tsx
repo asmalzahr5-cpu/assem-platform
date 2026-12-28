@@ -1,40 +1,61 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Award,
+  BarChart2,
   Bookmark,
-  Check,
-  Users,
-  Send,
-  Eye,
-  Globe,
-  Lock,
-  MessageCircle,
-  Heart,
-  CheckCircle2,
-  Maximize2,
-  Pencil,
-  Share2,
-  Trash2,
-  Image as ImageIcon,
-  Video as VideoIcon,
-  Sparkles,
-  Search,
-  UserCheck,
   BookOpen,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  Compass,
+  Copy,
+  Eye,
+  EyeOff,
   FileText,
+  Film,
+  Flag,
+  Flame,
+  Globe,
+  Hash,
+  Headphones,
+  Heart,
+  Image as ImageIcon,
+  Layers,
+  Lock,
+  Maximize2,
+  MessageCircle,
+  Mic,
+  Palette,
+  Pencil,
+  Pin,
+  Plus,
+  Quote,
+  Radio,
+  Search,
+  Send,
+  Settings,
+  Share2,
+  Smile,
+  Sparkles,
+  Trash2,
+  UserCheck,
+  Users,
+  Video as VideoIcon,
+  Volume2,
+  VolumeX,
   Wand2,
   X,
-  BarChart2,
-  CalendarClock,
-  Flag,
-  Hash,
-  Pin,
 } from 'lucide-react';
 import type {
   CreativeAttachmentPayload,
   Novel,
   PostComment,
+  PostCreateExtras,
   PostPrivacy,
+  PostQuoteSnapshot,
   PostReactionType,
+  RegisteredUser,
   SocialPost,
 } from '../../types';
 import { UserAvatar } from '../Artwork';
@@ -49,11 +70,39 @@ import { QuickWhatsAppModal } from '../QuickWhatsAppModal';
 import { createDoubleActionProps } from '../../utils/doubleTap';
 import { REACTION_BY_TYPE } from '../../utils/socialRealtime';
 import {
+  computeTrendingTags,
   extractHashtags,
   loadBlockedUserIds,
   saveScheduledPost,
   submitContentReport,
+  subscribeFollows,
+  toggleFollowUser,
+  togglePinPostCloud,
+  type FollowDoc,
 } from '../../utils/superFeaturesCloud';
+import {
+  DEFAULT_COMMUNITY_SETTINGS,
+  fetchCommunitySettingsCloud,
+  loadCommunitySettings,
+  saveCommunitySettingsLocal,
+  syncCommunitySettingsCloud,
+  type CommunityFeedLens,
+  type CommunitySettings,
+} from '../../utils/communitySettingsStore';
+import {
+  AudioNotePlayer,
+  CommunityClubsSpacesPanel,
+  CommunityDiscoverPanel,
+  FEELING_MOOD_OPTIONS,
+  POST_BACKDROP_THEMES,
+  RichPostBody,
+  VoiceNoteRecorder,
+} from './CommunityHubExtras';
+import {
+  CommunityAnalyticsOverview,
+  CommunitySettingsWorkspace,
+  CommunityTemplatesBar,
+} from './CommunitySettingsPanel';
 import type { MegaHubTabId } from './MegaHubPanel';
 
 const PRIVACY_META: Record<
@@ -65,18 +114,23 @@ const PRIVACY_META: Record<
   only_me: { label: 'أنا فقط', Icon: Lock },
 };
 
+type CommunityTab = 'feed' | 'discover' | 'clubs' | 'favorites' | 'settings';
+
 interface SocialPanelProps {
   posts: SocialPost[];
   userName: string;
   currentUid?: string;
   photoUrl?: string;
   variant?: 'cosmic' | 'whatsapp';
+  registeredUsers?: RegisteredUser[];
+  allNovels?: Novel[];
   favoritePostIds?: string[];
   favoritePosts?: SocialPost[];
   favoriteNovels?: Novel[];
   pendingAttachment?: CreativeAttachmentPayload | null;
   onConsumePendingAttachment?: () => void;
   onOpenCreativeStudio?: () => void;
+  onOpenUserChat?: (uid: string) => void;
   onToggleFavoritePost?: (post: SocialPost) => void;
   onToggleFavoriteNovel?: (novel: Novel) => void;
   onOpenNovel?: (novelId: string) => void;
@@ -86,7 +140,8 @@ interface SocialPanelProps {
     category?: string,
     mediaFile?: File | null,
     privacy?: PostPrivacy,
-    pollOptionLabels?: string[]
+    pollOptionLabels?: string[],
+    extras?: PostCreateExtras
   ) => void | Promise<void>;
   onOpenMegaHubTab?: (tab: MegaHubTabId) => void;
   onEditPost?: (
@@ -109,12 +164,15 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   currentUid = '',
   photoUrl,
   variant = 'cosmic',
+  registeredUsers = [],
+  allNovels = [],
   favoritePostIds = [],
   favoritePosts = [],
   favoriteNovels = [],
   pendingAttachment = null,
   onConsumePendingAttachment,
   onOpenCreativeStudio,
+  onOpenUserChat,
   onToggleFavoritePost,
   onToggleFavoriteNovel,
   onOpenNovel,
@@ -131,10 +189,20 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   onExpand,
   expanded = false,
 }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'feed' | 'favorites'>('feed');
+  const [communitySettings, setCommunitySettings] = useState<CommunitySettings>(() =>
+    loadCommunitySettings(currentUid)
+  );
+  const [activeSubTab, setActiveSubTab] = useState<CommunityTab>('feed');
+  const [feedLens, setFeedLens] = useState<CommunityFeedLens>(
+    () => loadCommunitySettings(currentUid).defaultLens
+  );
   const [draft, setDraft] = useState('');
-  const [category, setCategory] = useState('عام');
-  const [privacy, setPrivacy] = useState<PostPrivacy>('public');
+  const [category, setCategory] = useState<string>(
+    () => loadCommunitySettings(currentUid).defaultCategory
+  );
+  const [privacy, setPrivacy] = useState<PostPrivacy>(
+    () => loadCommunitySettings(currentUid).defaultPrivacy
+  );
   const [openCommentsFor, setOpenCommentsFor] = useState<string | null>(null);
   const [filterCat, setFilterCat] = useState<string>('الكل');
   const [authorFilter, setAuthorFilter] = useState<string>('الكل');
@@ -145,22 +213,53 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   const [publishing, setPublishing] = useState(false);
   const [postSuggestionsOpen, setPostSuggestionsOpen] = useState(false);
 
-  // Owner inline edit state
+  // Rich Composer Enhancements
+  const [showVoiceRecorder, setShowVoiceRecorder] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<{ dataUrl: string; durationSec: number } | null>(null);
+  const [showThemePicker, setShowThemePicker] = useState(false);
+  const [postBgTheme, setPostBgTheme] = useState<string>('');
+  const [showMoodPicker, setShowMoodPicker] = useState(false);
+  const [feelingMood, setFeelingMood] = useState<string>('');
+  const [showNovelLinker, setShowNovelLinker] = useState(false);
+  const [linkedNovelId, setLinkedNovelId] = useState<string>('');
+  const [hasSpoiler, setHasSpoiler] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [showThreadBuilder, setShowThreadBuilder] = useState(false);
+  const [threadPartsDraft, setThreadPartsDraft] = useState<string[]>(['']);
+  const [showSchedulePicker, setShowSchedulePicker] = useState(false);
+  const [scheduleDatetime, setScheduleDatetime] = useState('');
+  const [quotedTarget, setQuotedTarget] = useState<{
+    sourcePost: SocialPost;
+    snapshot: PostQuoteSnapshot;
+  } | null>(null);
+  const [aiPolishing, setAiPolishing] = useState(false);
+
+  // Feed Card Interactive State
   const [editingPostId, setEditingPostId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [editCategory, setEditCategory] = useState('عام');
   const [editPrivacy, setEditPrivacy] = useState<PostPrivacy>('public');
   const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [revealedMediaIds, setRevealedMediaIds] = useState<Record<string, boolean>>({});
+  const [ignoreMutedTemporarily, setIgnoreMutedTemporarily] = useState(false);
+  const [aiSummaryByPost, setAiSummaryByPost] = useState<Record<string, string>>({});
+  const [aiSummarizingId, setAiSummarizingId] = useState<string | null>(null);
+  const [doubleTapHeartId, setDoubleTapHeartId] = useState<string | null>(null);
+
   const [waShareText, setWaShareText] = useState<string | null>(null);
   const [showPollComposer, setShowPollComposer] = useState(false);
   const [pollOptionsDraft, setPollOptionsDraft] = useState<string[]>(['', '']);
   const [reportTarget, setReportTarget] = useState<SocialPost | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [localNotice, setLocalNotice] = useState<string | null>(null);
+  const [follows, setFollows] = useState<FollowDoc[]>([]);
+  const [speakingPostId, setSpeakingPostId] = useState<string | null>(null);
+
   const blockedIds = useMemo(() => loadBlockedUserIds(), [posts.length]);
   const showNotice = (msg: string) => {
     setLocalNotice(msg);
-    window.setTimeout(() => setLocalNotice((c) => (c === msg ? null : c)), 2500);
+    window.setTimeout(() => setLocalNotice((c) => (c === msg ? null : c)), 3200);
   };
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -170,6 +269,74 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
 
   const isWA = variant === 'whatsapp';
 
+  // Sync Community Settings when user changes
+  useEffect(() => {
+    const local = loadCommunitySettings(currentUid);
+    setCommunitySettings(local);
+    setFeedLens(local.defaultLens);
+    setPrivacy(local.defaultPrivacy);
+    setCategory(local.defaultCategory);
+
+    if (!currentUid) return;
+    let active = true;
+    void fetchCommunitySettingsCloud(currentUid).then((cloud) => {
+      if (!active || !cloud) return;
+      setCommunitySettings(cloud);
+      saveCommunitySettingsLocal(currentUid, cloud);
+      setFeedLens(cloud.defaultLens);
+      setPrivacy(cloud.defaultPrivacy);
+      setCategory(cloud.defaultCategory);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentUid]);
+
+  const updateCommunitySettings = (patch: Partial<CommunitySettings>) => {
+    setCommunitySettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveCommunitySettingsLocal(currentUid, next);
+      void syncCommunitySettingsCloud(currentUid, next);
+      if (patch.defaultLens) setFeedLens(patch.defaultLens);
+      if (patch.defaultPrivacy) setPrivacy(patch.defaultPrivacy);
+      if (patch.defaultCategory) setCategory(patch.defaultCategory);
+      return next;
+    });
+  };
+
+  const resetCommunitySettings = () => {
+    const fresh = { ...DEFAULT_COMMUNITY_SETTINGS };
+    setCommunitySettings(fresh);
+    saveCommunitySettingsLocal(currentUid, fresh);
+    void syncCommunitySettingsCloud(currentUid, fresh);
+    setFeedLens(fresh.defaultLens);
+    setPrivacy(fresh.defaultPrivacy);
+    setCategory(fresh.defaultCategory);
+  };
+
+  useEffect(() => {
+    if (!expanded) return;
+    return subscribeFollows(setFollows);
+  }, [expanded]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
+
+  const followingSet = useMemo(
+    () => new Set(follows.filter((f) => f.followerId === currentUid).map((f) => f.targetId)),
+    [follows, currentUid]
+  );
+
+  const followersCount = useMemo(
+    () => follows.filter((f) => f.targetId === currentUid).length,
+    [follows, currentUid]
+  );
+
   const checkPostOwner = (post: SocialPost): boolean => {
     if (post.authorId) {
       return Boolean(currentUid && post.authorId === currentUid);
@@ -177,11 +344,11 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     return post.author === userName;
   };
 
-  // Consume attachment dispatched from Creative Studio or Libraries
   useEffect(() => {
     if (!pendingAttachment) return;
     setActiveSubTab('feed');
     setSelectedFile(pendingAttachment.file);
+    setPostBgTheme('');
     if (pendingAttachment.caption) {
       setDraft((prev) => (prev.trim() ? prev : pendingAttachment.caption));
     }
@@ -207,14 +374,136 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
 
   const handlePickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) setSelectedFile(file);
+    if (file) {
+      setSelectedFile(file);
+      setPostBgTheme('');
+    }
     e.target.value = '';
+  };
+
+  // Active @mention or #hashtag autocomplete detection
+  const autocompleteTrigger = useMemo(() => {
+    if (!expanded || !communitySettings.autoAddHashtagSuggestions || !draft) return null;
+    const match = draft.match(/(?:^|\s)([@#])([\p{L}\p{N}_]{1,25})$/u);
+    if (!match) return null;
+    return { sigil: match[1] as '@' | '#', query: match[2].toLowerCase() };
+  }, [draft, expanded, communitySettings.autoAddHashtagSuggestions]);
+
+  const trendingTags = useMemo(() => computeTrendingTags(posts), [posts]);
+
+  const autocompleteItems = useMemo(() => {
+    if (!autocompleteTrigger) return [];
+    if (autocompleteTrigger.sigil === '@') {
+      return registeredUsers
+        .filter(
+          (u) =>
+            u.uid !== currentUid &&
+            u.displayName.toLowerCase().includes(autocompleteTrigger.query)
+        )
+        .slice(0, 5)
+        .map((u) => ({
+          id: u.uid,
+          label: u.displayName,
+          insertValue: `@${u.displayName.replace(/\s+/g, '_')}`,
+        }));
+    }
+    return trendingTags
+      .filter((t) => t.tag.toLowerCase().includes(autocompleteTrigger.query))
+      .slice(0, 5)
+      .map((t) => ({
+        id: t.tag,
+        label: `${t.tag} (${t.count})`,
+        insertValue: t.tag,
+      }));
+  }, [autocompleteTrigger, registeredUsers, currentUid, trendingTags]);
+
+  const applyAutocomplete = (insertValue: string) => {
+    setDraft((prev) =>
+      prev.replace(/([@#])([\p{L}\p{N}_]{1,25})$/u, `${insertValue} `)
+    );
+    expandedTextareaRef.current?.focus();
+  };
+
+  const handleAiPolishDraft = async () => {
+    if (aiPolishing) return;
+    setAiPolishing(true);
+    const toneDesc: Record<CommunitySettings['aiPolishTone'], string> = {
+      literary: 'أسلوب أدبي بليغ وعميق',
+      warm: 'أسلوب دافئ وودود وقريب من القلوب',
+      concise: 'أسلوب مختصر ومباشر وقوي التأثير',
+      engaging: 'أسلوب تفاعلي مشوّق يحفّز النقاش',
+    };
+    try {
+      const hasText = draft.trim().length > 0;
+      const prompt = hasText
+        ? `حسّن هذا المنشور العربي مستخدماً ${toneDesc[communitySettings.aiPolishTone]} مع الحفاظ على المعنى الأصلي وإضافة 2 إلى 3 وسوم عربية مناسبة. أعد النص النهائي مباشرة بدون مقدمات:\n\n${draft.trim()}`
+        : `اكتب منشوراً عربياً مميزاً لمجتمع القراء والكتّاب في منصة عاصم مستخدماً ${toneDesc[communitySettings.aiPolishTone]} مع وسمين عربيين مناسبين. أعد النص مباشرة بدون مقدمات.`;
+
+      const resp = await fetch('/api/ai/chatbot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: prompt,
+          history: [],
+          model: 'gemini-3.5-flash-lite',
+          useSearch: false,
+        }),
+      });
+      if (!resp.ok) throw new Error('ai error');
+      const data = (await resp.json()) as { reply?: string };
+      if (data?.reply?.trim()) {
+        setDraft(data.reply.trim());
+        showNotice('تم صقل النص بنجاح وفق نبرتك المختارة!');
+      } else {
+        throw new Error('empty reply');
+      }
+    } catch {
+      showNotice('تعذر الاتصال بالمساعد الذكي حالياً — يمكنك النشر مباشرة أو اختيار قالب.');
+    } finally {
+      setAiPolishing(false);
+    }
+  };
+
+  const handleAiAnalyzePost = async (post: SocialPost) => {
+    if (aiSummaryByPost[post.id]) {
+      setAiSummaryByPost((prev) => {
+        const copy = { ...prev };
+        delete copy[post.id];
+        return copy;
+      });
+      return;
+    }
+    setAiSummarizingId(post.id);
+    try {
+      const prompt = `لخّص الفكرة الأساسية لهذا المنشور الأدبي في جملتين واضحتين باللغة العربية مع إبراز نقطته الأهم بدون مقدمات:\n\n${post.content}`;
+      const resp = await fetch('/api/ai/chatbot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: prompt,
+          history: [],
+          model: 'gemini-3.5-flash-lite',
+          useSearch: false,
+        }),
+      });
+      if (!resp.ok) throw new Error('ai error');
+      const data = (await resp.json()) as { reply?: string };
+      if (data?.reply?.trim()) {
+        setAiSummaryByPost((prev) => ({ ...prev, [post.id]: data.reply!.trim() }));
+      } else {
+        throw new Error('empty');
+      }
+    } catch {
+      showNotice('تعذر تحليل المنشور حالياً.');
+    } finally {
+      setAiSummarizingId(null);
+    }
   };
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = draft.trim();
-    if (!clean && !selectedFile) return;
+    if (!clean && !selectedFile && !voiceNote && !quotedTarget) return;
     setPublishing(true);
     try {
       const isPdfFile =
@@ -226,19 +515,77 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           : selectedFile.type.startsWith('video/')
           ? `مشاركة فيديو: ${selectedFile.name}`
           : `مشاركة صورة: ${selectedFile.name}`
+        : voiceNote
+        ? '🎙️ مشاركة بصمة صوتية مع المجتمع'
+        : quotedTarget
+        ? '🔁 مشاركة مع تعليق'
         : '';
+
       const cleanPoll = showPollComposer
         ? pollOptionsDraft.map((o) => o.trim()).filter(Boolean)
         : [];
+
+      const cleanThreadParts = showThreadBuilder
+        ? threadPartsDraft.map((t) => t.trim()).filter(Boolean)
+        : [];
+
+      const linkedNovel = linkedNovelId
+        ? allNovels.find((n) => n.id === linkedNovelId)
+        : undefined;
+
+      const hasAnyExtra =
+        postBgTheme ||
+        feelingMood ||
+        quotedTarget ||
+        linkedNovel ||
+        voiceNote ||
+        hasSpoiler ||
+        cleanThreadParts.length > 0;
+
+      const extras: PostCreateExtras | undefined = hasAnyExtra
+        ? {
+            postBgTheme:
+              !selectedFile && !voiceNote && cleanThreadParts.length === 0 && postBgTheme
+                ? postBgTheme
+                : undefined,
+            feelingMood: feelingMood || undefined,
+            quotedPost: quotedTarget?.snapshot,
+            linkedNovelId: linkedNovel?.id,
+            linkedNovelTitle: linkedNovel?.title,
+            audioNoteUrl: voiceNote?.dataUrl,
+            audioDurationSec: voiceNote?.durationSec,
+            hasSpoiler: hasSpoiler || undefined,
+            threadParts: cleanThreadParts.length > 0 ? cleanThreadParts : undefined,
+          }
+        : undefined;
+
       await onAddPost(
         clean || fallbackCaption,
         category,
         selectedFile,
         privacy,
-        cleanPoll.length >= 2 ? cleanPoll : undefined
+        cleanPoll.length >= 2 ? cleanPoll : undefined,
+        extras
       );
+
+      if (quotedTarget) {
+        onSharePost?.(quotedTarget.sourcePost);
+      }
+
       setDraft('');
       setSelectedFile(null);
+      setVoiceNote(null);
+      setShowVoiceRecorder(false);
+      setPostBgTheme('');
+      setShowThemePicker(false);
+      setFeelingMood('');
+      setShowMoodPicker(false);
+      setLinkedNovelId('');
+      setShowNovelLinker(false);
+      setHasSpoiler(false);
+      setShowThreadBuilder(false);
+      setThreadPartsDraft(['']);
+      setQuotedTarget(null);
       setShowPollComposer(false);
       setPollOptionsDraft(['', '']);
     } finally {
@@ -293,6 +640,56 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     });
   };
 
+  const toggleSpeakPost = (post: SocialPost) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      showNotice('القراءة الصوتية غير مدعومة في هذا المتصفح.');
+      return;
+    }
+    if (speakingPostId === post.id) {
+      window.speechSynthesis.cancel();
+      setSpeakingPostId(null);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const fullText = [post.content, ...(post.threadParts ?? [])].join(' — ');
+    const utter = new SpeechSynthesisUtterance(`${post.author} يقول: ${fullText}`);
+    utter.lang = 'ar-SA';
+    utter.rate = communitySettings.ttsVoiceRate;
+    utter.pitch = communitySettings.ttsVoicePitch;
+    utter.onend = () => setSpeakingPostId((cur) => (cur === post.id ? null : cur));
+    utter.onerror = () => setSpeakingPostId((cur) => (cur === post.id ? null : cur));
+    setSpeakingPostId(post.id);
+    window.speechSynthesis.speak(utter);
+  };
+
+  const startQuoteRepost = (post: SocialPost) => {
+    setActiveSubTab('feed');
+    setQuotedTarget({
+      sourcePost: post,
+      snapshot: {
+        postId: post.id,
+        author: post.author,
+        content: post.content.slice(0, 260),
+        category: post.category || 'عام',
+      },
+    });
+    requestAnimationFrame(() => {
+      expandedTextareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      expandedTextareaRef.current?.focus();
+    });
+  };
+
+  const handleCopyPost = async (post: SocialPost) => {
+    try {
+      await navigator.clipboard.writeText(
+        `${post.content}\n\n— ${post.author} (مجتمع عاصم)`
+      );
+      showNotice('تم نسخ نص المنشور للحافظة');
+    } catch {
+      showNotice('تعذر النسخ التلقائي — يمكنك التحديد والنسخ يدوياً');
+    }
+  };
+
   const uniqueAuthors = useMemo(() => {
     const set = new Set<string>();
     posts.forEach((p) => {
@@ -327,6 +724,9 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     </>
   );
 
+  // =========================================================================
+  // COMPACT MODE (3D Dashboard Card)
+  // =========================================================================
   if (!expanded) {
     const compactPosts = posts.slice(0, 6);
     const doubleProps = createDoubleActionProps(onExpand);
@@ -352,28 +752,31 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
 
-        {/* Header */}
         <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-purple-400/20 shrink-0 pr-0 pl-8">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-purple-500/40 to-fuchsia-500/30 border border-purple-300/50 flex items-center justify-center shadow-[0_0_12px_rgba(168,85,247,0.4)] shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-purple-500/40 to-fuchsia-500/30 border border-purple-300/50 flex items-center justify-center shrink-0">
               <Users className="w-3.5 h-3.5 text-purple-200" />
             </div>
             <h3 className="font-display font-bold text-xs sm:text-sm text-white truncate">
-              تواصل اجتماعي والمنشورات
+              المجتمع والمنشورات
             </h3>
           </div>
+          <span className="text-[10px] font-bold text-cyan-200/90 tabular-nums shrink-0">
+            {posts.length} منشور
+          </span>
         </div>
 
-        {/* Compact Stories / Status Strip */}
         <StoriesBar
+          currentUid={currentUid}
           currentUserName={userName}
           currentUserPhoto={photoUrl}
+          registeredUsers={registeredUsers}
           compact
           isWA={isWA}
+          onToast={showNotice}
           onOpenExpanded={onExpand}
         />
 
-        {/* Composer with Photo, Video, Privacy & Suggestions */}
         <form
           onSubmit={(e) => void handlePublish(e)}
           onClick={(e) => e.stopPropagation()}
@@ -444,15 +847,9 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                 aria-label="الخصوصية"
                 className="px-1.5 py-0.5 rounded-lg bg-slate-900/90 border border-white/15 text-[10px] font-bold text-slate-200 outline-none cursor-pointer"
               >
-                <option value="public" className="bg-slate-900">
-                  عامة
-                </option>
-                <option value="friends" className="bg-slate-900">
-                  الأصدقاء
-                </option>
-                <option value="only_me" className="bg-slate-900">
-                  أنا فقط
-                </option>
+                <option value="public" className="bg-slate-900">عامة</option>
+                <option value="friends" className="bg-slate-900">الأصدقاء</option>
+                <option value="only_me" className="bg-slate-900">أنا فقط</option>
               </select>
             </div>
 
@@ -467,7 +864,6 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           </div>
         </form>
 
-        {/* Vertically Responsive Compact Feed Strip */}
         <div className="mt-2 flex-1 min-h-0 overflow-y-auto cosmic-scroll space-y-2 pr-0.5">
           {compactPosts.length > 0 ? (
             compactPosts.map((featuredPost) => {
@@ -532,6 +928,15 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                     {featuredPost.content}
                   </p>
 
+                  {featuredPost.audioNoteUrl && (
+                    <AudioNotePlayer
+                      src={featuredPost.audioNoteUrl}
+                      durationSec={featuredPost.audioDurationSec}
+                      compact
+                      showWaveforms={communitySettings.showAudioWaveforms}
+                    />
+                  )}
+
                   {featuredPost.mediaType && (
                     <PostMediaBlock post={featuredPost} compact />
                   )}
@@ -595,7 +1000,9 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     );
   }
 
-  // EXPANDED FULLSCREEN SOCIAL WORKSPACE
+  // =========================================================================
+  // EXPANDED FULLSCREEN COMMUNITY WORKSPACE
+  // =========================================================================
   const categories = [
     'الكل',
     'صور وفيديو',
@@ -607,9 +1014,50 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   ];
 
   const qLower = feedSearch.trim().toLowerCase();
+  const mutedKeywordsLower = communitySettings.mutedKeywords.map((k) =>
+    k.toLowerCase()
+  );
+
+  let mutedFilteredOutCount = 0;
   const filteredPosts = posts.filter((p) => {
     if (p.authorId && blockedIds.includes(p.authorId)) return false;
-    if (filterCat === 'صور وفيديو' && !p.mediaType) return false;
+
+    if (!ignoreMutedTemporarily) {
+      if (communitySettings.mutedAuthors.includes(p.author)) {
+        mutedFilteredOutCount += 1;
+        return false;
+      }
+      if (
+        mutedKeywordsLower.length > 0 &&
+        mutedKeywordsLower.some((kw) => p.content.toLowerCase().includes(kw))
+      ) {
+        mutedFilteredOutCount += 1;
+        return false;
+      }
+    }
+
+    if (
+      communitySettings.hideShortPosts &&
+      !p.mediaType &&
+      !p.audioNoteUrl &&
+      (!p.pollOptions || p.pollOptions.length === 0) &&
+      p.content.trim().length < 15
+    ) {
+      return false;
+    }
+
+    if (feedLens === 'following') {
+      const isMine = checkPostOwner(p);
+      const isFollowed = Boolean(p.authorId && followingSet.has(p.authorId));
+      if (!isMine && !isFollowed) return false;
+    }
+    if (feedLens === 'polls' && (!p.pollOptions || p.pollOptions.length === 0)) {
+      return false;
+    }
+    if (feedLens === 'media' && !p.mediaType && !p.audioNoteUrl) {
+      return false;
+    }
+    if (filterCat === 'صور وفيديو' && !p.mediaType && !p.audioNoteUrl) return false;
     if (filterCat === 'صور فقط' && p.mediaType !== 'image') return false;
     if (filterCat === 'فيديو فقط' && p.mediaType !== 'video') return false;
     if (
@@ -628,7 +1076,8 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
       qLower &&
       !p.content.toLowerCase().includes(qLower) &&
       !p.author.toLowerCase().includes(qLower) &&
-      !p.category.toLowerCase().includes(qLower)
+      !p.category.toLowerCase().includes(qLower) &&
+      !(p.linkedNovelTitle || '').toLowerCase().includes(qLower)
     ) {
       return false;
     }
@@ -636,17 +1085,41 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
   });
 
   const visiblePosts = [...filteredPosts].sort((a, b) => {
-    if (Boolean(a.isPinned) !== Boolean(b.isPinned)) return a.isPinned ? -1 : 1;
-    if (feedSort === 'likes') return b.likes - a.likes;
+    if (!communitySettings.hidePinnedBanner && Boolean(a.isPinned) !== Boolean(b.isPinned)) {
+      return a.isPinned ? -1 : 1;
+    }
+    if (feedSort === 'likes' || feedLens === 'top') return b.likes - a.likes;
     if (feedSort === 'comments') {
       return (
         Math.max(b.commentsCount ?? 0, b.comments.length) -
         Math.max(a.commentsCount ?? 0, a.comments.length)
       );
     }
+    if (feedLens === 'foryou') {
+      const score = (p: SocialPost) => {
+        const followBonus =
+          communitySettings.showFollowingBoost && p.authorId && followingSet.has(p.authorId)
+            ? 28
+            : 0;
+        const eng =
+          p.likes * 3 +
+          Math.max(p.commentsCount ?? 0, p.comments.length) * 5 +
+          (p.sharesCount ?? 0) * 6;
+        const ageHours = p.createdAtMs
+          ? Math.max(0, (Date.now() - p.createdAtMs) / 3600000)
+          : 48;
+        const recencyBonus = Math.max(0, 36 - ageHours);
+        return followBonus + eng + recencyBonus;
+      };
+      return score(b) - score(a);
+    }
     return 0;
   });
 
+  const totalDiscussions = posts.reduce(
+    (s, p) => s + Math.max(p.commentsCount ?? 0, p.comments.length),
+    0
+  );
   const favoritesTotal = favoritePosts.length + favoriteNovels.length;
   const panelSurface = isWA
     ? 'bg-[#202c33] border-[#2a3942]'
@@ -655,63 +1128,144 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     ? 'bg-[#111b21] border-[#2a3942]'
     : 'bg-slate-900/90 border-purple-400/35';
 
+  const densityCardPad =
+    communitySettings.feedDensity === 'spacious'
+      ? 'p-5 sm:p-6 space-y-4'
+      : communitySettings.feedDensity === 'compact'
+      ? 'p-3 space-y-2'
+      : 'p-4 sm:p-5 space-y-3';
+
+  const selectedThemePreview =
+    communitySettings.enableBackdropCards && postBgTheme
+      ? POST_BACKDROP_THEMES.find((t) => t.id === postBgTheme)
+      : undefined;
+
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
+    <div className="max-w-4xl mx-auto space-y-4">
       {hiddenInputs}
 
-      {/* Top Mode Switcher: المنشورات vs المحفوظات */}
-      <div className={`rounded-2xl border p-2.5 flex flex-wrap items-center justify-between gap-2 ${panelSurface}`}>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('feed')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
-              activeSubTab === 'feed'
-                ? isWA
-                  ? 'bg-[#00a884] text-[#111b21]'
-                  : 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white'
-                : 'text-slate-300 hover:bg-white/5'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>المنشورات ({posts.length})</span>
-          </button>
+      {/* Unified Community Header: 5 Workspaces + Live Stats + Settings & Broadcast */}
+      <div className={`rounded-2xl border p-3 space-y-2.5 ${panelSurface}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                {
+                  id: 'feed' as CommunityTab,
+                  label: `التغذية (${posts.length})`,
+                  Icon: Users,
+                  activeCss: isWA
+                    ? 'bg-[#00a884] text-[#111b21]'
+                    : 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white',
+                },
+                {
+                  id: 'discover' as CommunityTab,
+                  label: 'التريند والأعضاء',
+                  Icon: Compass,
+                  activeCss: isWA
+                    ? 'bg-[#00a884] text-[#111b21]'
+                    : 'bg-gradient-to-r from-cyan-500 to-sky-600 text-slate-950',
+                },
+                {
+                  id: 'clubs' as CommunityTab,
+                  label: 'غرف الصوت',
+                  Icon: Headphones,
+                  activeCss: isWA
+                    ? 'bg-[#00a884] text-[#111b21]'
+                    : 'bg-gradient-to-r from-indigo-500 to-purple-600 text-white',
+                },
+                {
+                  id: 'favorites' as CommunityTab,
+                  label: `المحفوظات (${favoritesTotal})`,
+                  Icon: Bookmark,
+                  activeCss: isWA
+                    ? 'bg-[#00a884] text-[#111b21]'
+                    : 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950',
+                },
+                {
+                  id: 'settings' as CommunityTab,
+                  label: 'الإعدادات والإحصاءات',
+                  Icon: Settings,
+                  activeCss: isWA
+                    ? 'bg-[#00a884] text-[#111b21]'
+                    : 'bg-gradient-to-r from-emerald-500 to-cyan-500 text-slate-950',
+                },
+              ]
+            ).map(({ id, label, Icon, activeCss }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveSubTab(id)}
+                className={`px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ${
+                  activeSubTab === id ? activeCss : 'text-slate-300 hover:bg-white/5'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('favorites')}
-            className={`px-4 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
-              activeSubTab === 'favorites'
-                ? isWA
-                  ? 'bg-[#00a884] text-[#111b21]'
-                  : 'bg-gradient-to-r from-amber-500 to-yellow-400 text-slate-950'
-                : 'text-slate-300 hover:bg-white/5'
-            }`}
-          >
-            <Bookmark className="w-4 h-4" />
-            <span>المحفوظات ({favoritesTotal})</span>
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            {onOpenMegaHubTab && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onOpenMegaHubTab('reels')}
+                  className="px-3.5 py-2 rounded-xl bg-gradient-to-l from-cyan-500 to-sky-500 hover:brightness-110 border border-cyan-300/60 text-slate-950 text-xs font-black flex items-center gap-1.5 shadow-lg cursor-pointer"
+                >
+                  <Film className="w-4 h-4" />
+                  <span>ريلز 2050</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenMegaHubTab('live')}
+                  className="px-3.5 py-2 rounded-xl bg-gradient-to-l from-rose-600 to-fuchsia-600 hover:brightness-110 border border-rose-300/60 text-white text-xs font-black flex items-center gap-1.5 shadow-lg cursor-pointer"
+                >
+                  <Radio className="w-4 h-4" />
+                  <span>بث مباشر</span>
+                </button>
+              </>
+            )}
+            {onOpenCreativeStudio && (
+              <button
+                type="button"
+                onClick={onOpenCreativeStudio}
+                className="px-3 py-2 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/50 text-fuchsia-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Wand2 className="w-4 h-4 text-fuchsia-300" />
+                <span className="hidden sm:inline">الأدوات الإبداعية</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {onOpenMegaHubTab && (
+        {/* Community Pulse Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] text-slate-300 tabular-nums">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="flex items-center gap-1">
+              <Flame className="w-3.5 h-3.5 text-amber-300" />
+              <strong>{posts.length}</strong> منشور
+            </span>
+            <span className="flex items-center gap-1">
+              <MessageCircle className="w-3.5 h-3.5 text-cyan-300" />
+              <strong>{totalDiscussions}</strong> نقاش
+            </span>
+            <span className="flex items-center gap-1">
+              <Award className="w-3.5 h-3.5 text-fuchsia-300" />
+              <strong>{followingSet.size}</strong> متابَع · <strong>{followersCount}</strong> متابِع
+            </span>
+          </div>
+          {trendingTags[0] && (
             <button
               type="button"
-              onClick={() => onOpenMegaHubTab('live')}
-              className="px-3.5 py-2 rounded-xl bg-gradient-to-l from-rose-600 to-fuchsia-600 hover:brightness-110 border border-rose-300/60 text-white text-xs font-black flex items-center gap-1.5 shadow-lg cursor-pointer"
+              onClick={() => {
+                setActiveSubTab('feed');
+                setFeedSearch(trendingTags[0].tag);
+              }}
+              className="text-cyan-300 hover:text-cyan-200 font-bold cursor-pointer"
             >
-              <span className="w-2 h-2 rounded-full bg-white animate-ping" />
-              <span>بث مباشر</span>
-            </button>
-          )}
-          {onOpenCreativeStudio && (
-            <button
-              type="button"
-              onClick={onOpenCreativeStudio}
-              className="px-3.5 py-2 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/50 text-fuchsia-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Wand2 className="w-4 h-4 text-fuchsia-300" />
-              <span>الأدوات الإبداعية</span>
+              الأكثر تداولاً: {trendingTags[0].tag}
             </button>
           )}
         </div>
@@ -723,23 +1277,22 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
         </div>
       )}
 
-      {/* Quick Launcher Bar */}
+      {/* Quick Launcher Bar to MegaHub Advanced Modules */}
       {onOpenMegaHubTab && (
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 cosmic-scroll">
           {(
             [
+              ['reels', '🎬 ريلز 2050'],
               ['live', '🔴 بث مباشر'],
               ['profile', '👤 الملف الشخصي'],
               ['cloud_stories', '✨ قصص 24 ساعة'],
               ['hashtags', '# الوسوم والإشارة'],
               ['polls', '📊 الاستطلاعات'],
-              ['spaces', '🎙️ غرف الصوت'],
               ['friends', '🤝 الأصدقاء'],
               ['analytics', '📈 الإحصائيات'],
               ['collections', '📁 مجلدات الحفظ'],
               ['scheduled', '⏰ الجدولة والمسودات'],
               ['collab', '📖 تأليف تعاوني'],
-              ['leaderboard', '🏆 لوحة الصدارة'],
               ['moderation', '🛡️ الإشراف'],
             ] as [MegaHubTabId, string][]
           ).map(([tabId, label]) => (
@@ -750,6 +1303,8 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
               className={`shrink-0 px-3 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
                 tabId === 'live'
                   ? 'bg-rose-500/25 hover:bg-rose-500/40 border-rose-400/70 text-rose-100'
+                  : tabId === 'reels'
+                  ? 'bg-cyan-500/25 hover:bg-cyan-500/40 border-cyan-400/70 text-cyan-100'
                   : 'bg-white/5 hover:bg-cyan-500/20 border-white/10 hover:border-cyan-400/50 text-cyan-100'
               }`}
             >
@@ -759,7 +1314,7 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
         </div>
       )}
 
-      {activeSubTab === 'favorites' ? (
+      {activeSubTab === 'favorites' && (
         <FavoritesWorkspace
           favoritePosts={favoritePosts}
           favoriteNovels={favoriteNovels}
@@ -773,104 +1328,533 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
           onOpenNovel={onOpenNovel}
           onDownloadNovel={onDownloadNovel}
         />
-      ) : (
-        <>
-          {/* Stories / Status & Daily Literary Quote */}
-          <StoriesBar
-            currentUserName={userName}
-            currentUserPhoto={photoUrl}
+      )}
+
+      {activeSubTab === 'discover' && (
+        <CommunityDiscoverPanel
+          posts={posts}
+          registeredUsers={registeredUsers}
+          currentUid={currentUid}
+          userName={userName}
+          photoUrl={photoUrl}
+          isWA={isWA}
+          onSelectHashtag={(tag) => {
+            setFeedSearch(tag);
+            setActiveSubTab('feed');
+          }}
+          onSelectAuthor={(authorName) => {
+            setAuthorFilter(authorName);
+            setActiveSubTab('feed');
+          }}
+          onOpenUserChat={onOpenUserChat}
+          onToast={showNotice}
+        />
+      )}
+
+      {activeSubTab === 'clubs' && (
+        <CommunityClubsSpacesPanel
+          currentUid={currentUid}
+          userName={userName}
+          isWA={isWA}
+          onOpenLiveBroadcast={onOpenMegaHubTab ? () => onOpenMegaHubTab('live') : undefined}
+          onToast={showNotice}
+        />
+      )}
+
+      {activeSubTab === 'settings' && (
+        <div className="space-y-4">
+          <CommunityAnalyticsOverview
+            posts={posts}
+            userName={userName}
+            currentUid={currentUid}
+            followingCount={followingSet.size}
+            followersCount={followersCount}
             isWA={isWA}
           />
+          <CommunitySettingsWorkspace
+            settings={communitySettings}
+            posts={posts}
+            userName={userName}
+            isWA={isWA}
+            onUpdate={updateCommunitySettings}
+            onReset={resetCommunitySettings}
+            onToast={showNotice}
+          />
+        </div>
+      )}
 
-          {/* Full Post Composer with Photo, Video, Privacy & Suggestions */}
+      {activeSubTab === 'feed' && (
+        <>
+          {communitySettings.showStoriesBar && (
+            <StoriesBar
+              currentUid={currentUid}
+              currentUserName={userName}
+              currentUserPhoto={photoUrl}
+              registeredUsers={registeredUsers}
+              isWA={isWA}
+              onToast={showNotice}
+            />
+          )}
+
+          {/* Next-Gen Multi-Format Post Composer */}
           <form
             onSubmit={(e) => void handlePublish(e)}
             className={`rounded-2xl border p-4 sm:p-5 space-y-3 ${panelSurface}`}
           >
+            {quotedTarget && (
+              <div className="rounded-xl bg-cyan-500/10 border border-cyan-400/40 p-3 flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-1">
+                  <p className="text-[11px] font-bold text-cyan-200 flex items-center gap-1.5">
+                    <Quote className="w-3.5 h-3.5" />
+                    <span>تقتبس منشور: {quotedTarget.snapshot.author}</span>
+                  </p>
+                  <p className="text-xs text-slate-200 line-clamp-2">
+                    {quotedTarget.snapshot.content}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setQuotedTarget(null)}
+                  aria-label="إلغاء الاقتباس"
+                  className="text-slate-300 hover:text-white cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="flex items-start gap-3">
               <UserAvatar size="md" withCrown photoUrl={photoUrl} />
-              <div className="flex-1 space-y-3">
-                <textarea
-                  ref={expandedTextareaRef}
-                  rows={3}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  placeholder={`شارك منشورك أو صورك أو مقاطع الفيديو مع المجتمع يا ${userName}...`}
-                  className={`w-full border focus:border-cyan-400 rounded-xl p-3 text-sm text-white placeholder:text-slate-400 outline-none resize-none ${inputSurface}`}
-                />
+              <div className="flex-1 space-y-3 min-w-0">
+                <div className="relative">
+                  <textarea
+                    ref={expandedTextareaRef}
+                    rows={3}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    placeholder={`شارك أفكارك، @اذكر صديقاً، أو أضف #وسماً يا ${userName}...`}
+                    className={`w-full border focus:border-cyan-400 rounded-xl p-3 text-sm text-white placeholder:text-slate-400 outline-none resize-none transition-colors ${
+                      selectedThemePreview &&
+                      !selectedFile &&
+                      !voiceNote &&
+                      !showThreadBuilder
+                        ? `${selectedThemePreview.gradientClass} text-center font-display font-bold text-base`
+                        : inputSurface
+                    }`}
+                  />
 
-                {/* Selected Photo/Video/PDF Preview */}
-                {selectedFile && (previewUrl || selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name)) && (
-                  <div className={`relative rounded-xl overflow-hidden border border-cyan-400/45 p-3 ${inputSurface}`}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedFile(null)}
-                      aria-label="إزالة الملف المرفق"
-                      className="absolute top-2.5 left-2.5 z-10 w-8 h-8 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                    {selectedFile.type === 'application/pdf' || /\.pdf$/i.test(selectedFile.name) ? (
-                      <div className="flex items-center gap-3 pl-10">
-                        <div className="w-12 h-12 rounded-xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center shrink-0">
-                          <FileText className="w-6 h-6 text-rose-300" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="font-display font-extrabold text-sm text-white truncate">
-                            {selectedFile.name}
-                          </p>
-                          <p className="text-xs text-cyan-300">
-                            ملف PDF جاهز للنشر · {(selectedFile.size / 1024).toFixed(0)} KB — اكتب منشورك في الأعلى ثم اضغط «نشر المنشور»
-                          </p>
-                        </div>
+                  {autocompleteItems.length > 0 && (
+                    <div className="mt-1 rounded-xl bg-slate-900 border border-cyan-400/50 p-1.5 shadow-xl flex flex-wrap gap-1.5">
+                      {autocompleteItems.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => applyAutocomplete(item.insertValue)}
+                          className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-xs font-bold text-cyan-100 cursor-pointer"
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Multi-Part Thread Builder */}
+                {showThreadBuilder && (
+                  <div className="rounded-xl bg-slate-900/80 border border-purple-400/35 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <p className="text-xs font-bold text-purple-200 flex items-center gap-1.5">
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>أجزاء السلسلة الأدبية المتصلة (Thread)</span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowThreadBuilder(false)}
+                        className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        إغلاق
+                      </button>
+                    </div>
+                    {threadPartsDraft.map((part, idx) => (
+                      <div key={idx} className="flex items-start gap-2">
+                        <span className="text-[11px] font-bold text-cyan-300 tabular-nums pt-2 shrink-0">
+                          {idx + 2}/
+                        </span>
+                        <textarea
+                          rows={2}
+                          value={part}
+                          onChange={(e) =>
+                            setThreadPartsDraft((prev) =>
+                              prev.map((v, i) => (i === idx ? e.target.value : v))
+                            )
+                          }
+                          placeholder={`الجزء ${idx + 2} من السلسلة...`}
+                          className="flex-1 rounded-lg bg-slate-950 border border-white/15 p-2 text-xs text-white outline-none resize-none"
+                        />
+                        {threadPartsDraft.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setThreadPartsDraft((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="حذف الجزء"
+                            className="p-1.5 text-rose-300 hover:text-rose-200 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
-                    ) : selectedFile.type.startsWith('video/') && previewUrl ? (
-                      <video
-                        src={previewUrl}
-                        controls
-                        playsInline
-                        className="w-full max-h-64 rounded-lg bg-black object-contain"
-                      />
-                    ) : previewUrl ? (
-                      <img
-                        src={previewUrl}
-                        alt={selectedFile.name}
-                        className="w-full max-h-64 rounded-lg object-contain"
-                      />
-                    ) : null}
+                    ))}
+                    {threadPartsDraft.length < 4 && (
+                      <button
+                        type="button"
+                        onClick={() => setThreadPartsDraft((prev) => [...prev, ''])}
+                        className="text-xs font-bold text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                      >
+                        + إضافة جزء متابع
+                      </button>
+                    )}
                   </div>
                 )}
 
+                {/* Active Badges Preview (Mood / Spoiler / Linked Novel) */}
+                {(feelingMood || linkedNovelId || hasSpoiler) && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {feelingMood && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 font-bold">
+                        <span>الحالة: {feelingMood}</span>
+                        <button
+                          type="button"
+                          onClick={() => setFeelingMood('')}
+                          aria-label="إزالة الحالة"
+                          className="hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {hasSpoiler && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-400/40 text-rose-200 font-bold">
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>موسوم بتحذير حرق أحداث</span>
+                        <button
+                          type="button"
+                          onClick={() => setHasSpoiler(false)}
+                          aria-label="إزالة تحذير الحرق"
+                          className="hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                    {linkedNovelId && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-400/40 text-cyan-100 font-bold">
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>
+                          مرتبط بـ: {allNovels.find((n) => n.id === linkedNovelId)?.title}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setLinkedNovelId('')}
+                          aria-label="فك ارتباط الرواية"
+                          className="hover:text-white cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {selectedFile &&
+                  (previewUrl ||
+                    selectedFile.type === 'application/pdf' ||
+                    /\.pdf$/i.test(selectedFile.name)) && (
+                    <div
+                      className={`relative rounded-xl overflow-hidden border border-cyan-400/45 p-3 ${inputSurface}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedFile(null)}
+                        aria-label="إزالة الملف المرفق"
+                        className="absolute top-2.5 left-2.5 z-10 w-8 h-8 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white flex items-center justify-center shadow cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                      {selectedFile.type === 'application/pdf' ||
+                      /\.pdf$/i.test(selectedFile.name) ? (
+                        <div className="flex items-center gap-3 pl-10">
+                          <div className="w-12 h-12 rounded-xl bg-rose-500/20 border border-rose-400/50 flex items-center justify-center shrink-0">
+                            <FileText className="w-6 h-6 text-rose-300" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="font-display font-extrabold text-sm text-white truncate">
+                              {selectedFile.name}
+                            </p>
+                            <p className="text-xs text-cyan-300 tabular-nums">
+                              ملف PDF جاهز للنشر · {(selectedFile.size / 1024).toFixed(0)} KB
+                            </p>
+                          </div>
+                        </div>
+                      ) : selectedFile.type.startsWith('video/') && previewUrl ? (
+                        <video
+                          src={previewUrl}
+                          controls
+                          playsInline
+                          className="w-full max-h-64 rounded-lg bg-black object-contain"
+                        />
+                      ) : previewUrl ? (
+                        <img
+                          src={previewUrl}
+                          alt={selectedFile.name}
+                          className="w-full max-h-64 rounded-lg object-contain"
+                        />
+                      ) : null}
+                    </div>
+                  )}
+
+                {showVoiceRecorder && (
+                  <VoiceNoteRecorder
+                    value={voiceNote}
+                    maxDurationSec={communitySettings.voiceMaxDurationSec}
+                    onChange={(val) => {
+                      setVoiceNote(val);
+                      if (val) setPostBgTheme('');
+                    }}
+                    onError={showNotice}
+                  />
+                )}
+
+                {showTemplates && (
+                  <CommunityTemplatesBar
+                    onApplyTemplate={(tplText, tplCat) => {
+                      setDraft(tplText);
+                      setCategory(tplCat);
+                      setShowTemplates(false);
+                      expandedTextareaRef.current?.focus();
+                    }}
+                  />
+                )}
+
+                {showThemePicker && !selectedFile && !voiceNote && !showThreadBuilder && (
+                  <div className="rounded-xl bg-slate-900/80 border border-purple-400/35 p-2.5 flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold text-slate-300">خلفية المنشور:</span>
+                    <button
+                      type="button"
+                      onClick={() => setPostBgTheme('')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                        !postBgTheme
+                          ? 'bg-white text-slate-950 border-white'
+                          : 'bg-slate-950 text-slate-300 border-white/15'
+                      }`}
+                    >
+                      عادي
+                    </button>
+                    {POST_BACKDROP_THEMES.map((theme) => (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        onClick={() => setPostBgTheme(theme.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${theme.gradientClass} ${theme.textClass} ${
+                          postBgTheme === theme.id ? 'ring-2 ring-cyan-300' : 'opacity-85 hover:opacity-100'
+                        }`}
+                      >
+                        {theme.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {showMoodPicker && (
+                  <div className="rounded-xl bg-slate-900/80 border border-amber-400/35 p-2.5 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-bold text-amber-200 ml-1">شعورك:</span>
+                    {FEELING_MOOD_OPTIONS.map((mood) => (
+                      <button
+                        key={mood}
+                        type="button"
+                        onClick={() => {
+                          setFeelingMood(feelingMood === mood ? '' : mood);
+                          setShowMoodPicker(false);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                          feelingMood === mood
+                            ? 'bg-amber-500 text-slate-950 border-amber-300'
+                            : 'bg-slate-950 text-slate-200 border-white/10 hover:border-amber-400/40'
+                        }`}
+                      >
+                        {mood}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {showNovelLinker && allNovels.length > 0 && (
+                  <div className="rounded-xl bg-slate-900/80 border border-cyan-400/35 p-2.5 flex items-center gap-2">
+                    <BookOpen className="w-4 h-4 text-amber-300 shrink-0" />
+                    <select
+                      value={linkedNovelId}
+                      onChange={(e) => {
+                        setLinkedNovelId(e.target.value);
+                        setShowNovelLinker(false);
+                      }}
+                      aria-label="اختيار رواية للربط"
+                      className="flex-1 bg-slate-950 border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none cursor-pointer"
+                    >
+                      <option value="">اختر رواية أو كتاباً لربطه بالمنشور...</option>
+                      {allNovels.slice(0, 80).map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.title} — {n.author}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {showSchedulePicker && currentUid && (
+                  <div className="rounded-xl bg-slate-900/80 border border-indigo-400/35 p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                      <CalendarClock className="w-4 h-4 text-indigo-300 shrink-0" />
+                      <input
+                        type="datetime-local"
+                        value={scheduleDatetime}
+                        onChange={(e) => setScheduleDatetime(e.target.value)}
+                        className="flex-1 rounded-lg bg-slate-950 border border-white/15 px-2.5 py-1.5 text-xs text-white outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!draft.trim()}
+                        onClick={async () => {
+                          const targetMs = scheduleDatetime
+                            ? new Date(scheduleDatetime).getTime()
+                            : Date.now() + 3600000;
+                          await saveScheduledPost(currentUid, {
+                            id: `sch_${Date.now()}`,
+                            content: draft.trim(),
+                            category,
+                            privacy,
+                            status: scheduleDatetime ? 'scheduled' : 'draft',
+                            scheduledForMs: Number.isFinite(targetMs)
+                              ? targetMs
+                              : Date.now() + 3600000,
+                          });
+                          setDraft('');
+                          setShowSchedulePicker(false);
+                          showNotice(
+                            scheduleDatetime
+                              ? 'تمت جدولة المنشور بنجاح!'
+                              : 'تم حفظ المسودة في قسم الجدولة والمسودات!'
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                      >
+                        {scheduleDatetime ? 'حفظ الموعد' : 'حفظ كمسودة'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Composer Toolbar */}
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => imageInputRef.current?.click()}
-                      className="btn-3d-cyan flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-cyan-100 text-xs font-bold cursor-pointer"
+                      className="btn-3d-cyan flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/55 text-cyan-100 text-xs font-bold cursor-pointer"
                     >
                       <ImageIcon className="w-4 h-4 text-cyan-300" />
-                      <span>إرفاق صورة</span>
+                      <span>صورة</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => videoInputRef.current?.click()}
-                      className="btn-3d-purple flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/55 text-fuchsia-100 text-xs font-bold cursor-pointer"
+                      className="btn-3d-purple flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-fuchsia-500/20 hover:bg-fuchsia-500/35 border border-fuchsia-400/55 text-fuchsia-100 text-xs font-bold cursor-pointer"
                     >
                       <VideoIcon className="w-4 h-4 text-fuchsia-300" />
-                      <span>إرفاق فيديو</span>
+                      <span>فيديو</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPostSuggestionsOpen(true)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/55 text-amber-100 text-xs font-bold cursor-pointer"
+                      onClick={() => setShowVoiceRecorder((v) => !v)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        showVoiceRecorder || voiceNote
+                          ? 'bg-cyan-500/30 border-cyan-400 text-white'
+                          : 'bg-white/5 border-white/15 text-slate-200 hover:text-cyan-200'
+                      }`}
                     >
-                      <Sparkles className="w-4 h-4 text-amber-300" />
-                      <span>اقتراحات</span>
+                      <Mic className="w-4 h-4 text-cyan-300" />
+                      <span>صوت</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowThreadBuilder((v) => !v);
+                        setPostBgTheme('');
+                      }}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        showThreadBuilder
+                          ? 'bg-purple-500/30 border-purple-400 text-white'
+                          : 'bg-white/5 border-white/15 text-slate-200 hover:text-purple-200'
+                      }`}
+                    >
+                      <Layers className="w-4 h-4 text-purple-300" />
+                      <span>سلسلة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowThemePicker((v) => !v)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        postBgTheme
+                          ? 'bg-purple-500/30 border-purple-400 text-white'
+                          : 'bg-white/5 border-white/15 text-slate-200 hover:text-purple-200'
+                      }`}
+                    >
+                      <Palette className="w-4 h-4 text-purple-300" />
+                      <span>بطاقة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowMoodPicker((v) => !v)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        feelingMood
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-100'
+                          : 'bg-white/5 border-white/15 text-slate-200 hover:text-amber-200'
+                      }`}
+                    >
+                      <Smile className="w-4 h-4 text-amber-300" />
+                      <span>حالة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHasSpoiler((v) => !v)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        hasSpoiler
+                          ? 'bg-rose-500/25 border-rose-400 text-rose-100'
+                          : 'bg-white/5 border-white/15 text-slate-200 hover:text-rose-200'
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-300" />
+                      <span>حرق</span>
+                    </button>
+                    {allNovels.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowNovelLinker((v) => !v)}
+                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                          linkedNovelId
+                            ? 'bg-amber-500/25 border-amber-400 text-amber-100'
+                            : 'bg-white/5 border-white/15 text-slate-200 hover:text-amber-200'
+                        }`}
+                      >
+                        <BookOpen className="w-4 h-4 text-amber-300" />
+                        <span>رواية</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowPollComposer((v) => !v)}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
                         showPollComposer
                           ? 'bg-cyan-500/30 border-cyan-400 text-white'
                           : 'bg-white/5 border-white/15 text-slate-200 hover:text-cyan-200'
@@ -879,30 +1863,52 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                       <BarChart2 className="w-4 h-4 text-cyan-300" />
                       <span>استطلاع</span>
                     </button>
-                    {currentUid && draft.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTemplates((v) => !v)}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        showTemplates
+                          ? 'bg-amber-500/25 border-amber-400 text-amber-100'
+                          : 'bg-white/5 border-white/15 text-slate-200 hover:text-amber-200'
+                      }`}
+                    >
+                      <Flame className="w-3.5 h-3.5 text-amber-300" />
+                      <span>قوالب</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={aiPolishing}
+                      onClick={() => void handleAiPolishDraft()}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-gradient-to-l from-emerald-500/25 to-cyan-500/25 hover:brightness-110 border border-emerald-400/50 text-emerald-100 text-xs font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      <Wand2 className="w-4 h-4 text-emerald-300" />
+                      <span>{aiPolishing ? 'جاري الصقل...' : 'صقل ذكي'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPostSuggestionsOpen(true)}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/55 text-amber-100 text-xs font-bold cursor-pointer"
+                    >
+                      <Sparkles className="w-4 h-4 text-amber-300" />
+                      <span>اقتراحات</span>
+                    </button>
+                    {currentUid && (
                       <button
                         type="button"
-                        onClick={async () => {
-                          await saveScheduledPost(currentUid, {
-                            id: `sch_${Date.now()}`,
-                            content: draft.trim(),
-                            category,
-                            privacy,
-                            status: 'draft',
-                            scheduledForMs: Date.now() + 3600000,
-                          });
-                          setDraft('');
-                          showNotice('تم حفظ المسودة في قسم الجدولة والمسودات!');
-                        }}
-                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-indigo-500/20 border border-indigo-400/45 text-indigo-100 text-xs font-bold cursor-pointer"
+                        onClick={() => setShowSchedulePicker((v) => !v)}
+                        className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                          showSchedulePicker
+                            ? 'bg-indigo-500/30 border-indigo-400 text-white'
+                            : 'bg-indigo-500/15 border-indigo-400/40 text-indigo-100'
+                        }`}
                       >
                         <CalendarClock className="w-3.5 h-3.5" />
-                        <span>مسودة</span>
+                        <span>جدولة</span>
                       </button>
                     )}
 
                     <div className="flex flex-wrap items-center gap-1">
-                      {['عام', 'مراجعات القراء', 'إعلان المنصة'].map((cat) => (
+                      {(['عام', 'مراجعات القراء', 'إعلان المنصة'] as const).map((cat) => (
                         <button
                           key={cat}
                           type="button"
@@ -920,7 +1926,6 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {/* Privacy Selector */}
                     <div className={`flex items-center gap-1 rounded-xl border p-1 ${inputSurface}`}>
                       {(['public', 'friends', 'only_me'] as PostPrivacy[]).map((pv) => {
                         const { label, Icon } = PRIVACY_META[pv];
@@ -991,8 +1996,70 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
             </div>
           </form>
 
-          {/* Quick Search + Author Filter + Category Tabs */}
+          {/* Smart Lenses + Trending Hashtag Strip + Search/Author Filter */}
           <div className={`rounded-2xl border p-3.5 space-y-3 ${panelSurface}`}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1 cosmic-scroll">
+                {(
+                  [
+                    { id: 'foryou', label: 'مُختار لك' },
+                    { id: 'latest', label: 'الأحدث' },
+                    { id: 'following', label: `المتابَعون (${followingSet.size})` },
+                    { id: 'top', label: 'الأكثر تفاعلاً' },
+                    { id: 'polls', label: 'استطلاعات' },
+                    { id: 'media', label: 'صوت ووسائط' },
+                  ] as { id: CommunityFeedLens; label: string }[]
+                ).map((lens) => (
+                  <button
+                    key={lens.id}
+                    type="button"
+                    onClick={() => setFeedLens(lens.id)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap cursor-pointer transition-colors tabular-nums ${
+                      feedLens === lens.id
+                        ? isWA
+                          ? 'bg-[#00a884] text-[#111b21]'
+                          : 'bg-gradient-to-r from-cyan-500 to-sky-500 text-slate-950'
+                        : 'bg-slate-900/70 border border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {lens.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveSubTab('settings')}
+                className="text-xs font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1 cursor-pointer shrink-0"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>تخصيص التغذية</span>
+              </button>
+            </div>
+
+            {communitySettings.showTrendingBar && trendingTags.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 cosmic-scroll text-[11px]">
+                <span className="text-slate-400 font-bold shrink-0">وسوم نشطة:</span>
+                {trendingTags.slice(0, 6).map((t) => {
+                  const active = feedSearch.trim().toLowerCase() === t.tag.toLowerCase();
+                  return (
+                    <button
+                      key={t.tag}
+                      type="button"
+                      onClick={() => setFeedSearch(active ? '' : t.tag)}
+                      className={`shrink-0 px-2.5 py-1 rounded-lg border font-bold cursor-pointer transition-colors tabular-nums ${
+                        active
+                          ? 'bg-cyan-500/25 border-cyan-400 text-cyan-100'
+                          : 'bg-white/5 border-white/10 text-cyan-200/90 hover:border-cyan-400/40'
+                      }`}
+                    >
+                      {t.tag} ({t.count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <div className={`flex-1 flex items-center gap-2 rounded-xl border px-3 py-2 ${inputSurface}`}>
                 <Search className="w-4 h-4 text-cyan-300 shrink-0" />
@@ -1000,13 +2067,14 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                   type="text"
                   value={feedSearch}
                   onChange={(e) => setFeedSearch(e.target.value)}
-                  placeholder="بحث سريع في المنشورات أو الكتّاب أو الوسائط..."
+                  placeholder="بحث سريع في المنشورات، الروايات، #الوسوم، أو الكتّاب..."
                   className="flex-1 bg-transparent text-xs text-white placeholder:text-slate-400 outline-none min-w-0"
                 />
                 {feedSearch && (
                   <button
                     type="button"
                     onClick={() => setFeedSearch('')}
+                    aria-label="مسح البحث"
                     className="text-slate-400 hover:text-white cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1059,15 +2127,42 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                 aria-label="ترتيب المنشورات"
                 className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold text-cyan-200 outline-none cursor-pointer ${inputSurface}`}
               >
-                <option value="latest" className="bg-slate-900">الأحدث أولاً</option>
+                <option value="latest" className="bg-slate-900">حسب العدسة المختارة</option>
                 <option value="likes" className="bg-slate-900">الأكثر تفاعلاً</option>
                 <option value="comments" className="bg-slate-900">الأكثر تعليقاً</option>
               </select>
             </div>
+
+            {mutedFilteredOutCount > 0 && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 px-3 py-1.5 flex items-center justify-between gap-2 text-xs text-amber-200">
+                <span className="tabular-nums">
+                  تم إخفاء {mutedFilteredOutCount} منشور حسب الكلمات أو الكتّاب المكتومين.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIgnoreMutedTemporarily(true)}
+                  className="font-extrabold underline cursor-pointer"
+                >
+                  عرضها مؤقتاً
+                </button>
+              </div>
+            )}
+            {ignoreMutedTemporarily && (
+              <div className="rounded-xl bg-slate-900/80 border border-white/10 px-3 py-1.5 flex items-center justify-between gap-2 text-xs text-slate-300">
+                <span>يتم حالياً عرض المنشورات المكتومة مؤقتاً.</span>
+                <button
+                  type="button"
+                  onClick={() => setIgnoreMutedTemporarily(false)}
+                  className="font-bold text-cyan-300 underline cursor-pointer"
+                >
+                  تفعيل الفلتر مجدداً
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Posts Feed */}
-          <div className="space-y-4">
+          <div className={communitySettings.feedDensity === 'compact' ? 'space-y-2.5' : 'space-y-4'}>
             {visiblePosts.map((post) => {
               const showComments = openCommentsFor === post.id;
               const isFav = favoritePostIds.includes(post.id);
@@ -1076,12 +2171,32 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
               const postPrivacy: PostPrivacy = post.privacy ?? 'public';
               const PrivInfo = PRIVACY_META[postPrivacy];
               const PrivIcon = PrivInfo.Icon;
+              const isFollowingAuthor = Boolean(
+                post.authorId && followingSet.has(post.authorId)
+              );
+              const mediaRevealed =
+                communitySettings.autoLoadMedia || Boolean(revealedMediaIds[post.id]);
 
               return (
-                <div
+                <article
                   key={post.id}
-                  className={`rounded-2xl border p-4 sm:p-5 space-y-3 ${panelSurface}`}
+                  onDoubleClick={() => {
+                    if (!communitySettings.enableDoubleTapLike || isEditing) return;
+                    onToggleLike(post.id);
+                    setDoubleTapHeartId(post.id);
+                    window.setTimeout(
+                      () => setDoubleTapHeartId((c) => (c === post.id ? null : c)),
+                      700
+                    );
+                  }}
+                  className={`relative rounded-2xl border ${densityCardPad} ${panelSurface}`}
                 >
+                  {doubleTapHeartId === post.id && (
+                    <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
+                      <Heart className="w-16 h-16 text-rose-400 fill-rose-500 drop-shadow-2xl animate-bounce" />
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-3 min-w-0">
                       <UserAvatar
@@ -1094,39 +2209,71 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-display font-bold text-sm text-white">
-                            بقلم: {post.author}
+                            {post.author}
                           </span>
                           {post.verified && (
                             <CheckCircle2 className="w-4 h-4 text-sky-400" />
                           )}
-                          <span className="text-xs text-purple-300/80">
-                            · {post.category}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                              postPrivacy === 'only_me'
-                                ? 'bg-amber-500/15 border-amber-400/45 text-amber-200'
-                                : postPrivacy === 'friends'
-                                ? 'bg-cyan-500/15 border-cyan-400/45 text-cyan-200'
-                                : 'bg-white/5 border-white/15 text-slate-300'
-                            }`}
-                          >
+                          {post.feelingMood && (
+                            <span className="text-xs text-amber-200 font-semibold">
+                              · {post.feelingMood}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center flex-wrap gap-1.5 text-xs text-slate-400">
+                          <span className="text-purple-300/90">{post.category}</span>
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-1">
                             <PrivIcon className="w-3 h-3" />
                             <span>{PrivInfo.label}</span>
                           </span>
-                        </div>
-                        <div className="flex items-center gap-2 text-xs text-slate-400">
+                          <span>·</span>
                           <span dir="ltr">{post.timestamp}</span>
                           {post.editedAt && (
-                            <span className="text-[10.5px] text-cyan-300/80">
-                              (تم التعديل)
-                            </span>
+                            <span className="text-[11px] text-cyan-300/80">(معدّل)</span>
                           )}
                         </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
+                      {!isOwner && currentUid && post.authorId && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void toggleFollowUser({
+                              followerId: currentUid,
+                              followerName: userName,
+                              targetId: post.authorId!,
+                              isCurrentlyFollowing: isFollowingAuthor,
+                            }).then(() =>
+                              showNotice(
+                                isFollowingAuthor
+                                  ? `تم إلغاء متابعة ${post.author}`
+                                  : `تتابع الآن ${post.author}`
+                              )
+                            )
+                          }
+                          className={`px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                            isFollowingAuthor
+                              ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+                              : 'bg-violet-600/85 hover:bg-violet-500 border-violet-400/50 text-white'
+                          }`}
+                        >
+                          {isFollowingAuthor ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">متابَع</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-3.5 h-3.5" />
+                              <span className="hidden sm:inline">متابعة</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
                       {onToggleFavoritePost && (
                         <button
                           type="button"
@@ -1142,12 +2289,33 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                             className={`w-3.5 h-3.5 ${isFav ? 'fill-amber-300' : ''}`}
                           />
                           <span className="hidden sm:inline">
-                            {isFav ? 'في المفضلة' : 'حفظ'}
+                            {isFav ? 'محفوظ' : 'حفظ'}
                           </span>
                         </button>
                       )}
 
-                      {/* Strictly Owner-Only Controls: Edit, Privacy & Delete */}
+                      {isOwner && currentUid && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void togglePinPostCloud(post.id, !post.isPinned).then(() =>
+                              showNotice(
+                                post.isPinned ? 'تم إلغاء تثبيت المنشور' : 'تم تثبيت المنشور في أعلى المجتمع'
+                              )
+                            )
+                          }
+                          title={post.isPinned ? 'إلغاء تثبيت المنشور' : 'تثبيت في الأعلى'}
+                          aria-label={post.isPinned ? 'إلغاء تثبيت المنشور' : 'تثبيت في الأعلى'}
+                          className={`p-2 rounded-lg cursor-pointer transition-colors ${
+                            post.isPinned
+                              ? 'bg-amber-500/25 text-amber-200'
+                              : 'hover:bg-amber-500/20 text-slate-300 hover:text-amber-200'
+                          }`}
+                        >
+                          <Pin className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+
                       {isOwner && onEditPost && (
                         <button
                           type="button"
@@ -1171,12 +2339,39 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                       {isOwner && (
                         <button
                           type="button"
-                          onClick={() => onDeletePost(post.id)}
+                          onClick={() => {
+                            if (communitySettings.confirmBeforeDelete) {
+                              setConfirmDeleteId(
+                                confirmDeleteId === post.id ? null : post.id
+                              );
+                            } else {
+                              onDeletePost(post.id);
+                            }
+                          }}
                           title="حذف المنشور"
                           aria-label="حذف المنشور"
                           className="p-2 rounded-lg hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+
+                      {!isOwner && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateCommunitySettings({
+                              mutedAuthors: Array.from(
+                                new Set([...communitySettings.mutedAuthors, post.author])
+                              ),
+                            });
+                            showNotice(`تم كتم منشورات ${post.author} — يمكنك إعادته من الإعدادات`);
+                          }}
+                          title={`كتم ${post.author}`}
+                          aria-label={`كتم ${post.author}`}
+                          className="p-2 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
+                        >
+                          <EyeOff className="w-3.5 h-3.5" />
                         </button>
                       )}
 
@@ -1197,13 +2392,39 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                     </div>
                   </div>
 
-                  {post.isPinned && (
-                    <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/45 text-[10.5px] font-bold text-amber-200">
-                      <Pin className="w-3 h-3" /> منشور مثبّت من الإدارة
+                  {/* Delete confirmation bar */}
+                  {confirmDeleteId === post.id && isOwner && (
+                    <div className="rounded-xl bg-rose-500/15 border border-rose-400/45 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                      <span className="text-rose-100 font-bold">هل تريد حذف هذا المنشور نهائياً؟</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2.5 py-1 rounded-lg bg-white/10 text-slate-200 font-bold cursor-pointer"
+                        >
+                          تراجع
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteId(null);
+                            onDeletePost(post.id);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                        >
+                          تأكيد الحذف
+                        </button>
+                      </div>
                     </div>
                   )}
 
-                  {/* Inline Owner Edit Form vs Read Content */}
+                  {post.isPinned && !communitySettings.hidePinnedBanner && (
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                      <Pin className="w-3.5 h-3.5" />
+                      <span>منشور مثبّت</span>
+                    </div>
+                  )}
+
                   {isEditing && isOwner ? (
                     <div className={`rounded-xl border p-3 space-y-2.5 ${inputSurface}`}>
                       <textarea
@@ -1237,15 +2458,9 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                             aria-label="خصوصية المنشور"
                             className="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-white/15 text-xs text-cyan-200 font-bold outline-none"
                           >
-                            <option value="public" className="bg-slate-900">
-                              الخصوصية: عامة
-                            </option>
-                            <option value="friends" className="bg-slate-900">
-                              الخصوصية: الأصدقاء
-                            </option>
-                            <option value="only_me" className="bg-slate-900">
-                              الخصوصية: أنا فقط
-                            </option>
+                            <option value="public" className="bg-slate-900">الخصوصية: عامة</option>
+                            <option value="friends" className="bg-slate-900">الخصوصية: الأصدقاء</option>
+                            <option value="only_me" className="bg-slate-900">الخصوصية: أنا فقط</option>
                           </select>
                         </div>
 
@@ -1270,35 +2485,80 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <p className="text-sm sm:text-base text-slate-100 leading-relaxed whitespace-pre-wrap">
-                      {post.content}
-                    </p>
+                    <RichPostBody
+                      post={post}
+                      fontScale={communitySettings.composerFontSize}
+                      enableBackdropCards={communitySettings.enableBackdropCards}
+                      showBookCardsInline={communitySettings.showBookCardsInline}
+                      showAudioWaveforms={communitySettings.showAudioWaveforms}
+                      spoilerBlurEnabled={communitySettings.sensitiveContentBlur}
+                      onClickHashtag={(tag) => setFeedSearch(tag)}
+                      onClickMention={(name) => setFeedSearch(name)}
+                      onOpenNovel={onOpenNovel}
+                    />
                   )}
 
-                  {post.mediaType && <PostMediaBlock post={post} />}
+                  {aiSummaryByPost[post.id] && (
+                    <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/35 p-3 space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-emerald-200">
+                        <span className="flex items-center gap-1">
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>ملخص ذكي للمنشور</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleAiAnalyzePost(post)}
+                          className="text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          إخفاء
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-100 leading-relaxed">
+                        {aiSummaryByPost[post.id]}
+                      </p>
+                    </div>
+                  )}
+
+                  {post.mediaType &&
+                    (mediaRevealed ? (
+                      <PostMediaBlock post={post} />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedMediaIds((prev) => ({ ...prev, [post.id]: true }))
+                        }
+                        className="w-full rounded-xl bg-slate-900/80 border border-cyan-400/35 p-3 text-xs font-bold text-cyan-200 flex items-center justify-center gap-2 cursor-pointer hover:bg-slate-900"
+                      >
+                        <Eye className="w-4 h-4" />
+                        <span>عرض الوسائط المرفقة (وضع توفير البيانات مفعّل)</span>
+                      </button>
+                    ))}
 
                   {post.pollOptions && post.pollOptions.length > 0 && (
                     <PostPollCard post={post} currentUid={currentUid} onToast={showNotice} />
                   )}
 
-                  {extractHashtags(post.content).length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {extractHashtags(post.content).map((tag) => (
-                        <button
-                          key={tag}
-                          type="button"
-                          onClick={() => setFeedSearch(tag)}
-                          className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-cyan-500/10 hover:bg-cyan-500/25 border border-cyan-400/35 text-[10.5px] font-bold text-cyan-200 cursor-pointer"
-                        >
-                          <Hash className="w-2.5 h-2.5" />
-                          {tag.replace(/^#/, '')}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  {communitySettings.showHashtagsRow &&
+                    extractHashtags(post.content).length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-cyan-300/90">
+                        {extractHashtags(post.content).map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => setFeedSearch(tag)}
+                            className="inline-flex items-center gap-0.5 font-bold hover:text-cyan-100 cursor-pointer"
+                          >
+                            <Hash className="w-3 h-3" />
+                            <span>{tag.replace(/^#/, '')}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
+                  {/* Interactive Actions Footer */}
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10 text-xs sm:text-sm text-slate-300">
-                    <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                    <div className="flex flex-wrap items-center gap-2.5 sm:gap-3.5">
                       <PostReactionsBar post={post} onReact={handleReactFallback} />
 
                       <button
@@ -1314,22 +2574,75 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                       >
                         <MessageCircle className="w-4 h-4 text-sky-300" />
                         <span className="tabular-nums">
-                          التعليقات ({Math.max(post.commentsCount ?? 0, post.comments.length)})
+                          ({Math.max(post.commentsCount ?? 0, post.comments.length)})
                         </span>
+                      </button>
+
+                      {communitySettings.allowQuoteReposts && (
+                        <button
+                          type="button"
+                          onClick={() => startQuoteRepost(post)}
+                          title="إعادة نشر مع تعليقك (اقتباس)"
+                          className="flex items-center gap-1 hover:text-cyan-300 cursor-pointer"
+                        >
+                          <Quote className="w-3.5 h-3.5 text-purple-300" />
+                          <span className="hidden sm:inline">اقتباس</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => toggleSpeakPost(post)}
+                        title={speakingPostId === post.id ? 'إيقاف القراءة' : 'استماع للمنشور'}
+                        className={`flex items-center gap-1 cursor-pointer ${
+                          speakingPostId === post.id
+                            ? 'text-cyan-300 font-bold'
+                            : 'hover:text-cyan-300'
+                        }`}
+                      >
+                        {speakingPostId === post.id ? (
+                          <VolumeX className="w-4 h-4" />
+                        ) : (
+                          <Volume2 className="w-4 h-4 text-amber-300" />
+                        )}
+                        <span className="hidden sm:inline">
+                          {speakingPostId === post.id ? 'إيقاف' : 'استماع'}
+                        </span>
+                      </button>
+
+                      {post.content.length >= 60 && (
+                        <button
+                          type="button"
+                          disabled={aiSummarizingId === post.id}
+                          onClick={() => void handleAiAnalyzePost(post)}
+                          title="تلخيص المنشور بالذكاء الاصطناعي"
+                          className="flex items-center gap-1 text-emerald-300 hover:text-emerald-200 cursor-pointer disabled:opacity-60"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">
+                            {aiSummarizingId === post.id ? 'يلخّص...' : 'تلخيص'}
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyPost(post)}
+                        title="نسخ نص المنشور"
+                        className="flex items-center gap-1 hover:text-cyan-300 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-slate-300" />
                       </button>
 
                       {onSharePost && (
                         <button
                           type="button"
                           onClick={() => onSharePost(post)}
-                          className="flex items-center gap-1.5 hover:text-cyan-300 cursor-pointer"
+                          className="flex items-center gap-1 hover:text-cyan-300 cursor-pointer"
                         >
                           <Share2 className="w-4 h-4 text-cyan-300" />
                           <span className="tabular-nums">
-                            مشاركة
-                            {post.sharesCount && post.sharesCount > 0
-                              ? ` (${post.sharesCount})`
-                              : ''}
+                            {post.sharesCount && post.sharesCount > 0 ? post.sharesCount : 'مشاركة'}
                           </span>
                         </button>
                       )}
@@ -1341,43 +2654,48 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                             `${post.content || ''}\n— ${post.author} (منصة عاصم)`
                           )
                         }
-                        className="flex items-center gap-1.5 text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                        className="flex items-center gap-1 text-emerald-300 hover:text-emerald-200 cursor-pointer"
                         title="إرسال المنشور إلى واتساب"
                       >
                         <Send className="w-3.5 h-3.5" />
-                        <span>واتساب</span>
+                        <span className="hidden sm:inline">واتساب</span>
                       </button>
                     </div>
 
-                    <span className="flex items-center gap-1 text-xs text-slate-400">
-                      <Eye className="w-3.5 h-3.5" />
-                      <span className="tabular-nums">{post.views} قراءة</span>
-                    </span>
+                    {communitySettings.showViewCounts && (
+                      <span className="flex items-center gap-1 text-xs text-slate-400">
+                        <Eye className="w-3.5 h-3.5" />
+                        <span className="tabular-nums">{post.views} قراءة</span>
+                      </span>
+                    )}
                   </div>
 
-                  {/* Live Latest Comment Preview when collapsed (reaches other user immediately!) */}
-                  {!showComments && (post.lastCommentText || post.comments.length > 0) && (
-                    <button
-                      type="button"
-                      onClick={() => setOpenCommentsFor(post.id)}
-                      className="w-full text-right rounded-xl bg-slate-900/65 hover:bg-slate-900 border border-cyan-400/20 px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <MessageCircle className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                        <span className="font-bold text-cyan-200 shrink-0">
-                          {post.lastCommentAuthor || post.comments[post.comments.length - 1]?.author}:
+                  {communitySettings.showLatestCommentPreview &&
+                    !showComments &&
+                    (post.lastCommentText || post.comments.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setOpenCommentsFor(post.id)}
+                        className="w-full text-right rounded-xl bg-slate-900/65 hover:bg-slate-900 border border-cyan-400/20 px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <MessageCircle className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                          <span className="font-bold text-cyan-200 shrink-0">
+                            {post.lastCommentAuthor ||
+                              post.comments[post.comments.length - 1]?.author}
+                            :
+                          </span>
+                          <span className="text-slate-200 truncate">
+                            {post.lastCommentText ||
+                              post.comments[post.comments.length - 1]?.text}
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-cyan-300 font-bold shrink-0">
+                          عرض الكل
                         </span>
-                        <span className="text-slate-200 truncate">
-                          {post.lastCommentText || post.comments[post.comments.length - 1]?.text}
-                        </span>
-                      </div>
-                      <span className="text-[10.5px] text-cyan-300 font-bold shrink-0">
-                        عرض الكل
-                      </span>
-                    </button>
-                  )}
+                      </button>
+                    )}
 
-                  {/* Real-time Comments Thread */}
                   {showComments && (
                     <PostCommentsThread
                       post={post}
@@ -1390,27 +2708,33 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
                       onFallbackLocalComment={onAddComment}
                     />
                   )}
-                </div>
+                </article>
               );
             })}
+
             {visiblePosts.length === 0 && (
               <div className={`rounded-2xl border border-dashed p-10 text-center space-y-2 ${panelSurface}`}>
                 <Users className="w-8 h-8 text-purple-300 mx-auto opacity-80" />
                 <p className="font-display font-bold text-base text-white">
-                  {posts.length === 0
+                  {feedLens === 'following'
+                    ? 'لا توجد منشورات من المتابَعين بعد'
+                    : posts.length === 0
                     ? 'لا توجد منشورات بعد'
                     : 'لا توجد نتائج مطابقة للبحث أو التصفية'}
                 </p>
                 <p className="text-xs text-slate-300">
-                  {posts.length === 0
-                    ? 'المنصة جديدة وجاهزة — انشر أول نص أو صورة أو فيديو في الأعلى!'
-                    : 'جرّب تغيير كلمة البحث أو اختيار كاتب أو تصنيف آخر.'}
+                  {feedLens === 'following'
+                    ? 'انتقل لتبويب «التريند والأعضاء» لمتابعة الكتّاب والقراء المميزين!'
+                    : posts.length === 0
+                    ? 'المنصة جديدة وجاهزة — انشر أول نص أو بصمة صوتية أو سلسلة أدبية!'
+                    : 'جرّب تغيير عدسة العرض أو كلمة البحث أو إعدادات الفلترة.'}
                 </p>
               </div>
             )}
           </div>
         </>
       )}
+
       <QuickWhatsAppModal
         open={waShareText !== null}
         initialMessage={waShareText || ''}
@@ -1471,4 +2795,3 @@ export const SocialPanel: React.FC<SocialPanelProps> = ({
     </div>
   );
 };
-

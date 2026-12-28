@@ -45,9 +45,25 @@ function sanitizeParsedState(parsed: Partial<PersistedSlotState>): PersistedSlot
   );
   const cleanMsgs = (parsed.messages ?? []).filter((m) => !LEGACY_MSG_IDS.has(m.id));
 
-  // Keep example novels + any user-imported or created novels
-  const rawNovels = parsed.novels?.length ? parsed.novels : INITIAL_NOVELS;
-  const mergedNovels = rawNovels.length > 0 ? rawNovels : INITIAL_NOVELS;
+  // Purge old AI-written starter novels while keeping any real user-created or imported novels
+  const REMOVED_AI_NOVEL_IDS = new Set([
+    'warith-al-anqa',
+    'asrar-al-kawn',
+    'rihlat-al-amal',
+    'haris-al-bawaba',
+  ]);
+  const mergedNovels = (parsed.novels ?? []).filter(
+    (n) =>
+      n &&
+      !REMOVED_AI_NOVEL_IDS.has(n.id) &&
+      !n.id.startsWith('curated-') &&
+      !n.id.startsWith('pub-fantasy-') &&
+      !n.id.startsWith('extra-fantasy-') &&
+      !n.id.startsWith('fantasy-extra-') &&
+      !n.id.startsWith('zikola-') &&
+      !n.id.startsWith('amarita-') &&
+      !n.id.startsWith('arabistan-')
+  );
 
   return {
     novels: mergedNovels,

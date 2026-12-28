@@ -105,7 +105,7 @@ export const InviteFriendsModal: React.FC<InviteFriendsModalProps> = ({
       ? window.location.origin
       : 'https://assem-platform.app';
 
-  const inviteText = `أهلاً! أدعوك للانضمام إليّ في منصة عاصم للروايات والتواصل والدردشة — أكثر من 45,500 كتاب ورواية فانتازيا وتواصل فوري. افتح الرابط الآن: ${appUrl} (بدعوة من ${userName})`;
+  const inviteText = `أهلاً! أدعوك للانضمام إليّ في منصة عاصم للقراءة والقصص والتواصل الفوري — بحث مباشر في المكتبات الرقمية الحقيقية ونشر أعمال الأعضاء. افتح الرابط الآن: ${appUrl} (بدعوة من ${userName})`;
 
   const supportsContactPicker =
     typeof navigator !== 'undefined' &&

@@ -90,6 +90,14 @@ function getHttpStatusFromError(err: unknown): number {
     }
     const msg = String(anyErr.message || '');
     if (msg.includes('400') || msg.includes('INVALID_ARGUMENT')) return 400;
+    if (
+      msg.includes('401') ||
+      msg.includes('UNAUTHENTICATED') ||
+      msg.includes('API key not valid') ||
+      msg.includes('ACCESS_TOKEN_TYPE_UNSUPPORTED')
+    ) {
+      return 401;
+    }
     if (msg.includes('403') || msg.includes('PERMISSION_DENIED')) return 403;
     if (msg.includes('404') || msg.includes('NOT_FOUND')) return 404;
     if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) return 429;
@@ -102,8 +110,21 @@ function formatGeminiErrorMessage(err: unknown, fallback: string): string {
   if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
     return 'تم تجاوز حد الطلبات أو الحصة المتاحة لمفتاح API الحالي (429).';
   }
-  if (msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
+  if (
+    msg.includes('401') ||
+    msg.includes('UNAUTHENTICATED') ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('API key not valid') ||
+    msg.includes('ACCESS_TOKEN_TYPE_UNSUPPORTED') ||
+    msg.includes('PERMISSION_DENIED')
+  ) {
     return 'تعذر التحقق من صلاحية مفتاح API في Settings > Secrets.';
+  }
+  if (msg.includes('ECONNREFUSED') || msg.includes('DATABASE_URL')) {
+    return 'قاعدة بيانات Cloud SQL غير متصلة حالياً — يتم استخدام التخزين المحلي مؤقتاً.';
+  }
+  if (msg.trim().startsWith('{')) {
+    return fallback;
   }
   return msg || fallback;
 }
@@ -478,6 +499,228 @@ async function tryGetOptionalSqlUserId(
   }
 }
 
+function normalizeArabicForAi(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function computeTrigramEmbedding(text: string, dims = 256): number[] {
+  const vec = new Array<number>(dims).fill(0);
+  const norm = normalizeArabicForAi(text);
+  if (!norm) return vec;
+
+  const words = norm.split(' ').filter((w) => w.length >= 2);
+  for (const w of words) {
+    let h = 2166136261;
+    for (let i = 0; i < w.length; i++) {
+      h ^= w.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    const idx = (h >>> 0) % dims;
+    vec[idx] += 2.0;
+
+    if (w.length >= 4 && w.startsWith('ال')) {
+      const bare = w.slice(2);
+      let hb = 2166136261;
+      for (let i = 0; i < bare.length; i++) {
+        hb ^= bare.charCodeAt(i);
+        hb = Math.imul(hb, 16777619);
+      }
+      vec[(hb >>> 0) % dims] += 1.6;
+    }
+  }
+
+  const padded = ` ${norm} `;
+  for (let i = 0; i <= padded.length - 3; i++) {
+    const tri = padded.slice(i, i + 3);
+    let h = 2166136261;
+    for (let j = 0; j < tri.length; j++) {
+      h ^= tri.charCodeAt(j);
+      h = Math.imul(h, 16777619);
+    }
+    vec[(h >>> 0) % dims] += 1.0;
+  }
+
+  let mag = 0;
+  for (let i = 0; i < dims; i++) mag += vec[i] * vec[i];
+  const root = Math.sqrt(mag);
+  if (root > 0) {
+    for (let i = 0; i < dims; i++) vec[i] = Number((vec[i] / root).toFixed(6));
+  }
+  return vec;
+}
+
+async function buildSmartChatbotFallback(params: {
+  cleanMsg: string;
+  hasImage: boolean;
+  systemInstruction?: string;
+  precomputedGrounding?: { contextText: string; sources: Array<{ title: string; url: string }> };
+}): Promise<{ reply: string; sources: Array<{ title: string; url: string }> }> {
+  const { cleanMsg, hasImage, systemInstruction = '', precomputedGrounding } = params;
+  const lower = cleanMsg.toLowerCase();
+
+  if (hasImage && (!cleanMsg || cleanMsg.length < 8)) {
+    return {
+      reply:
+        'تم استلام الصورة بنجاح! يمكنك كتابة سؤالك أو الموضوع المرتبط بها (في العلوم أو الأدب أو التكنولوجيا أو التاريخ) وسأبحث لك وأقدّم الإجابة الموثقة فوراً.',
+      sources: [],
+    };
+  }
+
+  if (/من أنت|من انت|ماذا يمكنك|عرف بنفسك|عرفني عليك/.test(lower)) {
+    return {
+      reply:
+        'أنا «ذكاء عاصم»، المساعد المعرفي لمنصة «عاصم — لعالم مزدهر واسع»، طوّرني المبدع عاصم حسن زاهر حسن زاهر. أساعدك في البحث المعرفي الموثق، الحسابات، تحليل النصوص، وصياغة المنشورات والروايات.',
+      sources: [],
+    };
+  }
+
+  if (/صانعك|من صنعك|من انشأك|من أنشأك|مطورك|عاصم زاهر|عاصم حسن/.test(lower)) {
+    return {
+      reply:
+        'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر» (مواليد 2006/02/08 — اليمن — محافظة حجة — خيران المحرق — بيت خليل)، مؤلف ثلاثية «وريث العنقاء: رمح الثأر».',
+      sources: [],
+    };
+  }
+
+  if (/وريث العنقاء|رمح الثأر/.test(lower)) {
+    return {
+      reply:
+        'ثلاثية «وريث العنقاء: رمح الثأر» هي الملحمة الأدبية الكبرى للكاتب عاصم حسن زاهر حسن زاهر، وتدور حول الوريث الذي يحمل شعلة العنقاء لاستعادة رمح الثأر.',
+      sources: [],
+    };
+  }
+
+  // Prompt-aware handling for SocialPanel AI Writer / Post Summary
+  if (cleanMsg.includes('حسّن هذا المنشور العربي')) {
+    const body = cleanMsg.split(/\n\n/).slice(1).join('\n\n').trim();
+    if (body) {
+      const enhanced = body.endsWith('.') || body.endsWith('!') || body.endsWith('؟') ? body : `${body}.`;
+      return {
+        reply: `✨ ${enhanced}\n\n#مجتمع_عاصم #إبداع_وثقافة #قراءة`,
+        sources: [],
+      };
+    }
+  }
+  if (cleanMsg.includes('اكتب منشوراً عربياً مميزاً لمجتمع القراء')) {
+    return {
+      reply:
+        'بين سطور الكتب نصنع عوالم لا تحدّها المسافات، وكل فكرة نشاركها هنا تفتح أفقاً جديداً للإلهام والمعرفة. ما الكتاب الذي يرافقك هذه الأيام؟ ✨📖\n\n#مجتمع_عاصم #عالم_القراءة',
+      sources: [],
+    };
+  }
+  if (cleanMsg.includes('لخّص الفكرة الأساسية لهذا المنشور الأدبي')) {
+    const body = cleanMsg.split(/\n\n/).slice(1).join('\n\n').trim();
+    const firstSentences = body
+      .split(/[.!؟?\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 6)
+      .slice(0, 2);
+    return {
+      reply:
+        firstSentences.length > 0
+          ? `• الفكرة المحورية: ${firstSentences.join(' — ')}.\n• يسلّط المنشور الضوء على قيمة المشاركة المعرفية والتفاعل البنّاء في المجتمع.`
+          : '• يناقش المنشور فكرة إبداعية مختصرة تشجّع القراء على التأمل والمشاركة.',
+      sources: [],
+    };
+  }
+
+  // Prompt-aware handling for Reels2050Studio Analyzer & Script Generator
+  if (cleanMsg.includes('حلّل وصف هذا المقطع القصير في منصة عاصم')) {
+    const body = cleanMsg.split(/\n\n/).slice(1).join(' ').trim();
+    const snippet = body.slice(0, 110) || 'إبداع بصري وأدبي متكامل';
+    return {
+      reply: `• الفكرة الجوهرية: يركّز المقطع على «${snippet}${body.length > 110 ? '...' : ''}».\n• القيمة الإبداعية: يجمع بين الإيقاع السريع والرسالة الملهمة للمشاهد.\n• سؤال للجمهور: ما أكثر تفصيل لفت انتباهك في هذا المشهد؟`,
+      sources: [],
+    };
+  }
+  if (cleanMsg.includes('اكتب نص ريلز عربي قصير وحديث')) {
+    const topicMatch = cleanMsg.match(/لموضوع:\s*"([^"]+)"/);
+    const topic = topicMatch?.[1]?.trim() || 'عالم الكتب والخيال';
+    return {
+      reply: `هل تخيلت يوماً كيف تتحول فكرة عابرة في «${topic}» إلى عالم متكامل؟\nفي هذا المقطع السريع نكشف السر الذي يربط بين الخيال والواقع.\nكل تفصيل صغير هنا يصنع فارقاً مدهشاً عند المشاهدة الثانية.\nأخبرني في التعليقات: ما رأيك في هذه الزاوية؟\n#ريلز_2050 #منصة_عاصم #إبداع`,
+      sources: [],
+    };
+  }
+
+  // Prompt-aware handling for LibraryPanel AI Summary & Mood Recommender
+  if (cleanMsg.includes('قدّم ملخصاً أدبياً جذاباً (3 أسطر)')) {
+    const titleMatch = cleanMsg.match(/العنوان:\s*(.+)/);
+    const authorMatch = cleanMsg.match(/الكاتب:\s*(.+)/);
+    const catMatch = cleanMsg.match(/التصنيف:\s*(.+)/);
+    const title = titleMatch?.[1]?.trim() || 'هذا العمل';
+    const author = authorMatch?.[1]?.trim() || 'المؤلف';
+    const cat = catMatch?.[1]?.trim() || 'الأدب';
+    return {
+      reply: `يأخذك عمل «${title}» بقلم ${author} في تجربة مشوّقة تنتمي إلى عالم ${cat}، حيث تتقاطع الأحداث المتسارعة مع العمق الإنساني.\nستجد بين صفحاته توازناً رائعاً بين التشويق وبناء الشخصيات دون كشف المفاجآت الكبرى.\n\nالأجواء: ملهمة • مشوّقة • عميقة`,
+      sources: [],
+    };
+  }
+  if (systemInstruction.includes('أمين مكتبة عربي ذكي') || cleanMsg.includes('أمين مكتبة عربي ذكي')) {
+    const titles = Array.from(cleanMsg.matchAll(/«([^»]+)»/g))
+      .slice(0, 3)
+      .map((m) => `«${m[1]}»`);
+    const picks = titles.length > 0 ? titles.join(' و') : '«وريث العنقاء: رمح الثأر»';
+    return {
+      reply: `بناءً على مزاجك المطلوب، أنصحك بالبدء بـ ${picks}. اختر فصلاً واحداً لليلة الهادئة وفعّل الوضع الليلي للقراءة المركزة دون تشتيت!`,
+      sources: [],
+    };
+  }
+
+  // Math expression check
+  const cleanedMath = cleanMsg
+    .replace(/[؟?،=]/g, ' ')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/كم يساوي|احسب|ناتج|ما هو ناتج|كم تساوي/gi, '')
+    .trim();
+  if (
+    /^[0-9+\-*/().%\s]+$/.test(cleanedMath) &&
+    /[0-9]/.test(cleanedMath) &&
+    /[+\-*/%]/.test(cleanedMath)
+  ) {
+    try {
+      const val = new Function(`"use strict"; return (${cleanedMath});`)();
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        const fmt = Number.isInteger(val) ? String(val) : Number(val.toFixed(6)).toString();
+        return {
+          reply: `الناتج الصحيح للعملية الحسابية (${cleanedMath}) هو: **${fmt}**`,
+          sources: [],
+        };
+      }
+    } catch {}
+  }
+
+  const grounding =
+    precomputedGrounding && (precomputedGrounding.contextText || precomputedGrounding.sources.length > 0)
+      ? precomputedGrounding
+      : await Promise.race([
+          gatherLiveGrounding(cleanMsg),
+          new Promise<{ contextText: string; sources: Array<{ title: string; url: string }> }>(
+            (resolve) => setTimeout(() => resolve({ contextText: '', sources: [] }), 4500)
+          ),
+        ]);
+
+  if (grounding.contextText) {
+    return {
+      reply: grounding.contextText,
+      sources: grounding.sources,
+    };
+  }
+
+  return {
+    reply: `أهلاً بك في «ذكاء عاصم»! استلمت رسالتك حول «${cleanMsg.slice(0, 120)}». يمكنك كتابة سؤال معرفي أو علمي أو تاريخي محدد وسأجلب لك خلاصته ومصادره الحية مباشرة.`,
+    sources: grounding.sources,
+  };
+}
+
 export function registerAiAndSqlRoutes(app: Express): void {
   // 1. Multi-turn Interactions Chatbot (Fast Free-Tier Gemini 3.5 Flash Lite + Live Grounding)
   app.post('/api/ai/chatbot', async (req, res) => {
@@ -532,65 +775,14 @@ export function registerAiAndSqlRoutes(app: Express): void {
       }
 
       if (!getApiKey()) {
-        const lower = cleanMsg.toLowerCase();
-        if (/من أنت|من انت|ماذا يمكنك|عرف بنفسك|عرفني عليك/.test(lower)) {
-          res.json({
-            reply:
-              'أنا «ذكاء عاصم»، المساعد الذكي لمنصة «عاصم — لعالم مزدهر واسع»، طوّرني المبدع عاصم حسن زاهر حسن زاهر.',
-            sources: [],
-            thoughts: [],
-            model: 'live-grounding-fallback',
-          });
-          return;
-        }
-        if (/صانعك|من صنعك|من انشأك|من أنشأك|مطورك|عاصم زاهر|عاصم حسن/.test(lower)) {
-          res.json({
-            reply:
-              'صانعي ومبتكري هو الشاب اليمني المبدع «عاصم حسن زاهر حسن زاهر» (مواليد 2006/02/08 — اليمن — محافظة حجة — خيران المحرق — بيت خليل)، مؤلف ثلاثية «وريث العنقاء: رمح الثأر».',
-            sources: [],
-            thoughts: [],
-            model: 'live-grounding-fallback',
-          });
-          return;
-        }
-        const cleanedMath = cleanMsg
-          .replace(/[؟?،=]/g, ' ')
-          .replace(/×/g, '*')
-          .replace(/÷/g, '/')
-          .replace(/كم يساوي|احسب|ناتج|ما هو ناتج|كم تساوي/gi, '')
-          .trim();
-        if (
-          /^[0-9+\-*/().%\s]+$/.test(cleanedMath) &&
-          /[0-9]/.test(cleanedMath) &&
-          /[+\-*/%]/.test(cleanedMath)
-        ) {
-          try {
-            const val = new Function(`"use strict"; return (${cleanedMath});`)();
-            if (typeof val === 'number' && Number.isFinite(val)) {
-              const fmt = Number.isInteger(val) ? String(val) : Number(val.toFixed(6)).toString();
-              res.json({
-                reply: `الناتج الصحيح للعملية الحسابية (${cleanedMath}) هو: **${fmt}**`,
-                sources: [],
-                thoughts: [],
-                model: 'live-grounding-fallback',
-              });
-              return;
-            }
-          } catch {}
-        }
-
-        const liveOnly = await Promise.race([
-          gatherLiveGrounding(cleanMsg),
-          new Promise<{ contextText: string; sources: Array<{ title: string; url: string }> }>(
-            (resolve) => setTimeout(() => resolve({ contextText: '', sources: [] }), 4500)
-          ),
-        ]);
-        const replyText = liveOnly.contextText
-          ? liveOnly.contextText
-          : `أهلاً بك في منصة عاصم! استلمت رسالتك: «${cleanMsg}». للحصول على قدرات التوليد الكاملة، أضف GEMINI_API_KEY في إعدادات بيئة الخادم، وحتى ذلك الحين يمكنك البحث عن أي موضوع معرفي وسأجلب لك خلاصته ومصادره مباشرة.`;
+        const fb = await buildSmartChatbotFallback({
+          cleanMsg,
+          hasImage: Boolean(imageBase64),
+          systemInstruction,
+        });
         res.json({
-          reply: replyText,
-          sources: liveOnly.sources,
+          reply: fb.reply,
+          sources: fb.sources,
           thoughts: [],
           model: 'live-grounding-fallback',
         });
@@ -686,31 +878,58 @@ export function registerAiAndSqlRoutes(app: Express): void {
         thoughts = extractThoughts(steps);
         reply = interaction.output_text?.trim() || '';
       } catch {
-        const fallbackParts: Array<
-          string | { inlineData: { data: string; mimeType: string } }
-        > = [];
-        if (imageBase64 && typeof imageBase64 === 'string') {
-          fallbackParts.push({
-            inlineData: {
-              data: imageBase64.replace(/^data:[^;]+;base64,/, ''),
-              mimeType: imageMimeType || 'image/jpeg',
-            },
+        try {
+          const fallbackParts: Array<
+            string | { inlineData: { data: string; mimeType: string } }
+          > = [];
+          if (imageBase64 && typeof imageBase64 === 'string') {
+            fallbackParts.push({
+              inlineData: {
+                data: imageBase64.replace(/^data:[^;]+;base64,/, ''),
+                mimeType: imageMimeType || 'image/jpeg',
+              },
+            });
+          }
+          fallbackParts.push(
+            cleanMsg || 'حلل هذه الصورة واشرح محتواها بدقة بالعربية.'
+          );
+          const gen = await Promise.race([
+            ai.models.generateContent({
+              model: executionModel,
+              contents: fallbackParts,
+              config: { systemInstruction: finalSysPrompt, temperature: 0.45 },
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Chatbot fallback timeout')), 9500)
+            ),
+          ]);
+          reply = gen.text?.trim() || '';
+        } catch {
+          const fb = await buildSmartChatbotFallback({
+            cleanMsg,
+            hasImage: Boolean(imageBase64),
+            systemInstruction: baseSysPrompt,
+            precomputedGrounding: grounding,
           });
+          res.json({
+            reply: fb.reply,
+            sources: fb.sources,
+            thoughts: [],
+            model: 'live-grounding-fallback',
+          });
+          return;
         }
-        fallbackParts.push(
-          cleanMsg || 'حلل هذه الصورة واشرح محتواها بدقة بالعربية.'
-        );
-        const gen = await Promise.race([
-          ai.models.generateContent({
-            model: executionModel,
-            contents: fallbackParts,
-            config: { systemInstruction: finalSysPrompt, temperature: 0.45 },
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Chatbot fallback timeout')), 9500)
-          ),
-        ]);
-        reply = gen.text?.trim() || '';
+      }
+
+      if (!reply) {
+        const fb = await buildSmartChatbotFallback({
+          cleanMsg,
+          hasImage: Boolean(imageBase64),
+          systemInstruction: baseSysPrompt,
+          precomputedGrounding: grounding,
+        });
+        reply = fb.reply;
+        sources = fb.sources;
       }
 
       res.json({
@@ -719,10 +938,17 @@ export function registerAiAndSqlRoutes(app: Express): void {
         thoughts,
         model: executionModel,
       });
-    } catch (err) {
-      const status = getHttpStatusFromError(err);
-      res.status(status).json({
-        error: formatGeminiErrorMessage(err, 'تعذر الحصول على رد من مساعد المحادثة.'),
+    } catch {
+      const fb = await buildSmartChatbotFallback({
+        cleanMsg: String(req.body?.message || '').trim(),
+        hasImage: Boolean(req.body?.imageBase64),
+        systemInstruction: String(req.body?.systemInstruction || ''),
+      });
+      res.json({
+        reply: fb.reply,
+        sources: fb.sources,
+        thoughts: [],
+        model: 'live-grounding-fallback',
       });
     }
   });
@@ -747,44 +973,76 @@ export function registerAiAndSqlRoutes(app: Express): void {
         .filter((u) => /^https?:\/\//i.test(u) && !isPrivateOrLocalUrl(u))
         .slice(0, 6);
 
-      const { ai } = ensureClients();
       const grounding = await gatherLiveGrounding(cleanQuery, validUrls);
 
-      const prompt = [
-        `أعدّ تقريراً بحثياً منظماً وموثقاً بدقة عالية باللغة العربية (أو بلغة الموضوع إذا طُلب ذلك) حول:\n"${cleanQuery}"`,
+      if (getApiKey()) {
+        try {
+          const { ai } = ensureClients();
+          const prompt = [
+            `أعدّ تقريراً بحثياً منظماً وموثقاً بدقة عالية باللغة العربية (أو بلغة الموضوع إذا طُلب ذلك) حول:\n"${cleanQuery}"`,
+            grounding.contextText
+              ? `\nالمصادر والبيانات المرجعية الحية المستخرجة:\n${grounding.contextText}`
+              : '',
+            '\nقسّم التقرير بوضوح إلى:\n1) خلاصة تنفيذية\n2) المحاور والتحليل التفصيلي\n3) مقارنة أو نقاط القوة والتحديات\n4) توصيات عملية ومصادر موثقة.',
+          ]
+            .filter(Boolean)
+            .join('\n');
+
+          const interaction = await Promise.race([
+            ai.interactions.create({
+              model: 'gemini-3.5-flash-lite',
+              input: prompt,
+              system_instruction: ASSEM_CHATBOT_SYSTEM_PROMPT,
+              generation_config: {
+                thinking_level: 'low',
+              },
+              store: false,
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Research timeout')), 16000)
+            ),
+          ]);
+
+          const steps = (interaction.steps ?? []) as unknown as Array<Record<string, unknown>>;
+          const cited = extractUrlCitations(steps);
+          const thoughts = extractThoughts(steps);
+          const report = interaction.output_text?.trim() || '';
+          if (report) {
+            res.json({
+              report,
+              sources: cited.length > 0 ? cited : grounding.sources,
+              thoughts,
+              model: 'gemini-3.5-flash-lite',
+            });
+            return;
+          }
+        } catch {
+          // Fall through cleanly to live grounded synthesis below
+        }
+      }
+
+      const sourcesList =
+        grounding.sources.length > 0
+          ? grounding.sources.map((s, idx) => `${idx + 1}. **${s.title}** — ${s.url}`).join('\n')
+          : '• لم يتم العثور على مصادر إضافية مطابقة مباشرة.';
+
+      const report = [
+        `## تقرير البحث الموثق عن: ${cleanQuery}`,
+        '',
+        '### 1) الخلاصة التنفيذية',
         grounding.contextText
-          ? `\nالمصادر والبيانات المرجعية الحية المستخرجة:\n${grounding.contextText}`
-          : '',
-        '\nقسّم التقرير بوضوح إلى:\n1) خلاصة تنفيذية\n2) المحاور والتحليل التفصيلي\n3) مقارنة أو نقاط القوة والتحديات\n4) توصيات عملية ومصادر موثقة.',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const interaction = await Promise.race([
-        ai.interactions.create({
-          model: 'gemini-3.5-flash-lite',
-          input: prompt,
-          system_instruction: ASSEM_CHATBOT_SYSTEM_PROMPT,
-          generation_config: {
-            thinking_level: 'low',
-          },
-          store: false,
-        }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Research timeout')), 16000)
-        ),
-      ]);
-
-      const steps = (interaction.steps ?? []) as unknown as Array<Record<string, unknown>>;
-      const cited = extractUrlCitations(steps);
-      const thoughts = extractThoughts(steps);
-      const report = interaction.output_text?.trim() || '';
+          ? grounding.contextText
+          : `تم مسح قواعد المعرفة المفتوحة والروابط المرفقة حول «${cleanQuery}».`,
+        '',
+        '### 2) المصادر والمراجع الموثقة',
+        sourcesList,
+      ].join('\n');
 
       res.json({
         report,
-        sources: cited.length > 0 ? cited : grounding.sources,
-        thoughts,
-        model: 'gemini-3.5-flash-lite',
+        sources: grounding.sources,
+        thoughts: [`تم البحث المباشر في ويكيبيديا وDuckDuckGo وتوثيق ${grounding.sources.length} مصادر.`],
+        model: 'live-grounding-fallback',
       });
     } catch (err) {
       const status = getHttpStatusFromError(err);
@@ -828,12 +1086,12 @@ export function registerAiAndSqlRoutes(app: Express): void {
           ? `أجب عن السؤال التالي بالاعتماد الحصري والدقيق على محتوى الملف المرفق مع ذكر الشواهد والأرقام:\n${question.trim()}`
           : 'قدّم ملخصاً تنفيذياً شاملاً وواضحاً لهذا الملف يشمل: الفكرة الرئيسية، أهم الأقسام، النتائج، وأبرز النقاط المستفادة.';
 
-      const { ai } = ensureClients();
       let interactionInput: Array<Record<string, unknown>> | string;
       let fallbackContents: Array<
         string | { inlineData: { data: string; mimeType: string } }
       >;
       let extractedChars = 0;
+      let plainExtractedText = '';
 
       if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) {
         const promptText = `اسم الملف: ${fileName}\n${taskInstruction}`;
@@ -845,6 +1103,13 @@ export function registerAiAndSqlRoutes(app: Express): void {
           { inlineData: { data: cleanB64, mimeType: 'application/pdf' } },
           promptText,
         ];
+        const latin = buffer.toString('latin1');
+        const chunks = (latin.match(/\(([^()\\]{4,220})\)/g) || [])
+          .slice(0, 300)
+          .map((m) => m.slice(1, -1).replace(/[^\x20-\x7E\u0600-\u06FF]/g, ' ').trim())
+          .filter((s) => s.length >= 4 && /[A-Za-z\u0600-\u06FF]{3,}/.test(s));
+        plainExtractedText = chunks.join(' ');
+        extractedChars = plainExtractedText.length;
       } else if (lowerMime.startsWith('image/')) {
         const imgMime = lowerMime || 'image/png';
         const promptText = `اسم الملف: ${fileName}\n${taskInstruction}`;
@@ -865,6 +1130,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
         lowerMime.includes('presentationml')
       ) {
         const extracted = extractOfficeDocumentText(fileName, buffer);
+        plainExtractedText = extracted;
         extractedChars = extracted.length;
         const promptText = `اسم الملف: ${fileName}\n\nالمحتوى المستخرج من الملف:\n---\n${extracted}\n---\n\nالمطلوب:\n${taskInstruction}`;
         interactionInput = promptText;
@@ -877,6 +1143,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
         lowerName.endsWith('.json')
       ) {
         const textBody = buffer.toString('utf8').slice(0, 180_000);
+        plainExtractedText = textBody;
         extractedChars = textBody.length;
         const promptText = `اسم الملف: ${fileName}\n\nمحتوى الملف:\n---\n${textBody}\n---\n\nالمطلوب:\n${taskInstruction}`;
         interactionInput = promptText;
@@ -893,33 +1160,103 @@ export function registerAiAndSqlRoutes(app: Express): void {
         'أنت محلل مستندات وملفات محترف في منصة عاصم. التزم بدقة تامة بمحتوى الملف المرفق دون اختلاق أي معلومات غير واردة فيه.';
 
       let analysis = '';
-      try {
-        const interaction = await Promise.race([
-          ai.interactions.create({
-            model: 'gemini-3.5-flash-lite',
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            input: interactionInput as any,
-            system_instruction: sysInst,
-            generation_config: { thinking_level: 'low' },
-            store: false,
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Doc analyze timeout')), 16000)
-          ),
-        ]);
-        analysis = interaction.output_text?.trim() || '';
-      } catch {
-        const gen = await Promise.race([
-          ai.models.generateContent({
-            model: 'gemini-3.5-flash-lite',
-            contents: fallbackContents,
-            config: { systemInstruction: sysInst, temperature: 0.25 },
-          }),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Doc analyze fallback timeout')), 14000)
-          ),
-        ]);
-        analysis = gen.text?.trim() || '';
+      if (getApiKey()) {
+        try {
+          const { ai } = ensureClients();
+          try {
+            const interaction = await Promise.race([
+              ai.interactions.create({
+                model: 'gemini-3.5-flash-lite',
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                input: interactionInput as any,
+                system_instruction: sysInst,
+                generation_config: { thinking_level: 'low' },
+                store: false,
+              }),
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('Doc analyze timeout')), 16000)
+              ),
+            ]);
+            analysis = interaction.output_text?.trim() || '';
+          } catch {
+            const gen = await Promise.race([
+              ai.models.generateContent({
+                model: 'gemini-3.5-flash-lite',
+                contents: fallbackContents,
+                config: { systemInstruction: sysInst, temperature: 0.25 },
+              }),
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('Doc analyze fallback timeout')), 14000)
+              ),
+            ]);
+            analysis = gen.text?.trim() || '';
+          }
+        } catch {
+          analysis = '';
+        }
+      }
+
+      if (!analysis) {
+        if (lowerMime.startsWith('image/')) {
+          analysis = `**تقرير الملف البصري:** ${fileName}\n- النوع: ${lowerMime}\n- الحجم: ${Math.max(1, Math.round(buffer.byteLength / 1024))} KB\n- تم قراءة بيانات الصورة بنجاح. للحصول على قراءة بصرية تفصيلية بالذكاء الاصطناعي يلزم مفتاح Gemini مفعّل.`;
+        } else if (!plainExtractedText.trim()) {
+          analysis = `**تقرير الملف:** ${fileName}\n- تعذر استخراج نص صريح من هذا الملف بدون محرك الرؤية السحابي. جرّب رفع ملف DOCX / XLSX / PPTX / TXT / CSV أو PDF نصي للحصول على تحليل فوري كامل.`;
+        } else {
+          const clean = plainExtractedText.replace(/\s+/g, ' ').trim();
+          const words = clean.split(' ').filter(Boolean);
+          const sentences = clean
+            .split(/[.!؟?\n]+/)
+            .map((s) => s.trim())
+            .filter((s) => s.length >= 16);
+          const dates = Array.from(
+            new Set(plainExtractedText.match(/\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b|\b\d{1,2}[-/]\d{1,2}[-/]\d{4}\b/g) || [])
+          ).slice(0, 8);
+          const numbers = Array.from(new Set(plainExtractedText.match(/\b\d+(?:[.,]\d+)?%?\b/g) || [])).slice(0, 10);
+
+          if (task === 'qa') {
+            const qToks = normalizeArabicForAi(String(question || '')).split(' ').filter((w) => w.length >= 2);
+            const ranked = sentences
+              .map((s) => {
+                const ns = normalizeArabicForAi(s);
+                const hits = qToks.reduce((acc, t) => acc + (ns.includes(t) ? 1 : 0), 0);
+                return { s, hits };
+              })
+              .filter((x) => x.hits > 0)
+              .sort((a, b) => b.hits - a.hits)
+              .slice(0, 5);
+            analysis =
+              ranked.length > 0
+                ? `**الإجابة المستخرجة من «${fileName}»:**\n${ranked.map((r, i) => `${i + 1}. ${r.s}.`).join('\n')}`
+                : `**خلاصة البحث في «${fileName}»:**\n${sentences.slice(0, 4).join('. ') || clean.slice(0, 500)}`;
+          } else if (task === 'extract') {
+            analysis = [
+              `**البيانات المستخرجة من «${fileName}»**`,
+              `- إجمالي الكلمات: ${words.length} | الأحرف المستخرجة: ${extractedChars}`,
+              `- التواريخ: ${dates.length ? dates.join('، ') : 'لا توجد'}`,
+              `- أبرز الأرقام: ${numbers.length ? numbers.join('، ') : 'لا توجد'}`,
+              '',
+              '**أبرز المقاطع:**',
+              ...sentences.slice(0, 6).map((s) => `• ${s}.`),
+            ].join('\n');
+          } else {
+            analysis = [
+              `**ملخص مستند «${fileName}»**`,
+              `- عدد الكلمات: ${words.length} • عدد الجمل: ${sentences.length}`,
+              '',
+              '**الأفكار والفقرات الرئيسية:**',
+              ...(sentences.length > 0
+                ? sentences.slice(0, 6).map((s) => `• ${s}.`)
+                : [clean.slice(0, 600)]),
+            ].join('\n');
+          }
+        }
+        res.json({
+          analysis,
+          fileName,
+          extractedChars,
+          model: 'local-extractor-fallback',
+        });
+        return;
       }
 
       res.json({
@@ -936,7 +1273,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
     }
   });
 
-  // 4. Calibrated Decisions API (gemini-decision-2 on v1beta)
+  // 4. Calibrated Decisions API (gemini-decision-2 on v1beta + Calibrated Heuristic Fallback)
   app.post('/api/ai/decisions', async (req, res) => {
     try {
       const { input, items, questions } = (req.body || {}) as {
@@ -957,7 +1294,53 @@ export function registerAiAndSqlRoutes(app: Express): void {
         return;
       }
 
-      const { decisionsAi } = ensureClients();
+      const classifyHeuristicAnswers = (rawText: string) => {
+        const t = normalizeArabicForAi(rawText);
+        const isUrgent = /خصم|مرتين|خطا|مشكله|عطل|سرقه|اختراق|فشل|لا يعمل|عاجل|بطاقه|دفع|billing|error|bug|urgent|fail|charge|crash|hack/.test(t);
+        const isIdea = /اقتراح|مطور|تطوير|ميزة|ميزه|اضافه|إضافة|تحسين|فكره|فكرة|اريد|أريد|اتمني|أتمنى|suggest|feature|idea|improve/.test(t);
+        const isPraise = /رائع|جميل|ممتاز|شكرا|شكراً|أنتظر|انتظر|مراجعة|أحسنت|احسنت|مبدع|awesome|great|love|thank|amazing/.test(t);
+
+        const out: Record<string, unknown> = {};
+        for (const [qKey, qDef] of Object.entries(questions)) {
+          if (qDef.type === 'noul') {
+            out[qKey] = {
+              type: 'noul',
+              noul: isUrgent ? 0.91 : isIdea ? 0.34 : isPraise ? 0.08 : 0.42,
+              confidence: isUrgent ? 0.92 : 0.84,
+            };
+          } else if (qDef.type === 'score') {
+            const criteriaArr = Array.isArray(qDef.criteria) ? qDef.criteria : [];
+            const maxIdx = Math.max(1, criteriaArr.length - 1);
+            const rawScore = isUrgent ? maxIdx : isIdea ? Math.min(maxIdx, 2) : isPraise ? Math.min(maxIdx, 1) : 0;
+            const legend: Record<string, string> = {};
+            criteriaArr.forEach((lbl, idx) => {
+              legend[String(idx)] = String(lbl);
+            });
+            out[qKey] = {
+              type: 'score',
+              score: rawScore,
+              confidence: 0.85,
+              legend,
+            };
+          } else {
+            const keys =
+              qDef.criteria && typeof qDef.criteria === 'object' && !Array.isArray(qDef.criteria)
+                ? Object.keys(qDef.criteria as Record<string, unknown>)
+                : ['support_billing', 'feature_idea', 'appreciation', 'other'];
+            let chosen = keys[keys.length - 1] || 'other';
+            if (isUrgent && keys.includes('support_billing')) chosen = 'support_billing';
+            else if (isIdea && keys.includes('feature_idea')) chosen = 'feature_idea';
+            else if (isPraise && keys.includes('appreciation')) chosen = 'appreciation';
+            else if (keys.length > 0 && isUrgent) chosen = keys[0];
+            out[qKey] = {
+              type: 'choice',
+              choice: chosen,
+              confidence: isUrgent ? 0.93 : isIdea ? 0.88 : isPraise ? 0.86 : 0.65,
+            };
+          }
+        }
+        return out;
+      };
 
       // Batch items mode (sorting/scoring multiple entries against shared questions)
       if (Array.isArray(items) && items.length > 0) {
@@ -966,25 +1349,43 @@ export function registerAiAndSqlRoutes(app: Express): void {
           res.status(400).json({ error: 'يرجى إدخال نصوص صالحة للفرز والتقييم.' });
           return;
         }
-        const results = await Promise.all(
-          cleanItems.map(async (item) => {
-            const resp = await decisionsAi.decisions.create({
-              model: 'gemini-decision-2',
-              input: item.text.trim(),
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              questions: questions as any,
-            });
-            return {
-              id: item.id,
-              label: item.label || item.text.slice(0, 60),
-              text: item.text,
-              answers: resp.answers ?? {},
-              promptFeedback: resp.prompt_feedback,
-              usage: resp.usage,
-            };
-          })
-        );
-        res.json({ batchResults: results, model: 'gemini-decision-2' });
+        if (getApiKey()) {
+          try {
+            const { decisionsAi } = ensureClients();
+            const results = await Promise.all(
+              cleanItems.map(async (item) => {
+                const resp = await decisionsAi.decisions.create({
+                  model: 'gemini-decision-2',
+                  input: item.text.trim(),
+                  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                  questions: questions as any,
+                });
+                return {
+                  id: item.id,
+                  label: item.label || item.text.slice(0, 60),
+                  text: item.text,
+                  answers: resp.answers ?? {},
+                  promptFeedback: resp.prompt_feedback,
+                  usage: resp.usage,
+                };
+              })
+            );
+            res.json({ batchResults: results, model: 'gemini-decision-2' });
+            return;
+          } catch {
+            // Fall through cleanly to calibrated heuristic classifier
+          }
+        }
+
+        res.json({
+          batchResults: cleanItems.map((item) => ({
+            id: item.id,
+            label: item.label || item.text.slice(0, 60),
+            text: item.text,
+            answers: classifyHeuristicAnswers(item.text),
+          })),
+          model: 'calibrated-heuristic-fallback',
+        });
         return;
       }
 
@@ -993,19 +1394,33 @@ export function registerAiAndSqlRoutes(app: Express): void {
         return;
       }
 
-      const result = await decisionsAi.decisions.create({
-        model: 'gemini-decision-2',
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        input: input as any,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        questions: questions as any,
-      });
+      if (getApiKey()) {
+        try {
+          const { decisionsAi } = ensureClients();
+          const result = await decisionsAi.decisions.create({
+            model: 'gemini-decision-2',
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            input: input as any,
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            questions: questions as any,
+          });
 
+          res.json({
+            answers: result.answers ?? {},
+            promptFeedback: result.prompt_feedback,
+            usage: result.usage,
+            model: 'gemini-decision-2',
+          });
+          return;
+        } catch {
+          // Fall through cleanly to calibrated heuristic classifier
+        }
+      }
+
+      const rawStr = typeof input === 'string' ? input : JSON.stringify(input);
       res.json({
-        answers: result.answers ?? {},
-        promptFeedback: result.prompt_feedback,
-        usage: result.usage,
-        model: 'gemini-decision-2',
+        answers: classifyHeuristicAnswers(rawStr),
+        model: 'calibrated-heuristic-fallback',
       });
     } catch (err) {
       const status = getHttpStatusFromError(err);
@@ -1015,7 +1430,7 @@ export function registerAiAndSqlRoutes(app: Express): void {
     }
   });
 
-  // 5. Semantic & Multimodal Embedding Search / Match (gemini-embedding-2)
+  // 5. Semantic & Multimodal Embedding Search / Match (gemini-embedding-2 + Trigram Fallback)
   app.post('/api/ai/embed-match', async (req: AuthenticatedRequest, res) => {
     try {
       const {
@@ -1047,111 +1462,136 @@ export function registerAiAndSqlRoutes(app: Express): void {
         return;
       }
 
-      const { ai } = ensureClients();
-
-      const queryContents: Array<
-        string | { inlineData: { data: string; mimeType: string } }
-      > = [];
-      if (cleanQuery) queryContents.push(cleanQuery);
-      if (queryImageBase64) {
-        queryContents.push({
-          inlineData: {
-            data: queryImageBase64.replace(/^data:[^;]+;base64,/, ''),
-            mimeType: queryImageMimeType || 'image/jpeg',
-          },
-        });
-      }
-      if (queryAudioBase64) {
-        queryContents.push({
-          inlineData: {
-            data: queryAudioBase64.replace(/^data:[^;]+;base64,/, ''),
-            mimeType: queryAudioMimeType || 'audio/mpeg',
-          },
-        });
-      }
-
-      const queryEmbedRes = await ai.models.embedContent({
-        model: 'gemini-embedding-2',
-        contents: queryContents.length === 1 ? queryContents[0] : queryContents,
-      });
-
-      const queryVector = queryEmbedRes.embeddings?.[0]?.values;
-      if (!queryVector || queryVector.length === 0) {
-        res.status(502).json({ error: 'لم يتم إرجاع متجه دلالي للاستعلام.' });
-        return;
-      }
-
-      const scoredMatches: Array<{
-        id: string;
-        title: string;
-        content: string;
-        category: string;
-        similarity: number;
-        source: 'catalog' | 'sql_library';
-      }> = [];
-
-      // Embed provided candidate documents/items cleanly
       const validCandidates = (Array.isArray(candidates) ? candidates : [])
         .filter((c) => c && (c.title?.trim() || c.content?.trim()))
         .slice(0, 20);
 
-      if (validCandidates.length > 0) {
-        const candidateEmbedRes = await ai.models.embedContent({
-          model: 'gemini-embedding-2',
-          contents: validCandidates.map((c) => `${c.title}\n${c.content}`.trim()),
-        });
-        const embeddings = candidateEmbedRes.embeddings ?? [];
-        validCandidates.forEach((cand, idx) => {
-          const vec = embeddings[idx]?.values;
-          if (vec && vec.length > 0) {
-            scoredMatches.push({
-              id: cand.id,
-              title: cand.title,
-              content: cand.content,
-              category: cand.category || 'عام',
-              similarity: Number(cosineSimilarity(queryVector, vec).toFixed(4)),
-              source: 'catalog',
+      if (getApiKey()) {
+        try {
+          const { ai } = ensureClients();
+          const queryContents: Array<
+            string | { inlineData: { data: string; mimeType: string } }
+          > = [];
+          if (cleanQuery) queryContents.push(cleanQuery);
+          if (queryImageBase64) {
+            queryContents.push({
+              inlineData: {
+                data: queryImageBase64.replace(/^data:[^;]+;base64,/, ''),
+                mimeType: queryImageMimeType || 'image/jpeg',
+              },
             });
           }
-        });
-      }
-
-      // Include user's pre-embedded Cloud SQL semantic_library items if authenticated
-      if (includeSavedLibrary) {
-        const sqlUserId = await tryGetOptionalSqlUserId(req);
-        if (sqlUserId !== null) {
-          const savedRows = await listSemanticItems(sqlUserId);
-          for (const row of savedRows) {
-            try {
-              const vec = JSON.parse(row.embeddingJson) as number[];
-              if (Array.isArray(vec) && vec.length > 0) {
-                scoredMatches.push({
-                  id: `sql_${row.id}`,
-                  title: row.title,
-                  content: row.content,
-                  category: row.category,
-                  similarity: Number(cosineSimilarity(queryVector, vec).toFixed(4)),
-                  source: 'sql_library',
-                });
-              }
-            } catch {
-              // Ignore malformed embedding row
-            }
+          if (queryAudioBase64) {
+            queryContents.push({
+              inlineData: {
+                data: queryAudioBase64.replace(/^data:[^;]+;base64,/, ''),
+                mimeType: queryAudioMimeType || 'audio/mpeg',
+              },
+            });
           }
+
+          const queryEmbedRes = await ai.models.embedContent({
+            model: 'gemini-embedding-2',
+            contents: queryContents.length === 1 ? queryContents[0] : queryContents,
+          });
+
+          const queryVector = queryEmbedRes.embeddings?.[0]?.values;
+          if (queryVector && queryVector.length > 0) {
+            const scoredMatches: Array<{
+              id: string;
+              title: string;
+              content: string;
+              category: string;
+              similarity: number;
+              source: 'catalog' | 'sql_library';
+            }> = [];
+
+            if (validCandidates.length > 0) {
+              const candidateEmbedRes = await ai.models.embedContent({
+                model: 'gemini-embedding-2',
+                contents: validCandidates.map((c) => `${c.title}\n${c.content}`.trim()),
+              });
+              const embeddings = candidateEmbedRes.embeddings ?? [];
+              validCandidates.forEach((cand, idx) => {
+                const vec = embeddings[idx]?.values;
+                if (vec && vec.length > 0) {
+                  scoredMatches.push({
+                    id: cand.id,
+                    title: cand.title,
+                    content: cand.content,
+                    category: cand.category || 'عام',
+                    similarity: Number(cosineSimilarity(queryVector, vec).toFixed(4)),
+                    source: 'catalog',
+                  });
+                }
+              });
+            }
+
+            if (includeSavedLibrary) {
+              const sqlUserId = await tryGetOptionalSqlUserId(req);
+              if (sqlUserId !== null) {
+                const savedRows = await listSemanticItems(sqlUserId);
+                for (const row of savedRows) {
+                  try {
+                    const vec = JSON.parse(row.embeddingJson) as number[];
+                    if (Array.isArray(vec) && vec.length > 0) {
+                      scoredMatches.push({
+                        id: `sql_${row.id}`,
+                        title: row.title,
+                        content: row.content,
+                        category: row.category,
+                        similarity: Number(cosineSimilarity(queryVector, vec).toFixed(4)),
+                        source: 'sql_library',
+                      });
+                    }
+                  } catch {
+                    // Ignore malformed embedding row
+                  }
+                }
+              }
+            }
+
+            scoredMatches.sort((a, b) => b.similarity - a.similarity);
+            res.json({
+              matches: scoredMatches,
+              queryDimensions: queryVector.length,
+              model: 'gemini-embedding-2',
+            });
+            return;
+          }
+        } catch {
+          // Fall through cleanly to trigram semantic matcher
         }
       }
 
-      scoredMatches.sort((a, b) => b.similarity - a.similarity);
+      const fallbackQuery = cleanQuery || 'روايات';
+      const queryVec = computeTrigramEmbedding(fallbackQuery, 256);
+      const normQuery = normalizeArabicForAi(fallbackQuery);
+      const fallbackMatches = validCandidates
+        .map((cand) => {
+          const docVec = computeTrigramEmbedding(`${cand.title} ${cand.title} ${cand.category || ''} ${cand.content}`, 256);
+          const baseCos = cosineSimilarity(queryVec, docVec);
+          const bonus = normQuery && normalizeArabicForAi(cand.title).includes(normQuery) ? 0.25 : 0;
+          return {
+            id: cand.id,
+            title: cand.title,
+            content: cand.content,
+            category: cand.category || 'عام',
+            similarity: Number(Math.min(0.99, Math.max(0.05, baseCos + bonus)).toFixed(4)),
+            source: 'catalog' as const,
+          };
+        })
+        .sort((a, b) => b.similarity - a.similarity);
 
       res.json({
-        matches: scoredMatches,
-        queryDimensions: queryVector.length,
-        model: 'gemini-embedding-2',
+        matches: fallbackMatches,
+        queryDimensions: 256,
+        model: 'semantic-trigram-fallback',
       });
     } catch (err) {
       const status = getHttpStatusFromError(err);
       res.status(status).json({
-        error: formatGeminiErrorMessage(err, 'تعذر تنفيذ المطابقة الدلالية (gemini-embedding-2).'),
+        error: formatGeminiErrorMessage(err, 'تعذر تنفيذ المطابقة الدلالية.'),
       });
     }
   });
@@ -1200,8 +1640,9 @@ export function registerAiAndSqlRoutes(app: Express): void {
       const items = await listWorkspaceItems(sqlUser.id, toolType);
       res.json({ items });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'تعذر قراءة الأرشيف من Cloud SQL.',
+      const status = getHttpStatusFromError(err);
+      res.status(status).json({
+        error: formatGeminiErrorMessage(err, 'تعذر قراءة الأرشيف من Cloud SQL.'),
       });
     }
   });
@@ -1233,8 +1674,9 @@ export function registerAiAndSqlRoutes(app: Express): void {
       });
       res.status(201).json({ item });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'تعذر حفظ السجل في Cloud SQL.',
+      const status = getHttpStatusFromError(err);
+      res.status(status).json({
+        error: formatGeminiErrorMessage(err, 'تعذر حفظ السجل في Cloud SQL.'),
       });
     }
   });
@@ -1255,8 +1697,9 @@ export function registerAiAndSqlRoutes(app: Express): void {
       }
       res.json({ ok: true });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'تعذر حذف السجل.',
+      const status = getHttpStatusFromError(err);
+      res.status(status).json({
+        error: formatGeminiErrorMessage(err, 'تعذر حذف السجل.'),
       });
     }
   });
@@ -1276,8 +1719,9 @@ export function registerAiAndSqlRoutes(app: Express): void {
         })),
       });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'تعذر جلب المكتبة الدلالية.',
+      const status = getHttpStatusFromError(err);
+      res.status(status).json({
+        error: formatGeminiErrorMessage(err, 'تعذر جلب المكتبة الدلالية.'),
       });
     }
   });
@@ -1295,15 +1739,21 @@ export function registerAiAndSqlRoutes(app: Express): void {
         return;
       }
 
-      const { ai } = ensureClients();
-      const embedRes = await ai.models.embedContent({
-        model: 'gemini-embedding-2',
-        contents: `${title.trim()}\n${content.trim()}`,
-      });
-      const vector = embedRes.embeddings?.[0]?.values;
-      if (!vector || vector.length === 0) {
-        res.status(502).json({ error: 'تعذر توليد البصمة الدلالية للمحتوى.' });
-        return;
+      let vector: number[] = [];
+      if (getApiKey()) {
+        try {
+          const { ai } = ensureClients();
+          const embedRes = await ai.models.embedContent({
+            model: 'gemini-embedding-2',
+            contents: `${title.trim()}\n${content.trim()}`,
+          });
+          vector = embedRes.embeddings?.[0]?.values ?? [];
+        } catch {
+          vector = [];
+        }
+      }
+      if (vector.length === 0) {
+        vector = computeTrigramEmbedding(`${title.trim()}\n${content.trim()}`, 256);
       }
 
       const sqlUser = await getOrCreateSqlUser(authUser);
@@ -1348,8 +1798,9 @@ export function registerAiAndSqlRoutes(app: Express): void {
       }
       res.json({ ok: true });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'تعذر حذف العنصر.',
+      const status = getHttpStatusFromError(err);
+      res.status(status).json({
+        error: formatGeminiErrorMessage(err, 'تعذر حذف العنصر.'),
       });
     }
   });

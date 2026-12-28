@@ -98,6 +98,12 @@ export async function notifyMentionedUsers(params: {
 // =========================================================================
 // 2. CLOUD 24-HOUR STORIES
 // =========================================================================
+export interface CloudStoryViewer {
+  uid: string;
+  name: string;
+  atMs: number;
+}
+
 export interface CloudStoryDoc {
   id: string;
   authorId: string;
@@ -106,10 +112,43 @@ export interface CloudStoryDoc {
   kind: 'text' | 'image';
   text: string;
   themeGradient: string;
+  themeId?: string;
   mediaUrl?: string;
+  audience?: 'everyone' | 'friends' | 'close_friends' | 'except' | 'only_selected' | 'only_me';
+  targetViewerIds?: string[];
+  excludedViewerIds?: string[];
+  replyPolicy?: 'everyone' | 'friends' | 'close_friends' | 'none';
+  allowReactions?: boolean;
+  allowReshare?: boolean;
+  protectContent?: boolean;
+  showWatermark?: boolean;
+  bgEffect?: string;
+  fontId?: string;
+  textAlign?: 'right' | 'center' | 'left';
+  textSize?: 'sm' | 'md' | 'lg' | 'xl';
+  textAnim?: string;
+  filter?: string;
+  moodEmoji?: string;
+  moodLabel?: string;
+  highlightAlbum?: string;
+  pinnedHighlight?: boolean;
+  pollQuestion?: string;
+  pollOptions?: string[];
+  pollVotes?: Record<string, number>;
+  questionPrompt?: string;
+  questionAllowAnon?: boolean;
+  questionResponses?: Array<{ uid: string; name: string; text: string; atMs: number; anonymous?: boolean }>;
+  countdownTitle?: string;
+  countdownTargetMs?: number;
+  locationLabel?: string;
+  bookLabel?: string;
+  musicLabel?: string;
+  linkUrl?: string;
+  durationSec?: number;
   createdAtMs: number;
   expiresAtMs: number;
   viewerIds: string[];
+  viewerProfiles: CloudStoryViewer[];
   viewsCount: number;
   reactions: Array<{ uid: string; name: string; emoji: string }>;
   replies: Array<{ uid: string; name: string; text: string; atMs: number }>;
@@ -121,6 +160,9 @@ export const STORY_GRADIENTS: Array<{ id: string; label: string; css: string }> 
   { id: 'sunset', label: 'غروب ذهبي', css: 'from-amber-800 via-orange-900 to-rose-950' },
   { id: 'emerald', label: 'زمرد هادئ', css: 'from-emerald-900 via-teal-900 to-slate-950' },
   { id: 'obsidian', label: 'فخامة ليلية', css: 'from-slate-900 via-zinc-900 to-slate-950' },
+  { id: 'crimson', label: 'حرير قرمزي', css: 'from-rose-950 via-red-900 to-purple-900' },
+  { id: 'teal', label: 'فيروزي مستقبلي', css: 'from-slate-950 via-cyan-900 to-emerald-800' },
+  { id: 'orchid', label: 'أوركيد مخملي', css: 'from-purple-950 via-fuchsia-900 to-pink-800' },
 ];
 
 export async function publishCloudStory(params: {
@@ -130,78 +172,336 @@ export async function publishCloudStory(params: {
   kind: 'text' | 'image';
   text: string;
   themeGradient: string;
+  themeId?: string;
   mediaUrl?: string;
+  expiryHours?: number;
+  audience?: CloudStoryDoc['audience'];
+  targetViewerIds?: string[];
+  excludedViewerIds?: string[];
+  replyPolicy?: CloudStoryDoc['replyPolicy'];
+  allowReactions?: boolean;
+  allowReshare?: boolean;
+  protectContent?: boolean;
+  showWatermark?: boolean;
+  bgEffect?: string;
+  fontId?: string;
+  textAlign?: 'right' | 'center' | 'left';
+  textSize?: 'sm' | 'md' | 'lg' | 'xl';
+  textAnim?: string;
+  filter?: string;
+  moodEmoji?: string;
+  moodLabel?: string;
+  highlightAlbum?: string;
+  pinnedHighlight?: boolean;
+  pollQuestion?: string;
+  pollOptions?: string[];
+  questionPrompt?: string;
+  questionAllowAnon?: boolean;
+  countdownTitle?: string;
+  countdownTargetMs?: number;
+  locationLabel?: string;
+  bookLabel?: string;
+  musicLabel?: string;
+  linkUrl?: string;
+  durationSec?: number;
 }): Promise<string> {
   const id = `st_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const now = Date.now();
+  const hrs = typeof params.expiryHours === 'number' ? params.expiryHours : 24;
+  const expiresAtMs =
+    hrs === 0 || params.pinnedHighlight ? now + 365 * 24 * 60 * 60 * 1000 : now + Math.max(1, hrs) * 3600000;
   const payload: Record<string, unknown> = {
     authorId: params.authorId,
     authorName: params.authorName.trim().slice(0, 80) || 'عضو عاصم',
     kind: params.kind,
     text: params.text.trim().slice(0, 420),
     themeGradient: params.themeGradient,
+    audience: params.audience || 'everyone',
+    replyPolicy: params.replyPolicy || 'everyone',
+    allowReactions: params.allowReactions ?? true,
+    allowReshare: params.allowReshare ?? true,
+    protectContent: params.protectContent ?? false,
+    showWatermark: params.showWatermark ?? false,
+    pinnedHighlight: Boolean(params.pinnedHighlight),
     createdAtMs: now,
-    expiresAtMs: now + 24 * 60 * 60 * 1000,
-    viewerIds: [params.authorId],
-    viewsCount: 1,
+    expiresAtMs,
+    viewerIds: [],
+    viewerProfiles: [],
+    viewsCount: 0,
     reactions: [],
     replies: [],
     createdAt: serverTimestamp(),
   };
+  if (params.themeId) payload.themeId = params.themeId;
+  if (Array.isArray(params.targetViewerIds) && params.targetViewerIds.length > 0) {
+    payload.targetViewerIds = params.targetViewerIds.slice(0, 200);
+  }
+  if (Array.isArray(params.excludedViewerIds) && params.excludedViewerIds.length > 0) {
+    payload.excludedViewerIds = params.excludedViewerIds.slice(0, 200);
+  }
   if (params.authorPhoto && params.authorPhoto.length <= 2400) {
     payload.authorPhoto = params.authorPhoto;
   }
   if (params.mediaUrl && params.mediaUrl.length <= 450000) {
     payload.mediaUrl = params.mediaUrl;
   }
+  if (params.bgEffect) payload.bgEffect = params.bgEffect;
+  if (params.fontId) payload.fontId = params.fontId;
+  if (params.textAlign) payload.textAlign = params.textAlign;
+  if (params.textSize) payload.textSize = params.textSize;
+  if (params.textAnim) payload.textAnim = params.textAnim;
+  if (params.filter) payload.filter = params.filter;
+  if (params.moodEmoji) payload.moodEmoji = params.moodEmoji;
+  if (params.moodLabel) payload.moodLabel = params.moodLabel.slice(0, 40);
+  if (params.highlightAlbum) payload.highlightAlbum = params.highlightAlbum.slice(0, 40);
+  if (params.locationLabel) payload.locationLabel = params.locationLabel.slice(0, 60);
+  if (params.bookLabel) payload.bookLabel = params.bookLabel.slice(0, 80);
+  if (params.musicLabel) payload.musicLabel = params.musicLabel.slice(0, 80);
+  if (params.linkUrl && /^https?:\/\//i.test(params.linkUrl)) payload.linkUrl = params.linkUrl.slice(0, 240);
+  if (typeof params.durationSec === 'number') payload.durationSec = Math.max(3, Math.min(15, params.durationSec));
+  if (params.pollQuestion?.trim() && Array.isArray(params.pollOptions) && params.pollOptions.length >= 2) {
+    payload.pollQuestion = params.pollQuestion.trim().slice(0, 120);
+    payload.pollOptions = params.pollOptions.map((o) => o.trim().slice(0, 60)).filter(Boolean).slice(0, 4);
+    payload.pollVotes = {};
+  }
+  if (params.questionPrompt?.trim()) {
+    payload.questionPrompt = params.questionPrompt.trim().slice(0, 120);
+    payload.questionAllowAnon = Boolean(params.questionAllowAnon);
+    payload.questionResponses = [];
+  }
+  if (params.countdownTitle?.trim() && typeof params.countdownTargetMs === 'number') {
+    payload.countdownTitle = params.countdownTitle.trim().slice(0, 80);
+    payload.countdownTargetMs = params.countdownTargetMs;
+  }
   await setDoc(doc(db, 'stories', id), payload);
   return id;
 }
 
-export function subscribeCloudStories(onData: (items: CloudStoryDoc[]) => void): () => void {
-  const q = query(collection(db, 'stories'), orderBy('createdAtMs', 'desc'), limit(60));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const now = Date.now();
-      const items: CloudStoryDoc[] = snap.docs
-        .map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            authorId: String(data.authorId || ''),
-            authorName: String(data.authorName || 'عضو'),
-            authorPhoto: typeof data.authorPhoto === 'string' ? data.authorPhoto : undefined,
-            kind: data.kind === 'image' ? ('image' as const) : ('text' as const),
-            text: String(data.text || ''),
-            themeGradient: String(data.themeGradient || STORY_GRADIENTS[0].css),
-            mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
-            createdAtMs: Number(data.createdAtMs || toMs(data.createdAt)),
-            expiresAtMs: Number(data.expiresAtMs || now + 86400000),
-            viewerIds: Array.isArray(data.viewerIds) ? data.viewerIds : [],
-            viewsCount: Number(data.viewsCount || 0),
-            reactions: Array.isArray(data.reactions) ? data.reactions : [],
-            replies: Array.isArray(data.replies) ? data.replies : [],
-          };
-        })
-        .filter((s) => s.expiresAtMs > now);
-      onData(items);
-    },
-    () => {}
-  );
+export function canUserViewCloudStory(
+  story: CloudStoryDoc,
+  currentUid: string,
+  friendIds: Set<string>
+): boolean {
+  if (!story.authorId) return true;
+  if (currentUid && story.authorId === currentUid) return true;
+  const aud = story.audience || 'everyone';
+  if (aud === 'everyone') return true;
+  if (!currentUid) return false;
+  if (aud === 'only_me') return false;
+  if (aud === 'friends') return friendIds.has(story.authorId);
+  if (aud === 'close_friends' || aud === 'only_selected') {
+    return Array.isArray(story.targetViewerIds) && story.targetViewerIds.includes(currentUid);
+  }
+  if (aud === 'except') {
+    return !(Array.isArray(story.excludedViewerIds) && story.excludedViewerIds.includes(currentUid));
+  }
+  return true;
 }
 
-export async function markStoryViewed(story: CloudStoryDoc, viewerUid: string): Promise<void> {
-  if (!viewerUid || story.viewerIds.includes(viewerUid)) return;
+let storiesListeners = new Set<(items: CloudStoryDoc[]) => void>();
+let storiesUnsub: (() => void) | null = null;
+let storiesLastItems: CloudStoryDoc[] | null = null;
+let storiesStreamDb: unknown = null;
+
+export function subscribeCloudStories(onData: (items: CloudStoryDoc[]) => void): () => void {
+  if (storiesStreamDb !== db) {
+    if (storiesUnsub) {
+      storiesUnsub();
+      storiesUnsub = null;
+    }
+    storiesLastItems = null;
+    storiesStreamDb = db;
+  }
+  storiesListeners.add(onData);
+  if (storiesLastItems) {
+    onData(storiesLastItems);
+  }
+  if (!storiesUnsub) {
+    const q = query(collection(db, 'stories'), orderBy('createdAtMs', 'desc'), limit(100));
+    storiesUnsub = onSnapshot(
+      q,
+      (snap) => {
+        const now = Date.now();
+        const items: CloudStoryDoc[] = snap.docs
+          .map((d) => {
+            const data = d.data();
+            const viewerIds = Array.isArray(data.viewerIds)
+              ? data.viewerIds.map((v) => String(v)).filter(Boolean)
+              : [];
+            const viewerProfiles: CloudStoryViewer[] = Array.isArray(data.viewerProfiles)
+              ? data.viewerProfiles
+                  .filter((vp) => vp && typeof vp === 'object' && typeof (vp as { uid?: unknown }).uid === 'string')
+                  .map((vp) => {
+                    const row = vp as { uid: string; name?: unknown; atMs?: unknown };
+                    return {
+                      uid: String(row.uid),
+                      name: String(row.name || 'عضو عاصم'),
+                      atMs: Number(row.atMs || now),
+                    };
+                  })
+              : [];
+            return {
+              id: d.id,
+              authorId: String(data.authorId || ''),
+              authorName: String(data.authorName || 'عضو'),
+              authorPhoto: typeof data.authorPhoto === 'string' ? data.authorPhoto : undefined,
+              kind: data.kind === 'image' ? ('image' as const) : ('text' as const),
+              text: String(data.text || ''),
+              themeGradient: String(data.themeGradient || STORY_GRADIENTS[0].css),
+              themeId: typeof data.themeId === 'string' ? data.themeId : undefined,
+              mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+              audience: (data.audience as CloudStoryDoc['audience']) || 'everyone',
+              targetViewerIds: Array.isArray(data.targetViewerIds)
+                ? data.targetViewerIds.map((x) => String(x))
+                : undefined,
+              excludedViewerIds: Array.isArray(data.excludedViewerIds)
+                ? data.excludedViewerIds.map((x) => String(x))
+                : undefined,
+              replyPolicy: (data.replyPolicy as CloudStoryDoc['replyPolicy']) || 'everyone',
+              allowReactions: data.allowReactions !== false,
+              allowReshare: data.allowReshare !== false,
+              protectContent: Boolean(data.protectContent),
+              showWatermark: Boolean(data.showWatermark),
+              bgEffect: typeof data.bgEffect === 'string' ? data.bgEffect : undefined,
+              fontId: typeof data.fontId === 'string' ? data.fontId : undefined,
+              textAlign:
+                data.textAlign === 'right' || data.textAlign === 'left' || data.textAlign === 'center'
+                  ? data.textAlign
+                  : undefined,
+              textSize:
+                data.textSize === 'sm' || data.textSize === 'md' || data.textSize === 'lg' || data.textSize === 'xl'
+                  ? data.textSize
+                  : undefined,
+              textAnim: typeof data.textAnim === 'string' ? data.textAnim : undefined,
+              filter: typeof data.filter === 'string' ? data.filter : undefined,
+              moodEmoji: typeof data.moodEmoji === 'string' ? data.moodEmoji : undefined,
+              moodLabel: typeof data.moodLabel === 'string' ? data.moodLabel : undefined,
+              highlightAlbum: typeof data.highlightAlbum === 'string' ? data.highlightAlbum : undefined,
+              pinnedHighlight: Boolean(data.pinnedHighlight),
+              pollQuestion: typeof data.pollQuestion === 'string' ? data.pollQuestion : undefined,
+              pollOptions: Array.isArray(data.pollOptions) ? data.pollOptions : undefined,
+              pollVotes:
+                data.pollVotes && typeof data.pollVotes === 'object'
+                  ? (data.pollVotes as Record<string, number>)
+                  : {},
+              questionPrompt: typeof data.questionPrompt === 'string' ? data.questionPrompt : undefined,
+              questionAllowAnon: Boolean(data.questionAllowAnon),
+              questionResponses: Array.isArray(data.questionResponses) ? data.questionResponses : [],
+              countdownTitle: typeof data.countdownTitle === 'string' ? data.countdownTitle : undefined,
+              countdownTargetMs:
+                typeof data.countdownTargetMs === 'number' ? data.countdownTargetMs : undefined,
+              locationLabel: typeof data.locationLabel === 'string' ? data.locationLabel : undefined,
+              bookLabel: typeof data.bookLabel === 'string' ? data.bookLabel : undefined,
+              musicLabel: typeof data.musicLabel === 'string' ? data.musicLabel : undefined,
+              linkUrl: typeof data.linkUrl === 'string' ? data.linkUrl : undefined,
+              durationSec: typeof data.durationSec === 'number' ? data.durationSec : undefined,
+              createdAtMs: Number(data.createdAtMs || toMs(data.createdAt)),
+              expiresAtMs: Number(data.expiresAtMs || now + 86400000),
+              viewerIds,
+              viewerProfiles,
+              viewsCount: Math.max(viewerIds.length, Number(data.viewsCount || 0)),
+              reactions: Array.isArray(data.reactions) ? data.reactions : [],
+              replies: Array.isArray(data.replies) ? data.replies : [],
+            };
+          })
+          .filter((s) => s.pinnedHighlight || s.expiresAtMs > now);
+        storiesLastItems = items;
+        storiesListeners.forEach((fn) => fn(items));
+      },
+      () => {}
+    );
+  }
+  return () => {
+    storiesListeners.delete(onData);
+    if (storiesListeners.size === 0 && storiesUnsub) {
+      storiesUnsub();
+      storiesUnsub = null;
+    }
+  };
+}
+
+export async function markStoryViewed(
+  story: CloudStoryDoc,
+  viewerUid: string,
+  viewerName?: string
+): Promise<void> {
+  if (!viewerUid) return;
+  if (story.authorId && viewerUid === story.authorId) return;
+  if (story.viewerIds.includes(viewerUid)) return;
   try {
+    const cleanName = (viewerName || 'عضو عاصم').trim().slice(0, 60);
+    const nextProfiles = [
+      ...story.viewerProfiles.filter((v) => v.uid !== viewerUid),
+      { uid: viewerUid, name: cleanName, atMs: Date.now() },
+    ].slice(-60);
     await updateDoc(doc(db, 'stories', story.id), {
       viewerIds: arrayUnion(viewerUid),
+      viewerProfiles: nextProfiles,
       viewsCount: increment(1),
       updatedAt: serverTimestamp(),
     });
   } catch {
     // ignore
   }
+}
+
+export async function updateCloudStoryPrivacy(
+  storyId: string,
+  patch: Partial<
+    Pick<
+      CloudStoryDoc,
+      | 'audience'
+      | 'replyPolicy'
+      | 'allowReactions'
+      | 'allowReshare'
+      | 'protectContent'
+      | 'pinnedHighlight'
+      | 'highlightAlbum'
+      | 'expiresAtMs'
+    >
+  >
+): Promise<void> {
+  await updateDoc(doc(db, 'stories', storyId), {
+    ...patch,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function voteCloudStoryPoll(
+  story: CloudStoryDoc,
+  voterUid: string,
+  optionIndex: number
+): Promise<void> {
+  if (!voterUid) return;
+  const nextVotes = { ...(story.pollVotes || {}), [voterUid]: optionIndex };
+  await updateDoc(doc(db, 'stories', story.id), {
+    pollVotes: nextVotes,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function submitCloudStoryQuestion(
+  story: CloudStoryDoc,
+  user: { uid: string; name: string },
+  text: string,
+  anonymous = false
+): Promise<void> {
+  const clean = text.trim().slice(0, 220);
+  if (!clean) return;
+  const next = [
+    ...(story.questionResponses || []),
+    {
+      uid: user.uid,
+      name: anonymous ? 'مجهول' : user.name.trim().slice(0, 60) || 'عضو',
+      text: clean,
+      atMs: Date.now(),
+      anonymous,
+    },
+  ].slice(-50);
+  await updateDoc(doc(db, 'stories', story.id), {
+    questionResponses: next,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 export async function reactToCloudStory(
@@ -212,7 +512,7 @@ export async function reactToCloudStory(
   const nextReactions = [
     ...story.reactions.filter((r) => !(r.uid === user.uid && r.emoji === emoji)),
     { uid: user.uid, name: user.name, emoji },
-  ].slice(-40);
+  ].slice(-60);
   await updateDoc(doc(db, 'stories', story.id), {
     reactions: nextReactions,
     updatedAt: serverTimestamp(),
@@ -239,7 +539,7 @@ export async function replyToCloudStory(
   const nextReplies = [
     ...story.replies,
     { uid: user.uid, name: user.name, text: clean, atMs: Date.now() },
-  ].slice(-50);
+  ].slice(-60);
   await updateDoc(doc(db, 'stories', story.id), {
     replies: nextReplies,
     updatedAt: serverTimestamp(),
@@ -328,12 +628,29 @@ export async function toggleFollowUser(params: {
   }
 }
 
+let friendsListeners = new Set<(items: FriendshipDoc[]) => void>();
+let friendsUnsub: (() => void) | null = null;
+let friendsLastItems: FriendshipDoc[] | null = null;
+let friendsStreamDb: unknown = null;
+
 export function subscribeFriendships(onData: (items: FriendshipDoc[]) => void): () => void {
-  return onSnapshot(
-    query(collection(db, 'friendships'), limit(400)),
-    (snap) => {
-      onData(
-        snap.docs.map((d) => {
+  if (friendsStreamDb !== db) {
+    if (friendsUnsub) {
+      friendsUnsub();
+      friendsUnsub = null;
+    }
+    friendsLastItems = null;
+    friendsStreamDb = db;
+  }
+  friendsListeners.add(onData);
+  if (friendsLastItems) {
+    onData(friendsLastItems);
+  }
+  if (!friendsUnsub) {
+    friendsUnsub = onSnapshot(
+      query(collection(db, 'friendships'), limit(400)),
+      (snap) => {
+        const items: FriendshipDoc[] = snap.docs.map((d) => {
           const data = d.data();
           return {
             id: d.id,
@@ -347,11 +664,20 @@ export function subscribeFriendships(onData: (items: FriendshipDoc[]) => void): 
                 : 'pending',
             updatedAtMs: toMs(data.updatedAt),
           };
-        })
-      );
-    },
-    () => {}
-  );
+        });
+        friendsLastItems = items;
+        friendsListeners.forEach((fn) => fn(items));
+      },
+      () => {}
+    );
+  }
+  return () => {
+    friendsListeners.delete(onData);
+    if (friendsListeners.size === 0 && friendsUnsub) {
+      friendsUnsub();
+      friendsUnsub = null;
+    }
+  };
 }
 
 export async function sendFriendRequest(params: {

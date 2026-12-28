@@ -23,7 +23,16 @@ import {
   Users,
   Video,
 } from 'lucide-react';
-import type { CoverTheme, Novel, PostPrivacy, RegisteredUser, SocialPost } from '../../types';
+import type {
+  CoverTheme,
+  Novel,
+  PostComment,
+  PostCreateExtras,
+  PostPrivacy,
+  PostReactionType,
+  RegisteredUser,
+  SocialPost,
+} from '../../types';
 import {
   getRankForXp,
   loadMegaState,
@@ -95,13 +104,22 @@ interface MegaHubPanelProps {
   posts: SocialPost[];
   registeredUsers: RegisteredUser[];
   initialTab?: MegaHubTabId;
+  favoritePostIds?: string[];
   onAddPost?: (
     content: string,
     category?: string,
     mediaFile?: File | null,
     privacy?: PostPrivacy,
-    pollOptionLabels?: string[]
+    pollOptionLabels?: string[],
+    extras?: PostCreateExtras
   ) => void | Promise<void>;
+  onToggleFavoritePost?: (post: SocialPost) => void;
+  onToggleLike?: (postId: string) => void;
+  onReactPost?: (postId: string, reaction: PostReactionType) => void;
+  onAddComment?: (postId: string, text: string) => void;
+  onCommentsSynced?: (postId: string, comments: PostComment[]) => void;
+  onSharePost?: (post: SocialPost) => void;
+  onOpenNovel?: (novelId: string) => void;
   onPublishNovel: (data: {
     title: string;
     gradeLabel: string;
@@ -119,6 +137,7 @@ const HUB_TABS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'live', label: 'البث المباشر 🔴', icon: Video },
+  { id: 'reels', label: 'ريلز 2050 🎬', icon: Film },
   { id: 'profile', label: 'الملف الشخصي', icon: UserCircle2 },
   { id: 'hashtags', label: 'الوسوم والإشارة', icon: AtSign },
   { id: 'cloud_stories', label: 'قصص 24 ساعة', icon: Sparkles },
@@ -133,7 +152,6 @@ const HUB_TABS: Array<{
   { id: 'leaderboard', label: 'لوحة الصدارة', icon: Trophy },
   { id: 'watch', label: 'غرف القراءة', icon: Play },
   { id: 'groups', label: 'المجموعات', icon: Users },
-  { id: 'reels', label: 'الريلز', icon: Film },
   { id: 'author', label: 'استوديو التأليف', icon: PenTool },
   { id: 'audio', label: 'كتب مسموعة', icon: Headphones },
   { id: 'gamification', label: 'الأوسمة والرتب', icon: Trophy },
@@ -152,7 +170,15 @@ export const MegaHubPanel: React.FC<MegaHubPanelProps> = ({
   posts,
   registeredUsers,
   initialTab = 'profile',
+  favoritePostIds = [],
   onAddPost,
+  onToggleFavoritePost,
+  onToggleLike,
+  onReactPost,
+  onAddComment,
+  onCommentsSynced,
+  onSharePost,
+  onOpenNovel,
   onPublishNovel,
   onReplayOnboarding,
   onToast,
@@ -343,7 +369,25 @@ export const MegaHubPanel: React.FC<MegaHubPanelProps> = ({
           />
         )}
         {activeTab === 'reels' && (
-          <ReelsTab posts={posts} megaState={megaState} onToast={onToast} />
+          <ReelsTab
+            posts={posts}
+            megaState={megaState}
+            currentUid={currentUid}
+            userName={userName}
+            photoUrl={photoUrl}
+            novels={novels}
+            registeredUsers={registeredUsers}
+            favoritePostIds={favoritePostIds}
+            onAddPost={onAddPost}
+            onToggleLike={onToggleLike}
+            onReactPost={onReactPost}
+            onAddComment={onAddComment}
+            onCommentsSynced={onCommentsSynced}
+            onToggleFavoritePost={onToggleFavoritePost}
+            onSharePost={onSharePost}
+            onOpenNovel={onOpenNovel}
+            onToast={onToast}
+          />
         )}
         {activeTab === 'author' && (
           <AuthorStudioTab

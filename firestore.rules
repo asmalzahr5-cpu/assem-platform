@@ -383,7 +383,7 @@ service cloud.firestore {
         && isValidId(storyId)
         && (
           resource.data.authorId == request.auth.uid ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewerIds', 'viewsCount', 'reactions', 'replies', 'updatedAt'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewerIds', 'viewerProfiles', 'viewsCount', 'reactions', 'replies', 'pollVotes', 'questionResponses', 'updatedAt'])
         );
       allow delete: if isSignedIn() && isValidId(storyId) && resource.data.authorId == request.auth.uid;
     }

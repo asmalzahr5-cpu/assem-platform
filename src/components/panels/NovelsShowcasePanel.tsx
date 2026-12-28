@@ -18,6 +18,8 @@ import {
   BookmarkPlus,
   BookmarkCheck,
   X,
+  Globe,
+  FilePlus2,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -60,6 +62,8 @@ interface NovelsShowcasePanelProps {
   }) => void | Promise<void>;
   onAddNovelComment?: (novelId: string, text: string) => void | Promise<void>;
   onUpdateReaderSettings: (patch: Partial<AppSettings>) => void;
+  onOpenConnectedLibraries?: () => void;
+  onOpenPdfPicker?: () => void;
   onExpand: () => void;
   expanded?: boolean;
   isPortrait?: boolean;
@@ -85,6 +89,8 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
   onPublishNovel,
   onAddNovelComment,
   onUpdateReaderSettings,
+  onOpenConnectedLibraries,
+  onOpenPdfPicker,
   onExpand,
   expanded = false,
   isPortrait = false,
@@ -184,6 +190,99 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
         (favoriteNovelIds.includes(n.id) ||
           (n.sourceNovelId && favoriteNovelIds.includes(n.sourceNovelId)))
     );
+
+  if (!expanded && !compactNovel) {
+    const doubleProps = createDoubleActionProps(onExpand);
+
+    return (
+      <div
+        {...doubleProps}
+        className="card-3d-depth cosmic-panel cosmic-panel-cyan rounded-2xl p-3.5 sm:p-4 relative overflow-hidden group cursor-pointer select-none h-full min-h-0 flex flex-col justify-between"
+        title="انقر نقرتين للتكبير والطيران لملء الشاشة"
+      >
+        {/* Corner Expand Button */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onExpand();
+          }}
+          aria-label="تكبير قائمة الروايات"
+          title="تكبير القائمة"
+          className="absolute top-2.5 left-2.5 z-20 w-7 h-7 rounded-lg bg-slate-900/80 hover:bg-cyan-500/30 border border-cyan-400/45 text-cyan-200 flex items-center justify-center opacity-90 group-hover:opacity-100 transition-colors cursor-pointer"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Compact Header */}
+        <div className="flex items-center justify-between gap-2 pl-9 shrink-0">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900/85 border border-amber-400/50 shadow-[0_0_12px_rgba(251,191,36,0.2)] max-w-full">
+            <BookOpen className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="font-display font-bold text-[11px] sm:text-xs text-amber-100 truncate">
+              الروايات والكتب ({publishedNovels.length})
+            </span>
+          </div>
+        </div>
+
+        {/* Clean Empty Showcase Center */}
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center gap-2 py-2 px-1">
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-amber-500/25 via-cyan-500/20 to-indigo-500/25 border border-cyan-300/45 flex items-center justify-center shadow-[0_0_24px_rgba(34,211,238,0.25)] shrink-0">
+            <BookOpen className="w-5 h-5 sm:w-6 sm:h-6 text-amber-300" />
+          </div>
+          <div className="space-y-0.5 max-w-md">
+            <h3 className="font-display font-extrabold text-sm sm:text-base text-white leading-tight">
+              تصفح الكتب الحقيقية أو انشر روايتك
+            </h3>
+            <p className="text-[11px] sm:text-xs text-sky-200/80 leading-snug line-clamp-2">
+              افتح المكتبات المتصلة لقراءة كتب PDF حقيقية فوراً، أو ارفع كتابك، أو انشر رواية جديدة للجميع.
+            </p>
+          </div>
+        </div>
+
+        {/* Crisp Action Row */}
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 shrink-0 pt-1"
+        >
+          {onOpenConnectedLibraries && (
+            <button
+              type="button"
+              onClick={onOpenConnectedLibraries}
+              className="shimmer-sweep btn-3d-cyan flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-cyan-300 to-emerald-400 hover:brightness-105 text-slate-950 font-display font-black text-[11px] sm:text-xs cursor-pointer transition-transform whitespace-nowrap"
+            >
+              <Globe className="w-3.5 h-3.5 shrink-0" />
+              <span>المكتبات المتصلة</span>
+            </button>
+          )}
+
+          {onPublishNovel && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowPublishComposer(true);
+                onExpand();
+              }}
+              className="btn-3d-gold flex items-center gap-1 px-3 py-1.5 rounded-full bg-amber-500/20 hover:bg-amber-500/35 border border-amber-300/60 text-amber-100 font-display font-bold text-[11px] sm:text-xs cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>نشر رواية</span>
+            </button>
+          )}
+
+          {onOpenPdfPicker && (
+            <button
+              type="button"
+              onClick={onOpenPdfPicker}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-slate-900/90 hover:bg-cyan-500/20 border border-cyan-400/50 text-cyan-100 font-display font-bold text-[11px] cursor-pointer whitespace-nowrap"
+            >
+              <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+              <span>رفع PDF</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   if (!expanded && compactNovel) {
     const doubleProps = createDoubleActionProps(onExpand);
@@ -569,49 +668,75 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2 max-h-[340px] overflow-y-auto cosmic-scroll pr-0.5">
-            {catalogList.map((item) => {
-              const selected = item.id === novel?.id;
-              const itemSaved = savedNovelIds.has(item.id);
-              return (
-                <div
-                  key={item.id}
-                  onClick={() => onSelectNovel(item.id)}
-                  className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
-                    selected
-                      ? 'bg-cyan-500/20 border-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.25)]'
-                      : 'bg-slate-900/65 border-white/10 hover:border-cyan-400/45'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-10 h-14 shrink-0">
-                      <BookCoverArt
-                        theme={item.coverTheme}
-                        title={item.title}
-                        className="w-full h-full"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <p className="font-display font-bold text-xs text-white truncate">
-                          {item.title}
+            {catalogList.length === 0 ? (
+              <div className="sm:col-span-2 lg:col-span-1 rounded-xl bg-slate-900/60 border border-white/10 p-4 text-center space-y-2">
+                <BookOpen className="w-7 h-7 mx-auto text-cyan-300/65" />
+                <p className="text-xs font-bold text-slate-200">
+                  {catalogMode === 'published'
+                    ? 'لا توجد روايات منشورة بعد'
+                    : 'مكتبتك الشخصية فارغة حالياً'}
+                </p>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  {catalogMode === 'published'
+                    ? 'انشر أول رواية لك لتظهر لجميع الأعضاء هنا، أو تصفح الكتب الحقيقية في المكتبات المتصلة.'
+                    : 'يمكنك استيراد ملفات PDF أو حفظ الروايات المنشورة لتظهر هنا.'}
+                </p>
+                {onOpenConnectedLibraries && (
+                  <button
+                    type="button"
+                    onClick={onOpenConnectedLibraries}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/20 border border-cyan-400/50 hover:bg-cyan-500/35 text-cyan-100 text-[11px] font-bold cursor-pointer"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>تصفح المكتبات المتصلة</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              catalogList.map((item) => {
+                const selected = item.id === novel?.id;
+                const itemSaved = savedNovelIds.has(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => onSelectNovel(item.id)}
+                    className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border text-right transition-all cursor-pointer ${
+                      selected
+                        ? 'bg-cyan-500/20 border-amber-400/75 shadow-[0_0_16px_rgba(251,191,36,0.25)]'
+                        : 'bg-slate-900/65 border-white/10 hover:border-cyan-400/45'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-10 h-14 shrink-0">
+                        <BookCoverArt
+                          theme={item.coverTheme}
+                          title={item.title}
+                          className="w-full h-full"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="font-display font-bold text-xs text-white truncate">
+                            {item.title}
+                          </p>
+                          {item.isPublished && (
+                            <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-[11px] text-sky-300/85 truncate">
+                          {item.author} • {item.chapters.length} فصول
                         </p>
-                        {item.isPublished && (
-                          <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
+                        {itemSaved && catalogMode === 'published' && (
+                          <span className="text-[10px] font-bold text-emerald-300">
+                            ✓ محفوظة في مكتبتك
+                          </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-sky-300/85 truncate">
-                        {item.author} • {item.chapters.length} فصول
-                      </p>
-                      {itemSaved && catalogMode === 'published' && (
-                        <span className="text-[10px] font-bold text-emerald-300">
-                          ✓ محفوظة في مكتبتك
-                        </span>
-                      )}
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -837,7 +962,7 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
             </div>
           </form>
         ) : (
-          novel && (
+          novel ? (
             <>
               {/* Reader Controls Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-950/75 border border-cyan-400/25 px-4 py-3">
@@ -1165,6 +1290,52 @@ export const NovelsShowcasePanel: React.FC<NovelsShowcasePanelProps> = ({
                 </div>
               )}
             </>
+          ) : (
+            <div className="rounded-2xl bg-slate-950/75 border border-cyan-400/30 p-8 sm:p-10 flex flex-col items-center justify-center text-center gap-4 min-h-[300px]">
+              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500/20 via-cyan-500/20 to-indigo-500/25 border border-cyan-300/45 flex items-center justify-center">
+                <BookOpen className="w-8 h-8 text-amber-300" />
+              </div>
+              <div className="space-y-1.5 max-w-md">
+                <h3 className="font-display font-black text-lg text-white">
+                  اختر كتاباً من المكتبات المتصلة أو انشر رواية جديدة
+                </h3>
+                <p className="text-xs sm:text-sm text-sky-200/80 leading-relaxed">
+                  لا توجد روايات منشورة أو محفوظة في هذا القسم بعد. يمكنك فتح المكتبات الرقمية الحقيقية للقراءة الفورية أو رفع ملف PDF من جهازك.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {onOpenConnectedLibraries && (
+                  <button
+                    type="button"
+                    onClick={onOpenConnectedLibraries}
+                    className="btn-3d-cyan flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 via-cyan-300 to-emerald-400 text-slate-950 font-display font-black text-xs sm:text-sm cursor-pointer"
+                  >
+                    <Globe className="w-4 h-4" />
+                    <span>الدخول للمكتبات المتصلة</span>
+                  </button>
+                )}
+                {onPublishNovel && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPublishComposer(true)}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-500/20 border border-amber-400/60 hover:bg-amber-500/35 text-amber-100 font-display font-bold text-xs sm:text-sm cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>نشر رواية للجميع</span>
+                  </button>
+                )}
+                {onOpenPdfPicker && (
+                  <button
+                    type="button"
+                    onClick={onOpenPdfPicker}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 border border-cyan-400/50 hover:bg-cyan-500/20 text-cyan-100 font-display font-bold text-xs sm:text-sm cursor-pointer"
+                  >
+                    <FilePlus2 className="w-4 h-4" />
+                    <span>رفع ملف PDF</span>
+                  </button>
+                )}
+              </div>
+            </div>
           )
         )}
       </div>

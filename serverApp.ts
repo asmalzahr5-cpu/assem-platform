@@ -1115,6 +1115,32 @@ export function createAssemApp(): Express {
     }
   });
 
+  function buildFallbackSceneSvg(
+    prompt: string,
+    style: string,
+    width: number,
+    height: number
+  ): string {
+    const p = prompt.toLowerCase();
+    const isCyber = style.includes('cyber') || /نيون|سايبر|مستقبل|مدينة|2050|robot|neon|city/.test(p);
+    const isDesertSun = /غروب|شمس|صحراء|ذهب|ناري|sunset|desert|gold/.test(p);
+    const isOcean = /بحر|محيط|قمر|ماء|ocean|sea|moon/.test(p);
+    const bgTop = isCyber ? '#070b1e' : isDesertSun ? '#2a0f18' : isOcean ? '#041326' : '#080e26';
+    const bgMid = isCyber ? '#1d1245' : isDesertSun ? '#7c2d12' : isOcean ? '#0c4a6e' : '#312e81';
+    const glow = isCyber ? '#22d3ee' : isDesertSun ? '#f59e0b' : isOcean ? '#bae6fd' : '#38bdf8';
+    const accent = isCyber ? '#f472b6' : isDesertSun ? '#fde047' : isOcean ? '#34d399' : '#fbbf24';
+    const safeCaption = prompt
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .slice(0, 48);
+    const cx = Math.round(width * 0.5);
+    const cy = Math.round(height * 0.42);
+    const rMain = Math.round(Math.min(width, height) * 0.16);
+    const hHorizon = Math.round(height * 0.68);
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${bgTop}"/><stop offset="62%" stop-color="${bgMid}"/><stop offset="100%" stop-color="#020617"/></linearGradient><radialGradient id="orb" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${accent}" stop-opacity="0.95"/><stop offset="55%" stop-color="${glow}" stop-opacity="0.45"/><stop offset="100%" stop-color="${bgMid}" stop-opacity="0"/></radialGradient></defs><rect width="${width}" height="${height}" fill="url(#sky)"/><circle cx="${cx}" cy="${cy}" r="${Math.round(rMain * 2.1)}" fill="url(#orb)"/><circle cx="${cx}" cy="${cy}" r="${rMain}" fill="${accent}" opacity="0.88"/><circle cx="${Math.round(width * 0.22)}" cy="${Math.round(height * 0.2)}" r="4" fill="#fff" opacity="0.85"/><circle cx="${Math.round(width * 0.78)}" cy="${Math.round(height * 0.25)}" r="3" fill="${glow}" opacity="0.9"/><path d="M0 ${hHorizon} L${Math.round(width * 0.25)} ${Math.round(height * 0.54)} L${Math.round(width * 0.52)} ${Math.round(height * 0.65)} L${Math.round(width * 0.78)} ${Math.round(height * 0.5)} L${width} ${hHorizon} L${width} ${height} L0 ${height} Z" fill="#090f24" opacity="0.94"/><rect x="${Math.round(width * 0.08)}" y="${Math.round(height * 0.84)}" width="${Math.round(width * 0.84)}" height="${Math.round(height * 0.09)}" rx="14" fill="#020617" opacity="0.68"/><text x="${cx}" y="${Math.round(height * 0.9)}" text-anchor="middle" fill="#e2e8f0" font-size="${Math.max(18, Math.round(width * 0.028))}" font-family="sans-serif">${safeCaption}</text></svg>`;
+  }
+
   // 2. Real AI Vector Artwork Generator -> SVG
   app.post('/api/ai/generate-image', async (req, res) => {
     try {
@@ -1138,65 +1164,628 @@ export function createAssemApp(): Express {
         return;
       }
 
+      const safeW = Math.min(1280, Math.max(512, Number(width) || 1024));
+      const safeH = Math.min(1280, Math.max(512, Number(height) || 1024));
       const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: 'مفتاح Gemini AI غير مضبوط حالياً في الخادم (GEMINI_API_KEY).',
-        });
+
+      if (ai) {
+        try {
+          const svgPrompt = `Create a compact, artistic vector SVG (xmlns="http://www.w3.org/2000/svg", viewBox="0 0 ${safeW} ${safeH}", width="${safeW}", height="${safeH}", 6-8 clean shapes, 2 gradients in <defs>, compact integers, strictly under 1800 characters total, escape &, no markdown fences, output ONLY <svg ...>...</svg>) illustrating: "${cleanPrompt}" in "${style}" style.${referenceNote ? ` Context: ${referenceNote}` : ''}`;
+
+          const response = await Promise.race([
+            ai.models.generateContent({
+              model: 'gemini-3.5-flash-lite',
+              contents: svgPrompt,
+              config: {
+                temperature: 0.55,
+                maxOutputTokens: 4000,
+              },
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Model timeout')), 25000)
+            ),
+          ]);
+          const rawText = response.text || '';
+          const cleanedText = rawText.replace(/```(?:svg|xml)?/gi, '').replace(/```/g, '');
+          const svgMatch = cleanedText.match(/<svg[\s\S]*?<\/svg>/i);
+          let extractedSvg = svgMatch?.[0] || '';
+          if (!extractedSvg) {
+            const startIdx = cleanedText.search(/<svg\b/i);
+            if (startIdx >= 0) {
+              extractedSvg = cleanedText
+                .slice(startIdx)
+                .replace(/<[^>]*$/, '')
+                .trim();
+              if (extractedSvg.includes('</defs>') || !extractedSvg.includes('<defs>')) {
+                extractedSvg += '\n</svg>';
+              } else {
+                extractedSvg += '\n</defs>\n</svg>';
+              }
+            }
+          }
+          if (extractedSvg && extractedSvg.toLowerCase().includes('<svg')) {
+            let cleanSvg = extractedSvg.replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;');
+            if (!/xmlns=/i.test(cleanSvg)) {
+              cleanSvg = cleanSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+            }
+            res.json({ svg: cleanSvg });
+            return;
+          }
+        } catch {
+          // Proceed cleanly to dynamic SVG generator below
+        }
+      }
+
+      res.json({ svg: buildFallbackSceneSvg(cleanPrompt, style, safeW, safeH) });
+    } catch {
+      res.json({ svg: buildFallbackSceneSvg(String(req.body?.prompt || 'عالم عاصم'), 'cosmic', 900, 900) });
+    }
+  });
+
+  // 2B. Real Description-Driven Image Studio («منشئ صور ذكاء عاصم» - Photo + Gemini Scene Direction)
+  app.post('/api/ai/assem-create-image', async (req, res) => {
+    try {
+      const {
+        prompt = '',
+        style = 'realistic',
+        aspectRatio = '1:1',
+        mode = 'auto',
+      } = (req.body || {}) as {
+        prompt?: string;
+        style?: string;
+        aspectRatio?: string;
+        mode?: 'auto' | 'photo' | 'art';
+      };
+
+      const cleanPrompt = String(prompt || '').trim();
+      if (!cleanPrompt) {
+        res.status(400).json({ error: 'يرجى كتابة وصف الصورة أولاً' });
         return;
       }
 
-      const safeW = Math.min(1280, Math.max(512, Number(width) || 1024));
-      const safeH = Math.min(1280, Math.max(512, Number(height) || 1024));
+      const ai = getGeminiClient();
+      let plan: {
+        englishQuery: string;
+        arabicTitle: string;
+        mood: string;
+        skyTop: string;
+        skyMid: string;
+        horizonGlow: string;
+        terrainColor: string;
+        accentColor: string;
+        subjects: string[];
+        weatherEffect: string;
+      } = {
+        englishQuery: cleanPrompt,
+        arabicTitle: cleanPrompt.slice(0, 48),
+        mood: 'cosmic',
+        skyTop: '#08102a',
+        skyMid: '#1e1b4b',
+        horizonGlow: '#f59e0b',
+        terrainColor: '#0f172a',
+        accentColor: '#38bdf8',
+        subjects: ['mountain', 'stars'],
+        weatherEffect: 'glow',
+      };
 
-      const svgPrompt = `Create a compact, artistic vector SVG (xmlns="http://www.w3.org/2000/svg", viewBox="0 0 ${safeW} ${safeH}", width="${safeW}", height="${safeH}", 6-8 clean shapes, 2 gradients in <defs>, compact integers, strictly under 1800 characters total, escape &, no markdown fences, output ONLY <svg ...>...</svg>) illustrating: "${cleanPrompt}" in "${style}" style.${referenceNote ? ` Context: ${referenceNote}` : ''}`;
+      if (ai) {
+        try {
+          const interaction = await Promise.race([
+            ai.interactions.create({
+              model: 'gemini-3.5-flash-lite',
+              input: `Analyze this visual description: "${cleanPrompt}". Desired style: "${style}", aspectRatio: "${aspectRatio}". Output JSON describing an accurate English photographic search query (2-5 clear nouns) and rich lighting/scene colors.`,
+              store: false,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: {
+                  type: 'object',
+                  properties: {
+                    englishQuery: { type: 'string' },
+                    arabicTitle: { type: 'string' },
+                    mood: { type: 'string' },
+                    skyTop: { type: 'string' },
+                    skyMid: { type: 'string' },
+                    horizonGlow: { type: 'string' },
+                    terrainColor: { type: 'string' },
+                    accentColor: { type: 'string' },
+                    subjects: { type: 'array', items: { type: 'string' } },
+                    weatherEffect: { type: 'string' },
+                  },
+                  required: [
+                    'englishQuery',
+                    'arabicTitle',
+                    'mood',
+                    'skyTop',
+                    'skyMid',
+                    'horizonGlow',
+                    'terrainColor',
+                    'accentColor',
+                    'subjects',
+                    'weatherEffect',
+                  ],
+                },
+              },
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Gemini planner timeout')), 12000)
+            ),
+          ]);
+          const jsonText = interaction.output_text?.trim();
+          if (jsonText) {
+            const parsed = JSON.parse(jsonText) as typeof plan;
+            if (parsed.englishQuery) plan = { ...plan, ...parsed };
+          }
+        } catch {
+          // Proceed cleanly with raw prompt search if planner hits limit
+        }
+      }
 
-      const response = await Promise.race([
-        ai.models.generateContent({
+      let realPhotos: Array<{
+        title: string;
+        dataUrl: string;
+        sourceUrl: string;
+        source: string;
+      }> = [];
+
+      if (mode !== 'art') {
+        const candidates = await searchWebImagesCombined(plan.englishQuery || cleanPrompt);
+        const topCandidates = candidates.slice(0, 4);
+        const downloaded = await Promise.all(
+          topCandidates.map(async (item) => {
+            try {
+              const targetUrl = item.thumbUrl || item.fullUrl;
+              if (!targetUrl || isBlockedPrivateUrl(targetUrl)) return null;
+              const imgResp = await fetch(targetUrl, {
+                headers: { 'User-Agent': BROWSER_USER_AGENT },
+                signal: AbortSignal.timeout(5500),
+              });
+              if (!imgResp.ok) return null;
+              const rawCt = (imgResp.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+              if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(rawCt)) return null;
+              const buf = Buffer.from(await imgResp.arrayBuffer());
+              if (buf.byteLength < 800 || buf.byteLength > 4_500_000) return null;
+              return {
+                title: item.title || plan.arabicTitle,
+                dataUrl: `data:${rawCt};base64,${buf.toString('base64')}`,
+                sourceUrl: item.fullUrl || item.thumbUrl,
+                source: item.source,
+              };
+            } catch {
+              return null;
+            }
+          })
+        );
+        realPhotos = downloaded.filter((x): x is NonNullable<typeof x> => Boolean(x));
+      }
+
+      res.json({
+        plan,
+        photos: realPhotos,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر إنشاء الصورة';
+      res.status(500).json({ error: msg });
+    }
+  });
+
+  // 2C. Smart Book & Document Image OCR («مستخرج النصوص من الصور والكتب»)
+  app.post('/api/ai/ocr-book', async (req, res) => {
+    try {
+      const {
+        dataUrl = '',
+        fixDiacritics = true,
+        includeSummary = true,
+      } = (req.body || {}) as {
+        dataUrl?: string;
+        fixDiacritics?: boolean;
+        includeSummary?: boolean;
+      };
+
+      const match = String(dataUrl).match(/^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'يرجى رفع صورة صالحة بصيغة PNG أو JPG أو WebP' });
+        return;
+      }
+
+      const mimeType = match[1];
+      const base64Data = match[2];
+      if (base64Data.length > 7_000_000) {
+        res.status(400).json({ error: 'حجم الصورة كبير جداً، يرجى اختيار صورة أصغر' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({ error: 'خدمة التحليل البصري غير متوفرة مؤقتاً في الخادم.' });
+        return;
+      }
+
+      const interaction = await Promise.race([
+        ai.interactions.create({
           model: 'gemini-3.5-flash-lite',
-          contents: svgPrompt,
-          config: {
-            temperature: 0.55,
-            maxOutputTokens: 4000,
+          store: false,
+          input: [
+            {
+              type: 'image',
+              mime_type: mimeType,
+              data: base64Data,
+            },
+            {
+              type: 'text',
+              text: `Extract all readable text verbatim from this book page or image cleanly.${
+                fixDiacritics
+                  ? ' Correct broken line wraps and punctuation carefully while preserving Arabic & English accuracy.'
+                  : ''
+              }${
+                includeSummary
+                  ? ' Also provide a concise Arabic summary and up to 4 notable vocabulary terms with brief Arabic explanations.'
+                  : ''
+              }`,
+            },
+          ],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                extractedText: { type: 'string' },
+                detectedLanguage: { type: 'string' },
+                summary: { type: 'string' },
+                vocabulary: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      word: { type: 'string' },
+                      meaning: { type: 'string' },
+                    },
+                    required: ['word', 'meaning'],
+                  },
+                },
+              },
+              required: ['extractedText', 'detectedLanguage', 'summary', 'vocabulary'],
+            },
           },
         }),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Model timeout')), 30000)
+          setTimeout(() => reject(new Error('OCR timeout')), 22000)
         ),
       ]);
-      const rawText = response.text || '';
 
-      const cleanedText = rawText.replace(/```(?:svg|xml)?/gi, '').replace(/```/g, '');
-      const svgMatch = cleanedText.match(/<svg[\s\S]*?<\/svg>/i);
-      let extractedSvg = svgMatch?.[0] || '';
-      if (!extractedSvg) {
-        const startIdx = cleanedText.search(/<svg\b/i);
-        if (startIdx >= 0) {
-          extractedSvg = cleanedText
-            .slice(startIdx)
-            .replace(/<[^>]*$/, '')
-            .trim();
-          if (extractedSvg.includes('</defs>') || !extractedSvg.includes('<defs>')) {
-            extractedSvg += '\n</svg>';
-          } else {
-            extractedSvg += '\n</defs>\n</svg>';
-          }
-        }
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        res.status(502).json({ error: 'لم يتم استخراج نص واضح من الصورة' });
+        return;
       }
-      if (!extractedSvg || !extractedSvg.toLowerCase().includes('<svg')) {
-        res.status(502).json({ error: 'لم يتم إرجاع رسم SVG صالح من النموذج' });
+      const parsed = JSON.parse(raw) as {
+        extractedText: string;
+        detectedLanguage: string;
+        summary: string;
+        vocabulary: Array<{ word: string; meaning: string }>;
+      };
+      res.json(parsed);
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
+      const cleanMsg =
+        rawMsg.includes('401') || rawMsg.includes('UNAUTHENTICATED') || rawMsg.includes('API key')
+          ? 'خدمة القراءة البصرية من الصور تتطلب مفتاح Gemini API مفعّلاً في Settings > Secrets.'
+          : rawMsg.trim().startsWith('{')
+          ? 'تعذر قراءة النص من الصورة عبر الخادم.'
+          : rawMsg || 'تعذر قراءة النص من الصورة';
+      res.status(rawMsg.includes('401') ? 401 : 500).json({ error: cleanMsg });
+    }
+  });
+
+  // 2D. Bilingual Parallel Reader & Flashcard Generator («القارئ المزدوج لتعلم اللغات»)
+  app.post('/api/ai/bilingual-translate', async (req, res) => {
+    try {
+      const {
+        text = '',
+        targetLang = 'English',
+        includePhonetics = true,
+      } = (req.body || {}) as {
+        text?: string;
+        targetLang?: string;
+        includePhonetics?: boolean;
+      };
+
+      const cleanText = String(text || '').trim().slice(0, 2600);
+      if (!cleanText) {
+        res.status(400).json({ error: 'يرجى إدخال نص للقراءة المزدوجة' });
         return;
       }
 
-      let cleanSvg = extractedSvg.replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)/g, '&amp;');
-      if (!/xmlns=/i.test(cleanSvg)) {
-        cleanSvg = cleanSvg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+      const ai = getGeminiClient();
+      if (ai) {
+        try {
+          const interaction = await Promise.race([
+            ai.interactions.create({
+              model: 'gemini-3.5-flash-lite',
+              store: false,
+              input: `Split this Arabic literary text into 3-6 natural short sentences and translate each sentence into ${targetLang}.${
+                includePhonetics ? ' Include a brief Arabic phonetic pronunciation guide for the translated sentence.' : ''
+              } Also extract 4 useful vocabulary flashcards from the translation.\n\nText:\n${cleanText}`,
+              response_format: {
+                type: 'text',
+                mime_type: 'application/json',
+                schema: {
+                  type: 'object',
+                  properties: {
+                    pairs: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          arabic: { type: 'string' },
+                          translated: { type: 'string' },
+                          phonetic: { type: 'string' },
+                        },
+                        required: ['arabic', 'translated', 'phonetic'],
+                      },
+                    },
+                    flashcards: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        properties: {
+                          term: { type: 'string' },
+                          meaningAr: { type: 'string' },
+                          example: { type: 'string' },
+                        },
+                        required: ['term', 'meaningAr', 'example'],
+                      },
+                    },
+                  },
+                  required: ['pairs', 'flashcards'],
+                },
+              },
+            }),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Translate timeout')), 18000)
+            ),
+          ]);
+
+          const raw = interaction.output_text?.trim();
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed?.pairs) && parsed.pairs.length > 0) {
+              res.json(parsed);
+              return;
+            }
+          }
+        } catch {
+          // Proceed cleanly to live MyMemory bilingual translation fallback below
+        }
       }
 
-      res.json({ svg: cleanSvg });
+      const langNorm = targetLang.toLowerCase();
+      const targetCode =
+        langNorm.includes('fr') || langNorm.includes('فرنس')
+          ? 'fr'
+          : langNorm.includes('es') || langNorm.includes('إسبان')
+          ? 'es'
+          : 'en';
+      const srcCode = /[\u0600-\u06FF]/.test(cleanText) ? 'ar' : 'en';
+      const effectiveTarget = srcCode === targetCode ? 'en' : targetCode;
+
+      const sentences = cleanText
+        .split(/(?<=[.!؟?\n])\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 2)
+        .slice(0, 6);
+      const chunks = sentences.length > 0 ? sentences : [cleanText];
+
+      const BILINGUAL_DICT: Record<string, { en: string; fr: string; es: string }> = {
+        'في': { en: 'in', fr: 'dans', es: 'en' },
+        'من': { en: 'from', fr: 'de', es: 'de' },
+        'إلى': { en: 'to', fr: 'vers', es: 'hacia' },
+        'على': { en: 'on', fr: 'sur', es: 'sobre' },
+        'عن': { en: 'about', fr: 'sur', es: 'acerca de' },
+        'مع': { en: 'with', fr: 'avec', es: 'con' },
+        'بين': { en: 'between', fr: 'entre', es: 'entre' },
+        'تحت': { en: 'under', fr: 'sous', es: 'bajo' },
+        'فوق': { en: 'above', fr: 'au-dessus', es: 'encima' },
+        'هذا': { en: 'this', fr: 'ce', es: 'este' },
+        'هذه': { en: 'this', fr: 'cette', es: 'esta' },
+        'الذي': { en: 'which', fr: 'qui', es: 'que' },
+        'التي': { en: 'which', fr: 'qui', es: 'que' },
+        'هو': { en: 'it is', fr: 'il est', es: 'es' },
+        'هي': { en: 'she is', fr: 'elle est', es: 'es' },
+        'لا': { en: 'not', fr: 'ne pas', es: 'no' },
+        'كل': { en: 'every', fr: 'chaque', es: 'cada' },
+        'قلب': { en: 'heart', fr: 'cœur', es: 'corazón' },
+        'عاصفة': { en: 'storm', fr: 'tempête', es: 'tormenta' },
+        'العاصفة': { en: 'the storm', fr: 'la tempête', es: 'la tormenta' },
+        'أمل': { en: 'hope', fr: 'espoir', es: 'esperanza' },
+        'الأمل': { en: 'hope', fr: "l'espoir", es: 'la esperanza' },
+        'يولد': { en: 'is born', fr: 'naît', es: 'nace' },
+        'كتاب': { en: 'book', fr: 'livre', es: 'libro' },
+        'الكتاب': { en: 'the book', fr: 'le livre', es: 'el libro' },
+        'رواية': { en: 'novel', fr: 'roman', es: 'novela' },
+        'الرواية': { en: 'the novel', fr: 'le roman', es: 'la novela' },
+        'قصة': { en: 'story', fr: 'histoire', es: 'historia' },
+        'القصة': { en: 'the story', fr: "l'histoire", es: 'la historia' },
+        'كلمة': { en: 'word', fr: 'mot', es: 'palabra' },
+        'كلمات': { en: 'words', fr: 'mots', es: 'palabras' },
+        'حياة': { en: 'life', fr: 'vie', es: 'vida' },
+        'الحياة': { en: 'life', fr: 'la vie', es: 'la vida' },
+        'نور': { en: 'light', fr: 'lumière', es: 'luz' },
+        'النور': { en: 'the light', fr: 'la lumière', es: 'la luz' },
+        'ظلام': { en: 'darkness', fr: 'obscurité', es: 'oscuridad' },
+        'الظلام': { en: 'darkness', fr: "l'obscurité", es: 'la oscuridad' },
+        'ليل': { en: 'night', fr: 'nuit', es: 'noche' },
+        'الليل': { en: 'the night', fr: 'la nuit', es: 'la noche' },
+        'فجر': { en: 'dawn', fr: 'aube', es: 'amanecer' },
+        'الفجر': { en: 'dawn', fr: "l'aube", es: 'el amanecer' },
+        'شمس': { en: 'sun', fr: 'soleil', es: 'sol' },
+        'الشمس': { en: 'the sun', fr: 'le soleil', es: 'el sol' },
+        'قمر': { en: 'moon', fr: 'lune', es: 'luna' },
+        'القمر': { en: 'the moon', fr: 'la lune', es: 'la luna' },
+        'نجم': { en: 'star', fr: 'étoile', es: 'estrella' },
+        'النجوم': { en: 'the stars', fr: 'les étoiles', es: 'las estrellas' },
+        'سماء': { en: 'sky', fr: 'ciel', es: 'cielo' },
+        'السماء': { en: 'the sky', fr: 'le ciel', es: 'el cielo' },
+        'بحر': { en: 'sea', fr: 'mer', es: 'mar' },
+        'البحر': { en: 'the sea', fr: 'la mer', es: 'el mar' },
+        'طريق': { en: 'path', fr: 'chemin', es: 'camino' },
+        'الطريق': { en: 'the path', fr: 'le chemin', es: 'el camino' },
+        'حلم': { en: 'dream', fr: 'rêve', es: 'sueño' },
+        'الحلم': { en: 'the dream', fr: 'le rêve', es: 'el sueño' },
+        'زمن': { en: 'time', fr: 'temps', es: 'tiempo' },
+        'الزمن': { en: 'time', fr: 'le temps', es: 'el tiempo' },
+        'مدينة': { en: 'city', fr: 'ville', es: 'ciudad' },
+        'المدينة': { en: 'the city', fr: 'la ville', es: 'la ciudad' },
+        'علم': { en: 'knowledge', fr: 'savoir', es: 'conocimiento' },
+        'العلم': { en: 'knowledge', fr: 'la science', es: 'el conocimiento' },
+        'عقل': { en: 'mind', fr: 'esprit', es: 'mente' },
+        'العقل': { en: 'the mind', fr: "l'esprit", es: 'la mente' },
+        'حب': { en: 'love', fr: 'amour', es: 'amor' },
+        'الحب': { en: 'love', fr: "l'amour", es: 'el amor' },
+        'سلام': { en: 'peace', fr: 'paix', es: 'paz' },
+        'السلام': { en: 'peace', fr: 'la paix', es: 'la paz' },
+        'حرية': { en: 'freedom', fr: 'liberté', es: 'libertad' },
+        'الحرية': { en: 'freedom', fr: 'la liberté', es: 'la libertad' },
+        'قوة': { en: 'strength', fr: 'force', es: 'fuerza' },
+        'صمت': { en: 'silence', fr: 'silence', es: 'silencio' },
+        'الصمت': { en: 'silence', fr: 'le silence', es: 'el silencio' },
+        'صوت': { en: 'voice', fr: 'voix', es: 'voz' },
+        'رحلة': { en: 'journey', fr: 'voyage', es: 'viaje' },
+        'الرحلة': { en: 'the journey', fr: 'le voyage', es: 'el viaje' },
+        'صفحة': { en: 'page', fr: 'page', es: 'página' },
+        'عالم': { en: 'world', fr: 'monde', es: 'mundo' },
+        'العالم': { en: 'the world', fr: 'le monde', es: 'el mundo' },
+        'مكتبة': { en: 'library', fr: 'bibliothèque', es: 'biblioteca' },
+        'المكتبة': { en: 'the library', fr: 'la bibliothèque', es: 'la biblioteca' },
+        'قراءة': { en: 'reading', fr: 'lecture', es: 'lectura' },
+        'القراءة': { en: 'reading', fr: 'la lecture', es: 'la lectura' },
+        'يكتب': { en: 'writes', fr: 'écrit', es: 'escribe' },
+        'يقرأ': { en: 'reads', fr: 'lit', es: 'lee' },
+        'يعيش': { en: 'lives', fr: 'vit', es: 'vive' },
+        'يمشي': { en: 'walks', fr: 'marche', es: 'camina' },
+        'يبدأ': { en: 'begins', fr: 'commence', es: 'comienza' },
+        'يشرق': { en: 'shines', fr: 'brille', es: 'brilla' },
+        'جميل': { en: 'beautiful', fr: 'beau', es: 'hermoso' },
+        'جميلة': { en: 'beautiful', fr: 'belle', es: 'hermosa' },
+        'عظيم': { en: 'great', fr: 'grand', es: 'gran' },
+        'جديد': { en: 'new', fr: 'nouveau', es: 'nuevo' },
+        'جديدة': { en: 'new', fr: 'nouvelle', es: 'nueva' },
+        'بعيد': { en: 'distant', fr: 'lointain', es: 'lejano' },
+        'البعيدة': { en: 'distant', fr: 'lointains', es: 'lejanos' },
+        'دائما': { en: 'always', fr: 'toujours', es: 'siempre' },
+        'يوم': { en: 'day', fr: 'jour', es: 'día' },
+        'اليوم': { en: 'today', fr: "aujourd'hui", es: 'hoy' },
+        'غد': { en: 'tomorrow', fr: 'demain', es: 'mañana' },
+        'أمس': { en: 'yesterday', fr: 'hier', es: 'ayer' },
+        'عاصم': { en: 'Assem', fr: 'Assem', es: 'Assem' },
+      };
+
+      const transliterateArabic = (word: string): string => {
+        const map: Record<string, string> = {
+          ا: 'a', أ: 'a', إ: 'i', آ: 'aa', ب: 'b', ت: 't', ث: 'th', ج: 'j', ح: 'h', خ: 'kh',
+          د: 'd', ذ: 'dh', ر: 'r', ز: 'z', س: 's', ش: 'sh', ص: 's', ض: 'd', ط: 't', ظ: 'z',
+          ع: 'a', غ: 'gh', ف: 'f', ق: 'q', ك: 'k', ل: 'l', م: 'm', ن: 'n', ه: 'h', ة: 'a',
+          و: 'w', ي: 'y', ى: 'a', ئ: 'y', ؤ: 'w', ء: '',
+        };
+        return word
+          .replace(/[\u064B-\u065F\u0670]/g, '')
+          .split('')
+          .map((ch) => map[ch] ?? ch)
+          .join('');
+      };
+
+      const translateWithLexicon = (sentence: string, tgt: 'en' | 'fr' | 'es'): { text: string; vocab: Array<{ term: string; meaningAr: string }> } => {
+        const vocab: Array<{ term: string; meaningAr: string }> = [];
+        const tokens = sentence.split(/(\s+|[.,!؟?;:«»"()])/);
+        const mapped = tokens.map((tok) => {
+          if (!tok || /^\s+$/.test(tok) || /^[.,!؟?;:«»"()]+$/.test(tok)) {
+            return tok === '؟' ? '?' : tok;
+          }
+          const clean = tok.replace(/[\u064B-\u065F\u0670]/g, '');
+          const noPrefix = clean.startsWith('و') && clean.length > 3 ? clean.slice(1) : clean;
+          const hit = BILINGUAL_DICT[clean] || BILINGUAL_DICT[noPrefix];
+          if (hit) {
+            const wordTr = hit[tgt];
+            if (clean.length >= 3 && !['في', 'من', 'إلى', 'على', 'عن', 'مع'].includes(clean)) {
+              vocab.push({ term: wordTr, meaningAr: clean });
+            }
+            return clean.startsWith('و') && !BILINGUAL_DICT[clean] && BILINGUAL_DICT[noPrefix]
+              ? `${tgt === 'fr' ? 'et ' : tgt === 'es' ? 'y ' : 'and '}${wordTr}`
+              : wordTr;
+          }
+          if (/[\u0600-\u06FF]/.test(clean)) {
+            const tr = transliterateArabic(clean);
+            if (clean.length >= 3) vocab.push({ term: tr, meaningAr: clean });
+            return tr;
+          }
+          return tok;
+        });
+        const joined = mapped.join('').replace(/\s+/g, ' ').trim();
+        const capitalized = joined ? joined.charAt(0).toUpperCase() + joined.slice(1) : sentence;
+        return { text: capitalized, vocab };
+      };
+
+      const langKey: 'en' | 'fr' | 'es' =
+        effectiveTarget === 'fr' ? 'fr' : effectiveTarget === 'es' ? 'es' : 'en';
+
+      const collectedVocab: Array<{ term: string; meaningAr: string; example: string }> = [];
+      const pairs = await Promise.all(
+        chunks.map(async (sentence) => {
+          let translated = '';
+          try {
+            const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+              sentence.slice(0, 460)
+            )}&langpair=${encodeURIComponent(`${srcCode}|${effectiveTarget}`)}`;
+            const trResp = await fetch(url, {
+              headers: { 'User-Agent': BROWSER_USER_AGENT },
+              signal: AbortSignal.timeout(4500),
+            });
+            if (trResp.ok) {
+              const td = (await trResp.json()) as {
+                responseData?: { translatedText?: string };
+              };
+              const candidate = td.responseData?.translatedText?.trim();
+              if (candidate && !candidate.toUpperCase().includes('MYMEMORY WARNING')) {
+                translated = candidate;
+              }
+            }
+          } catch {
+            // Fall through to lexicon translator
+          }
+          if (!translated || translated === sentence) {
+            const lex = translateWithLexicon(sentence, langKey);
+            translated = lex.text;
+            for (const v of lex.vocab) {
+              collectedVocab.push({ ...v, example: translated });
+            }
+          }
+          return {
+            arabic: sentence,
+            translated,
+            phonetic: includePhonetics
+              ? `النطق: ${transliterateArabic(sentence)}`
+              : '',
+          };
+        })
+      );
+
+      const flashcards =
+        collectedVocab.length > 0
+          ? collectedVocab.slice(0, 4)
+          : pairs.slice(0, 4).map((p) => {
+              const firstWord = p.translated.split(/\s+/).find((w) => w.length >= 3) || p.translated;
+              return {
+                term: firstWord.replace(/[.,!?;:"'()]/g, ''),
+                meaningAr: p.arabic.split(/\s+/).slice(0, 3).join(' '),
+                example: p.translated,
+              };
+            });
+
+      res.json({ pairs, flashcards });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذر توليد الصورة بالذكاء';
-      res.status(500).json({ error: msg });
+      const msg = err instanceof Error ? err.message : 'تعذر ترجمة النص';
+      res.status(500).json({ error: msg.trim().startsWith('{') ? 'تعذر ترجمة النص' : msg });
     }
   });
 
@@ -1549,7 +2138,28 @@ export function createAssemApp(): Express {
     }
   });
 
-  // 6. Real Verified PDF Stream & Range (206) Download Proxy
+  // 6. Real Verified PDF Stream & Range (206) Download Proxy (with Redirect Caching)
+  const PDF_FINAL_URL_CACHE = new Map<string, { url: string; ts: number }>();
+  const PDF_FINAL_URL_TTL_MS = 30 * 60 * 1000;
+
+  const getCachedFinalPdfUrl = (key: string): string | null => {
+    const hit = PDF_FINAL_URL_CACHE.get(key);
+    if (!hit) return null;
+    if (Date.now() - hit.ts > PDF_FINAL_URL_TTL_MS) {
+      PDF_FINAL_URL_CACHE.delete(key);
+      return null;
+    }
+    return hit.url;
+  };
+
+  const setCachedFinalPdfUrl = (key: string, finalUrl: string) => {
+    if (PDF_FINAL_URL_CACHE.size > 500) {
+      const oldestKey = PDF_FINAL_URL_CACHE.keys().next().value;
+      if (oldestKey) PDF_FINAL_URL_CACHE.delete(oldestKey);
+    }
+    PDF_FINAL_URL_CACHE.set(key, { url: finalUrl, ts: Date.now() });
+  };
+
   app.get('/api/libraries/pdf', async (req, res) => {
     const rawUrl = String(req.query.url || '').trim();
     const rawTitle = String(req.query.title || 'book').trim();
@@ -1588,15 +2198,16 @@ export function createAssemApp(): Express {
     }
 
     try {
-      let targetUrl = rawUrl;
-      if (host === 'archive.org' && parsed.pathname.startsWith('/details/')) {
+      const cachedFinal = getCachedFinalPdfUrl(rawUrl);
+      let resolvedBaseUrl = rawUrl;
+      if (!cachedFinal && host === 'archive.org' && parsed.pathname.startsWith('/details/')) {
         const ident = parsed.pathname.replace(/^\/details\//, '').split('/')[0];
         const resolved = await resolveArchiveIdentifierPdfUrl(ident);
         if (!resolved) {
           res.status(404).json({ error: 'لا يتوفر ملف PDF مباشر لهذا الكتاب حالياً' });
           return;
         }
-        targetUrl = resolved;
+        resolvedBaseUrl = resolved;
       }
 
       const referer = host.includes('foulabook')
@@ -1615,15 +2226,47 @@ export function createAssemApp(): Express {
         upstreamHeaders.Range = rangeHeader;
       }
 
-      const upstream = await fetch(targetUrl, {
-        headers: upstreamHeaders,
-        redirect: 'follow',
-        signal: AbortSignal.timeout(120000),
-      });
+      const fetchWithConnectTimeout = async (urlToFetch: string) => {
+        const controller = new AbortController();
+        const connectTimer = setTimeout(() => controller.abort(), 20000);
+        try {
+          const resp = await fetch(urlToFetch, {
+            headers: upstreamHeaders,
+            redirect: 'follow',
+            signal: controller.signal,
+          });
+          clearTimeout(connectTimer);
+          return { resp, controller };
+        } catch (err) {
+          clearTimeout(connectTimer);
+          throw err;
+        }
+      };
+
+      let targetUrl = cachedFinal || resolvedBaseUrl;
+      let { resp: upstream, controller: upstreamController } =
+        await fetchWithConnectTimeout(targetUrl);
+
+      if ((!upstream.ok && upstream.status !== 206) && cachedFinal) {
+        // Cached CDN mirror expired or rotated — invalidate and retry base URL once
+        PDF_FINAL_URL_CACHE.delete(rawUrl);
+        if (host === 'archive.org' && parsed.pathname.startsWith('/details/')) {
+          const ident = parsed.pathname.replace(/^\/details\//, '').split('/')[0];
+          const refreshed = await resolveArchiveIdentifierPdfUrl(ident);
+          if (refreshed) resolvedBaseUrl = refreshed;
+        }
+        targetUrl = resolvedBaseUrl;
+        ({ resp: upstream, controller: upstreamController } =
+          await fetchWithConnectTimeout(targetUrl));
+      }
 
       if ((!upstream.ok && upstream.status !== 206) || !upstream.body) {
         res.status(upstream.status || 502).json({ error: 'تعذر جلب ملف PDF من المكتبة المصدر' });
         return;
+      }
+
+      if (upstream.url && upstream.url.startsWith('http') && !isBlockedPrivateUrl(upstream.url)) {
+        setCachedFinalPdfUrl(rawUrl, upstream.url);
       }
 
       const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
@@ -1667,25 +2310,49 @@ export function createAssemApp(): Express {
         `${isDownload ? 'attachment' : 'inline'}; filename="book.pdf"; filename*=UTF-8''${encodedFilename}`
       );
       res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.write(firstChunk);
 
+      let clientClosed = false;
       req.on('close', () => {
+        clientClosed = true;
+        upstreamController.abort();
         void reader.cancel().catch(() => {});
       });
 
-      while (true) {
+      const writeChunk = async (buf: Buffer) => {
+        if (clientClosed || res.destroyed) return false;
+        const ok = res.write(buf);
+        if (!ok && !clientClosed && !res.destroyed) {
+          await new Promise<void>((resolve) => {
+            const onDone = () => {
+              res.off('drain', onDone);
+              res.off('close', onDone);
+              resolve();
+            };
+            res.once('drain', onDone);
+            res.once('close', onDone);
+          });
+        }
+        return !clientClosed && !res.destroyed;
+      };
+
+      if (!(await writeChunk(firstChunk))) return;
+
+      while (!clientClosed) {
         const { done, value } = await reader.read();
         if (done) break;
         if (value) {
-          res.write(Buffer.from(value));
+          const cont = await writeChunk(Buffer.from(value));
+          if (!cont) break;
         }
       }
-      res.end();
+      if (!clientClosed && !res.writableEnded) {
+        res.end();
+      }
     } catch (err) {
       if (!res.headersSent) {
         const msg = err instanceof Error ? err.message : 'تعذر تحميل ملف PDF';
         res.status(502).json({ error: msg });
-      } else {
+      } else if (!res.writableEnded) {
         res.end();
       }
     }

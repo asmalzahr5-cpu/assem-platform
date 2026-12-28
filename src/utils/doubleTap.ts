@@ -1,32 +1,76 @@
 import type React from 'react';
 
+interface TapRecord {
+  time: number;
+  x: number;
+  y: number;
+}
+
+// Persistent per-DOM-element tap history across React re-renders
+const tapRecords = new WeakMap<EventTarget, TapRecord>();
+let lastExpandedTimestamp = 0;
+
 /**
  * Universal Double-Click & Double-Tap Handler
- * Ensures that double-clicking on desktop or double-tapping on mobile/touch screens
- * anywhere on a menu or panel immediately triggers expansion to fill the screen.
+ * Uses a module-level WeakMap keyed by `currentTarget` so React re-renders
+ * never reset tap timing, removes the 300ms mobile touch delay via
+ * `touchAction: 'manipulation'`, and deduplicates touch + synthetic mouse events.
  */
 export function createDoubleActionProps(onExpand?: () => void) {
-  let lastTapTime = 0;
+  const fireExpand = () => {
+    if (!onExpand) return;
+    const now = performance.now();
+    // Prevent double firing when touchEnd + synthetic dblclick both trigger
+    if (now - lastExpandedTimestamp < 320) return;
+    lastExpandedTimestamp = now;
+    onExpand();
+  };
 
   return {
+    style: { touchAction: 'manipulation' } as React.CSSProperties,
     onDoubleClick: (e: React.MouseEvent) => {
-      // If clicking directly on an inner interactive button/input, don't hijack unless double-clicked
-      e.stopPropagation();
-      onExpand?.();
-    },
-    onTouchEnd: (e: React.TouchEvent) => {
       const target = e.target as HTMLElement | null;
-      // Skip if user was interacting with an input or form button
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
         return;
       }
-      const now = Date.now();
-      if (now - lastTapTime < 340) {
+      e.stopPropagation();
+      fireExpand();
+    },
+    onTouchStart: (e: React.TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      const host = e.currentTarget;
+      const touch = e.touches[0];
+      const now = performance.now();
+      const prev = tapRecords.get(host);
+
+      if (
+        prev &&
+        now - prev.time <= 380 &&
+        Math.hypot(touch.clientX - prev.x, touch.clientY - prev.y) <= 48
+      ) {
+        tapRecords.delete(host);
         e.stopPropagation();
-        onExpand?.();
-        lastTapTime = 0;
+        fireExpand();
       } else {
-        lastTapTime = now;
+        tapRecords.set(host, {
+          time: now,
+          x: touch.clientX,
+          y: touch.clientY,
+        });
       }
     },
   };

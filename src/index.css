@@ -36,7 +36,10 @@
   transform: rotateY(10deg) rotateX(1deg) translateZ(6px);
   transform-origin: center center;
   transform-style: flat;
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.45s ease;
+  touch-action: manipulation;
+  backface-visibility: hidden;
+  will-change: transform;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease;
   box-shadow:
     -3px 4px 0 rgba(14, 116, 144, 0.96),
     -6px 8px 0 rgba(10, 46, 98, 0.95),
@@ -48,18 +51,29 @@
 }
 
 .sidebar-3d-tilt:hover {
-  transform: rotateY(5deg) rotateX(0.4deg) translateZ(10px);
+  transform: rotateY(4deg) rotateX(0.3deg) translateZ(11px);
+}
+
+.sidebar-3d-tilt:active {
+  transform: rotateY(3deg) scale(0.988) translateZ(4px);
 }
 
 /* Thick 3D Extruded Depth Cards */
 .card-3d-depth {
-  transform: rotateX(1.4deg) translateZ(4px);
+  transform: rotateX(1.2deg) translateZ(4px);
   transform-style: flat;
-  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  touch-action: manipulation;
+  backface-visibility: hidden;
+  will-change: transform;
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .card-3d-depth:hover {
-  transform: rotateX(0deg) translateZ(10px);
+  transform: rotateX(0deg) translateZ(11px);
+}
+
+.card-3d-depth:active {
+  transform: rotateX(0deg) scale(0.988) translateZ(2px);
 }
 
 /* Thick Chamfered Neon Glass Panel with Physical 3D Slab Edge & Rim Lighting */
@@ -163,12 +177,13 @@
 .book-3d-hero {
   transform: perspective(820px) rotateY(19deg) rotateX(3deg) translateZ(16px);
   transform-style: preserve-3d;
+  will-change: transform;
   box-shadow:
     -5px 4px 0 rgba(251, 191, 36, 0.38),
     -10px 8px 0 rgba(124, 45, 18, 0.96),
     -18px 24px 40px rgba(0, 0, 0, 0.9),
     0 0 38px rgba(249, 115, 22, 0.68);
-  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .book-3d-hero:hover {

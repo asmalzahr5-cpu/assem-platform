@@ -252,6 +252,7 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
   const recChunksRef = useRef<Blob[]>([]);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const giftTimerRef = useRef<number | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
   const lastBarUpdateRef = useRef<number>(0);
 
   // Pinch & drag zoom/pan refs
@@ -776,6 +777,7 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
     return () => {
       stopAllMedia();
       if (giftTimerRef.current !== null) window.clearTimeout(giftTimerRef.current);
+      if (countdownTimerRef.current !== null) window.clearInterval(countdownTimerRef.current);
     };
   }, [stopAllMedia]);
 
@@ -1247,12 +1249,19 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
 
   const startCountdownAndGoLive = () => {
     if (countdown !== null || startingLive) return;
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
     setCountdown(3);
     let current = 3;
-    const iv = window.setInterval(() => {
+    countdownTimerRef.current = window.setInterval(() => {
       current -= 1;
       if (current <= 0) {
-        window.clearInterval(iv);
+        if (countdownTimerRef.current !== null) {
+          window.clearInterval(countdownTimerRef.current);
+          countdownTimerRef.current = null;
+        }
         setCountdown(null);
         void launchLiveNow();
       } else {

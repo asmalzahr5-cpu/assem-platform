@@ -82,6 +82,26 @@ interface UniversalVideoPlayerProps {
   postAuthorId?: string;
   /** Additional className for the <video> element. */
   className?: string;
+  /** Optional Reels / Cinema external controls */
+  externalMuted?: boolean;
+  externalLoop?: boolean;
+  externalPlaybackRate?: number;
+  externalVolume?: number; // 0..1
+  videoFilterCss?: string;
+  objectFit?: 'contain' | 'cover';
+  hideBuiltInControls?: boolean;
+  autoPlayOnReady?: boolean;
+  onPlaybackEnded?: () => void;
+  onProgressChange?: (current: number, total: number, playing: boolean) => void;
+  onTogglePlayClick?: () => void;
+  externalControlRef?: React.MutableRefObject<{
+    togglePlay: () => void;
+    seekTo: (sec: number) => void;
+    captureSnapshot: () => void;
+    triggerPiP: () => Promise<void>;
+    openTheater: () => void;
+    download: () => Promise<void>;
+  } | null>;
 }
 
 export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
@@ -100,6 +120,17 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
   postPrivacy,
   postAuthorId,
   className = '',
+  externalMuted,
+  externalLoop,
+  externalPlaybackRate,
+  externalVolume,
+  videoFilterCss,
+  objectFit = 'contain',
+  hideBuiltInControls = false,
+  autoPlayOnReady = false,
+  onPlaybackEnded,
+  onProgressChange,
+  externalControlRef,
 }) => {
   const chunkPathKey = (chunkCollectionPath ?? []).join('/');
 
@@ -285,7 +316,7 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
     setDimensions(null);
     setCachedOffline(false);
     triedDataUrlFallbackRef.current = false;
-    shouldAutoPlayAfterLoadRef.current = false;
+    shouldAutoPlayAfterLoadRef.current = autoPlayOnReady;
     appliedInitialResumeRef.current = false;
 
     const savedPos = getVideoResumeTime(cacheKey);
@@ -343,6 +374,19 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cacheKey, srcUrl, chunkCount, chunkPathKey]);
 
+  // Sync external overrides when provided (Reels 2050 studio mode)
+  useEffect(() => {
+    if (externalMuted !== undefined) setMuted(externalMuted);
+  }, [externalMuted]);
+
+  useEffect(() => {
+    if (externalLoop !== undefined) setLoop(externalLoop);
+  }, [externalLoop]);
+
+  useEffect(() => {
+    if (externalPlaybackRate !== undefined) setSpeed(externalPlaybackRate);
+  }, [externalPlaybackRate]);
+
   // Apply playback preferences to active video element
   useEffect(() => {
     const el = theaterOpen ? theaterVideoRef.current : videoRef.current;
@@ -350,14 +394,17 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
     el.playbackRate = speed;
     el.muted = compact ? true : muted;
     el.loop = loop;
-  }, [speed, muted, loop, compact, playbackUrl, theaterOpen]);
+    if (externalVolume !== undefined && Number.isFinite(externalVolume)) {
+      el.volume = Math.max(0, Math.min(1, externalVolume));
+    }
+  }, [speed, muted, loop, compact, playbackUrl, theaterOpen, externalVolume]);
 
   useEffect(() => {
-    if (playbackUrl && shouldAutoPlayAfterLoadRef.current && videoRef.current) {
+    if (playbackUrl && (shouldAutoPlayAfterLoadRef.current || autoPlayOnReady) && videoRef.current) {
       shouldAutoPlayAfterLoadRef.current = false;
       void videoRef.current.play().catch(() => {});
     }
-  }, [playbackUrl]);
+  }, [playbackUrl, autoPlayOnReady]);
 
   // Keyboard shortcuts while Theater fullscreen modal is open
   useEffect(() => {
@@ -525,12 +572,105 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
     }, 60);
   };
 
+  // Expose imperative actions to parent studio (Reels 2050)
+  useEffect(() => {
+    if (!externalControlRef) return;
+    externalControlRef.current = {
+      togglePlay: () => {
+        const el = getActiveEl();
+        if (!el) return;
+        if (el.paused) void el.play().catch(() => {});
+        else el.pause();
+      },
+      seekTo: (sec: number) => {
+        const el = getActiveEl();
+        if (!el) return;
+        el.currentTime = Math.max(0, Math.min(el.duration || sec, sec));
+        setCurrentTime(el.currentTime);
+      },
+      captureSnapshot: () => {
+        const el = getActiveEl();
+        if (!el || !el.videoWidth || !el.videoHeight) return;
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = el.videoWidth;
+          canvas.height = el.videoHeight;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          if (videoFilterCss) ctx.filter = videoFilterCss;
+          ctx.drawImage(el, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/png');
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = `reel_snapshot_${Math.floor(el.currentTime)}s.png`;
+          a.click();
+          setSnapshotNotice(true);
+          window.setTimeout(() => setSnapshotNotice(false), 1800);
+        } catch {
+          // Cross-origin canvas taint
+        }
+      },
+      triggerPiP: async () => {
+        const el = getActiveEl() as (HTMLVideoElement & {
+          requestPictureInPicture?: () => Promise<unknown>;
+        }) | null;
+        if (!el || typeof el.requestPictureInPicture !== 'function') return;
+        try {
+          if (document.pictureInPictureElement) {
+            await document.exitPictureInPicture();
+          } else {
+            await el.requestPictureInPicture();
+          }
+        } catch {
+          // Ignore unsupported PiP errors
+        }
+      },
+      openTheater: () => {
+        const prevTime = videoRef.current?.currentTime || currentTime;
+        videoRef.current?.pause();
+        setTheaterOpen(true);
+        window.setTimeout(() => {
+          if (theaterVideoRef.current) {
+            theaterVideoRef.current.currentTime = prevTime;
+            theaterVideoRef.current.playbackRate = speed;
+            void theaterVideoRef.current.play().catch(() => {});
+          }
+        }, 60);
+      },
+      download: async () => {
+        const outName = fileName || 'assem_reel.mp4';
+        const blob = await loadLocalMediaBlob(cacheKey, fileName);
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = outName;
+          a.click();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+          return;
+        }
+        if (playbackUrl) {
+          const a = document.createElement('a');
+          a.href = playbackUrl;
+          a.download = outName;
+          a.click();
+        }
+      },
+    };
+    return () => {
+      externalControlRef.current = null;
+    };
+  });
+
   if (playbackUrl && !errorState) {
+    const fitClass = objectFit === 'cover' ? 'object-cover' : 'object-contain';
     return (
       <>
         <div
           dir="rtl"
-          className="relative bg-black overflow-hidden rounded-xl group select-none"
+          className={`relative bg-black overflow-hidden rounded-xl group select-none ${
+            hideBuiltInControls ? 'w-full h-full' : ''
+          }`}
           onClick={(e) => e.stopPropagation()}
         >
           <video
@@ -542,9 +682,16 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
             loop={loop}
             playsInline
             preload="metadata"
-            onClick={compact ? undefined : togglePlay}
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
+            style={videoFilterCss ? { filter: videoFilterCss } : undefined}
+            onClick={compact || hideBuiltInControls ? undefined : togglePlay}
+            onPlay={() => {
+              setIsPlaying(true);
+              onProgressChange?.(videoRef.current?.currentTime || 0, videoRef.current?.duration || 0, true);
+            }}
+            onPause={() => {
+              setIsPlaying(false);
+              onProgressChange?.(videoRef.current?.currentTime || 0, videoRef.current?.duration || 0, false);
+            }}
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
               setDuration(v.duration || 0);
@@ -552,6 +699,10 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
                 setDimensions({ w: v.videoWidth, h: v.videoHeight });
               }
               v.playbackRate = speed;
+              if (externalVolume !== undefined) {
+                v.volume = Math.max(0, Math.min(1, externalVolume));
+              }
+              onProgressChange?.(v.currentTime, v.duration || 0, !v.paused);
               if (!appliedInitialResumeRef.current) {
                 appliedInitialResumeRef.current = true;
               }
@@ -559,17 +710,20 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
             onTimeUpdate={(e) => {
               const v = e.currentTarget;
               setCurrentTime(v.currentTime);
+              onProgressChange?.(v.currentTime, v.duration || 0, !v.paused);
               if (v.duration > 10 && Math.floor(v.currentTime) % 3 === 0) {
                 saveVideoResumeTime(cacheKey, v.currentTime, v.duration);
               }
             }}
             onEnded={() => {
               setIsPlaying(false);
+              onProgressChange?.(duration, duration, false);
               if (duration > 0) saveVideoResumeTime(cacheKey, 0, duration);
+              onPlaybackEnded?.();
             }}
             onError={handleVideoError}
-            className={`w-full bg-black object-contain block cursor-pointer ${
-              compact ? 'max-h-24 pointer-events-none' : 'max-h-[420px]'
+            className={`w-full bg-black ${fitClass} block cursor-pointer ${
+              compact ? 'max-h-24 pointer-events-none' : hideBuiltInControls ? 'h-full' : 'max-h-[420px]'
             } ${className}`}
           />
 
@@ -619,7 +773,7 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
           )}
 
           {/* Big Center Play Button when paused */}
-          {!compact && !isPlaying && (
+          {!compact && !hideBuiltInControls && !isPlaying && (
             <button
               type="button"
               onClick={togglePlay}
@@ -631,7 +785,7 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
           )}
 
           {/* Rich Custom Controls Bar */}
-          {!compact && (
+          {!compact && !hideBuiltInControls && (
             <div className="bg-gradient-to-t from-slate-950 via-slate-950/95 to-slate-900/75 px-2.5 pt-2 pb-2 space-y-1.5 border-t border-white/10">
               {/* Scrub Timeline */}
               <div className="flex items-center gap-2">

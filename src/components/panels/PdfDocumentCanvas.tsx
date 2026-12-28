@@ -66,7 +66,7 @@ const PdfPageCanvasItem: React.FC<PdfPageCanvasItemProps> = ({
           }
         }
       },
-      { rootMargin: '420px 0px', threshold: [0.01, 0.35] }
+      { rootMargin: '600px 0px', threshold: [0.01, 0.35] }
     );
     io.observe(el);
     return () => io.disconnect();
@@ -298,11 +298,12 @@ export const PdfDocumentCanvas: React.FC<PdfDocumentCanvasProps> = ({
           });
         } else if (proxyEndpoint) {
           setLoadedBlob(null);
-          // Progressive HTTP Range + Stream loading opens Page 1 immediately without waiting for the entire file
+          // Progressive HTTP Range + Stream loading with 512KB chunks cuts round-trips 4x
+          // while still opening Page 1 immediately without waiting for the entire file.
           loadingTask = pdfjsLib.getDocument({
             ...commonPdfOptions,
             url: proxyEndpoint,
-            rangeChunkSize: 131072,
+            rangeChunkSize: 524288,
             disableAutoFetch: true,
             disableStream: false,
           });
@@ -313,19 +314,28 @@ export const PdfDocumentCanvas: React.FC<PdfDocumentCanvasProps> = ({
         activeTask = loadingTask;
         let doc: pdfjsLib.PDFDocumentProxy;
         try {
-          doc = await loadingTask.promise;
+          if (proxyEndpoint) {
+            doc = await Promise.race([
+              loadingTask.promise,
+              new Promise<never>((_, reject) =>
+                setTimeout(() => reject(new Error('range_load_timeout')), 18000)
+              ),
+            ]);
+          } else {
+            doc = await loadingTask.promise;
+          }
         } catch (rangeErr) {
           if (cancelled || !proxyEndpoint) {
             throw rangeErr;
           }
-          // Fallback: fetch full PDF bytes directly via server proxy when range streaming is rejected
+          // Fallback: fetch full PDF bytes directly via server proxy when range streaming stalls or is rejected
           try {
             void loadingTask.destroy();
           } catch {
             // Ignore cleanup errors
           }
           const resp = await fetch(proxyEndpoint, {
-            signal: AbortSignal.timeout(65000),
+            signal: AbortSignal.timeout(45000),
           });
           if (!resp.ok) {
             throw new Error('تعذر جلب ملف PDF من المصدر حالياً.');
@@ -687,7 +697,7 @@ export const PdfDocumentCanvas: React.FC<PdfDocumentCanvasProps> = ({
                   numPages={numPages}
                   targetWidth={targetPageWidth}
                   paperTheme={paperTheme}
-                  eager={pg <= 3}
+                  eager={pg <= 2}
                   onVisible={(p) => setCurrentPage(p)}
                 />
               ))
