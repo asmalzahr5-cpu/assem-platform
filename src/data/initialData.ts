@@ -295,4 +295,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   uiUltraSmoothLiteMode: false,
   uiCommandPaletteShortcut: 'ctrl+k',
   uiPinnedNavTabs: ['novels', 'social', 'chat', 'mega_hub', 'media'],
+  appStartPanel: 'default',
+  uiIdleDimMinutes: 0,
 };

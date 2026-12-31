@@ -717,4 +717,6 @@ export interface AppSettings {
   uiUltraSmoothLiteMode?: boolean;
   uiCommandPaletteShortcut?: 'ctrl+k' | 'ctrl+p' | 'off';
   uiPinnedNavTabs?: string[];
+  appStartPanel?: 'default' | 'novels' | 'social' | 'chat' | 'oasis' | 'mega_hub' | 'library';
+  uiIdleDimMinutes?: 0 | 2 | 5 | 15;
 }

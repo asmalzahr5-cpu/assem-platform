@@ -98,6 +98,8 @@ import {
   SmoothnessProSettingsCard,
   VideosAndAudioProSettingsCards,
 } from './SettingsSuperSuiteSections';
+import { LargeStorageVaultCard } from './LargeStorageVaultCard';
+import { InterfaceProAutomationCard } from './InterfaceProAutomationCard';
 
 interface SettingsPanelProps {
   settings: AppSettings;
@@ -3276,9 +3278,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-slate-300">
-                  السعة الكلية المتاحة للتخزين المؤقت: {storageStats.quotaMB} MB
+                  السعة الكلية المتاحة للتخزين المؤقت:{' '}
+                  {storageStats.quotaMB !== '—' && Number(storageStats.quotaMB) >= 1024
+                    ? `${(Number(storageStats.quotaMB) / 1024).toFixed(1)} GB (${storageStats.quotaMB} MB)`
+                    : `${storageStats.quotaMB} MB`}
                 </p>
               </div>
+
+              <LargeStorageVaultCard onToast={onToast} />
 
               <ToggleRow
                 title="التشغيل التلقائي لمقاطع الفيديو في المنشورات والمعرض"
@@ -4255,6 +4262,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 onSelectLayout={(next) =>
                   onUpdateSettings({ interfaceLayout: next })
                 }
+                onToast={onToast}
+              />
+
+              <InterfaceProAutomationCard
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
                 onToast={onToast}
               />
 

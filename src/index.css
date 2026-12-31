@@ -775,3 +775,17 @@ html[data-ui-spring="0"] *::before,
 html[data-ui-spring="0"] *::after {
   transition-timing-function: ease-out !important;
 }
+
+/* Auto Day/Night Theme Scheduler moods */
+html[data-auto-mood="evening"] body {
+  filter: sepia(0.08) brightness(0.95);
+}
+
+html[data-auto-mood="bedtime"] body {
+  filter: sepia(0.18) brightness(0.84);
+}
+
+/* Icon-only bottom dock navigation option */
+html[data-nav-icon-only="1"] nav span.nav-label-text {
+  display: none !important;
+}

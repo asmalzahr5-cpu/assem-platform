@@ -145,6 +145,10 @@ import { CreativeStudioPanel } from './components/panels/CreativeStudioPanel';
 import { DelightStudioPanel } from './components/panels/DelightStudioPanel';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { GlobalMiniAudioPlayer } from './components/GlobalMiniAudioPlayer';
+import {
+  loadInterfaceAutomation,
+  resolveScheduledMood,
+} from './utils/experienceProStore';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { MegaHubPanel, type MegaHubTabId } from './components/panels/MegaHubPanel';
 import { UniverseHubModal } from './components/panels/UniverseHubModal';
@@ -397,6 +401,29 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [settings.uiCommandPaletteShortcut]);
 
+  const [isIdleDimmed, setIsIdleDimmed] = useState(false);
+
+  useEffect(() => {
+    const idleMin = settings.uiIdleDimMinutes ?? 0;
+    if (!idleMin || idleMin <= 0) {
+      setIsIdleDimmed(false);
+      return;
+    }
+    let timerId: number | null = null;
+    const arm = () => {
+      setIsIdleDimmed(false);
+      if (timerId !== null) window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => setIsIdleDimmed(true), idleMin * 60 * 1000);
+    };
+    arm();
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'scroll', 'touchstart'];
+    events.forEach((ev) => window.addEventListener(ev, arm, { passive: true }));
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, arm));
+    };
+  }, [settings.uiIdleDimMinutes]);
+
   useEffect(() => {
     const root = document.documentElement;
     const pct = settings.uiScalePercent ?? 100;
@@ -410,6 +437,13 @@ export default function App() {
     root.classList.toggle('high-contrast-mode', settings.highContrastMode === true);
     root.dataset.uiLite = settings.uiUltraSmoothLiteMode ? '1' : '0';
     root.dataset.uiSpring = settings.uiSpringPhysicsEnabled === false ? '0' : '1';
+    const autoCfg = loadInterfaceAutomation().autoSchedule;
+    if (autoCfg.enabled) {
+      const mood = resolveScheduledMood(autoCfg);
+      root.dataset.autoMood = mood;
+    } else {
+      delete root.dataset.autoMood;
+    }
     root.classList.remove('palette-emerald', 'palette-phoenix', 'palette-amethyst');
     if (settings.accentPalette === 'emerald-jade') root.classList.add('palette-emerald');
     if (settings.accentPalette === 'crimson-phoenix') root.classList.add('palette-phoenix');
@@ -421,6 +455,8 @@ export default function App() {
     settings.calmMotionMode,
     settings.highContrastMode,
     settings.accentPalette,
+    settings.uiUltraSmoothLiteMode,
+    settings.uiSpringPhysicsEnabled,
   ]);
 
   useEffect(() => {
@@ -2455,6 +2491,21 @@ export default function App() {
     },
     [settings.uiSoundsEnabled, settings.alertVolume]
   );
+
+  const appliedStartPanelRef = useRef(false);
+  useEffect(() => {
+    if (appliedStartPanelRef.current || !authUser || isAppLocked) return;
+    const startTarget = settings.appStartPanel;
+    if (!startTarget || startTarget === 'default') {
+      appliedStartPanelRef.current = true;
+      return;
+    }
+    appliedStartPanelRef.current = true;
+    if (startTarget === 'mega_hub') {
+      setMegaHubInitialTab('reels');
+    }
+    openFlyingPanel(startTarget);
+  }, [authUser, isAppLocked, openFlyingPanel, settings.appStartPanel]);
 
   // Unified Phone Hardware / Browser Back Button Handler Across All Panels & Chats
   const hasBackableLayer = Boolean(
@@ -5618,6 +5669,19 @@ export default function App() {
         pitchPreserve={settings.audioPitchPreserve !== false}
         onToast={showToast}
       />
+
+      {/* Idle Screen Dimmer Overlay */}
+      {isIdleDimmed && (
+        <div
+          onClick={() => setIsIdleDimmed(false)}
+          className="fixed inset-0 z-[200] bg-slate-950/75 backdrop-blur-sm flex items-center justify-center cursor-pointer transition-opacity"
+        >
+          <div className="text-center space-y-1.5 px-6">
+            <p className="text-sm font-black text-amber-200">وضع التعتيم الهادئ لحفظ البطارية</p>
+            <p className="text-xs text-slate-300">المس الشاشة أو اضغط أي مفتاح للمتابعة فوراً</p>
+          </div>
+        </div>
+      )}
 
       {/* Interactive First-Time User Onboarding Tutorial (Skippable & Replayable) */}
       <OnboardingTourModal

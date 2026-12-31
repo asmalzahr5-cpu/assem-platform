@@ -81,6 +81,17 @@ import {
   type Reels2050Settings,
   type ReelsPlaybackSpeed,
 } from '../../utils/reels2050Store';
+import {
+  loadNotInterestedReels,
+  loadReelFolderMap,
+  loadReelsExtraPrefs,
+  saveNotInterestedReels,
+  saveReelFolderMap,
+  saveReelsExtraPrefs,
+  type ReelFolderId,
+  type ReelsExtraPrefs,
+} from '../../utils/experienceProStore';
+import { ReelsProExtrasBar } from './ReelsProExtrasBar';
 
 type ReelsFeedLens = 'for_you' | 'following' | 'trending' | 'literary' | 'saved';
 type ReelsSubWorkspace = 'watch' | 'create' | 'settings';
@@ -241,6 +252,10 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
   const [lens, setLens] = useState<ReelsFeedLens>('for_you');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [reelFolderMap, setReelFolderMap] = useState<Record<string, ReelFolderId>>(() => loadReelFolderMap());
+  const [activeFolderFilter, setActiveFolderFilter] = useState<'all' | ReelFolderId>('all');
+  const [hiddenReelIds, setHiddenReelIds] = useState<string[]>(() => loadNotInterestedReels());
+  const [extraPrefs, setExtraPrefs] = useState<ReelsExtraPrefs>(() => loadReelsExtraPrefs());
 
   // Playback runtime state for the active reel
   const [muted, setMuted] = useState<boolean>(settings.startMuted);
@@ -282,6 +297,24 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<number>(0);
   const wheelLockRef = useRef<number>(0);
+  const touchStartYRef = useRef<number | null>(null);
+  const holdSpeedTimerRef = useRef<number | null>(null);
+  const prevSpeedRef = useRef<ReelsPlaybackSpeed>(1);
+  const didHold2xRef = useRef(false);
+
+  const [holding2x, setHolding2x] = useState(false);
+  const [flipStage, setFlipStage] = useState(false);
+  const [zoomStage, setZoomStage] = useState(false);
+  const [burstEmojis, setBurstEmojis] = useState<Array<{ id: string; emoji: string; rightPct: number }>>([]);
+
+  const launchEmojiBurst = useCallback((emoji: string) => {
+    const id = `be_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
+    const rightPct = 15 + Math.floor(Math.random() * 68);
+    setBurstEmojis((prev) => [...prev.slice(-14), { id, emoji, rightPct }]);
+    window.setTimeout(() => {
+      setBurstEmojis((prev) => prev.filter((x) => x.id !== id));
+    }, 1150);
+  }, []);
 
   // Collect real video posts from Firestore posts
   const allVideoPosts = useMemo(
@@ -293,6 +326,8 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
   const filteredVideoPosts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = allVideoPosts.filter((p) => {
+      if (hiddenReelIds.includes(p.id)) return false;
+      if (activeFolderFilter !== 'all' && reelFolderMap[p.id] !== activeFolderFilter) return false;
       if (lens === 'following') {
         const isMine = p.authorId === currentUid || p.author === userName;
         const isFollowed = Boolean(p.authorId && followingIds.has(p.authorId));
@@ -352,6 +387,9 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
     favoritePostIds,
     megaState.savedReelIds,
     megaState.likedReelIds,
+    hiddenReelIds,
+    activeFolderFilter,
+    reelFolderMap,
   ]);
 
   const usingShowcase = allVideoPosts.length === 0;
@@ -484,6 +522,10 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
 
   // Double-tap / click handler on the video stage
   const handleStageTap = () => {
+    if (didHold2xRef.current) {
+      didHold2xRef.current = false;
+      return;
+    }
     const now = Date.now();
     if (settings.enableDoubleTapLike && now - lastTapRef.current < 280) {
       lastTapRef.current = 0;
@@ -491,11 +533,51 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
         handleToggleLikeCurrent();
       }
       setDoubleTapHeartVisible(true);
+      launchEmojiBurst('❤️');
       window.setTimeout(() => setDoubleTapHeartVisible(false), 750);
       return;
     }
     lastTapRef.current = now;
     playerControlRef.current?.togglePlay();
+  };
+
+  // Hold-for-2x temporary speed gesture
+  const handleStagePointerDown = () => {
+    didHold2xRef.current = false;
+    if (holdSpeedTimerRef.current !== null) window.clearTimeout(holdSpeedTimerRef.current);
+    holdSpeedTimerRef.current = window.setTimeout(() => {
+      prevSpeedRef.current = speed;
+      didHold2xRef.current = true;
+      setHolding2x(true);
+      setSpeed(2);
+    }, 360);
+  };
+
+  const handleStagePointerUp = () => {
+    if (holdSpeedTimerRef.current !== null) {
+      window.clearTimeout(holdSpeedTimerRef.current);
+      holdSpeedTimerRef.current = null;
+    }
+    if (holding2x) {
+      setHolding2x(false);
+      setSpeed(prevSpeedRef.current);
+    }
+  };
+
+  // Mobile vertical swipe gesture to flip between reels
+  const handleStageTouchStart = (e: React.TouchEvent) => {
+    touchStartYRef.current = e.touches[0]?.clientY ?? null;
+  };
+
+  const handleStageTouchEnd = (e: React.TouchEvent) => {
+    const startY = touchStartYRef.current;
+    touchStartYRef.current = null;
+    if (startY === null || activeItems.length <= 1) return;
+    const endY = e.changedTouches[0]?.clientY ?? startY;
+    const diff = startY - endY;
+    if (Math.abs(diff) > 55) {
+      stepReel(diff > 0 ? 1 : -1);
+    }
   };
 
   // Mouse wheel navigation inside stage
@@ -1003,6 +1085,49 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
             </div>
           </div>
         )}
+
+        {workspace === 'watch' && (
+          <ReelsProExtrasBar
+            activeReelId={currentItem && !('isShowcase' in currentItem) ? currentItem.id : undefined}
+            activeFolderFilter={activeFolderFilter}
+            onChangeFolderFilter={(f) => {
+              setActiveFolderFilter(f);
+              setActiveIndex(0);
+            }}
+            reelFolderMap={reelFolderMap}
+            onAssignReelFolder={(reelId, folder) => {
+              const next = { ...reelFolderMap };
+              if (folder) {
+                next[reelId] = folder;
+                onToast('تم حفظ المقطع داخل المجلد المختار');
+              } else {
+                delete next[reelId];
+                onToast('تمت إزالة المقطع من المجلد');
+              }
+              setReelFolderMap(next);
+              saveReelFolderMap(next);
+            }}
+            hiddenCount={hiddenReelIds.length}
+            onHideActiveReel={(reelId) => {
+              const next = Array.from(new Set([...hiddenReelIds, reelId]));
+              setHiddenReelIds(next);
+              saveNotInterestedReels(next);
+              onToast('تم إخفاء هذا المقطع من خلاصتك (غير مهتم)');
+            }}
+            onResetHiddenReels={() => {
+              setHiddenReelIds([]);
+              saveNotInterestedReels([]);
+              onToast('تمت استعادة جميع المقاطع المخفية');
+            }}
+            extraPrefs={extraPrefs}
+            onUpdateExtraPrefs={(patch) => {
+              const next = { ...extraPrefs, ...patch };
+              setExtraPrefs(next);
+              saveReelsExtraPrefs(next);
+            }}
+            onToast={onToast}
+          />
+        )}
       </div>
 
       {/* =================================================================== */}
@@ -1025,6 +1150,7 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
                   onClick={() => {
                     setLens('for_you');
                     setSearchQuery('');
+                    setActiveFolderFilter('all');
                   }}
                   className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer"
                 >
@@ -1191,6 +1317,32 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
 
                       <button
                         type="button"
+                        onClick={() => setFlipStage((v) => !v)}
+                        title="عكس الصورة أفقياً"
+                        className={`p-1.5 rounded-lg cursor-pointer ${
+                          flipStage
+                            ? 'bg-cyan-500 text-slate-950'
+                            : 'bg-white/10 hover:bg-white/20 text-slate-200'
+                        }`}
+                      >
+                        <FlipHorizontal className="w-3.5 h-3.5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setZoomStage((v) => !v)}
+                        title="تكبير سينمائي 1.2×"
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                          zoomStage
+                            ? 'bg-fuchsia-500 text-white'
+                            : 'bg-white/10 hover:bg-white/20 text-slate-100'
+                        }`}
+                      >
+                        1.2×
+                      </button>
+
+                      <button
+                        type="button"
                         onClick={() => updateSetting('cleanCinemaHud', true)}
                         title="إخفاء الواجهة الجانبية (H)"
                         className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 cursor-pointer"
@@ -1205,9 +1357,15 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
                 <div
                   ref={stageContainerRef}
                   onWheel={handleStageWheel}
+                  onTouchStart={handleStageTouchStart}
+                  onTouchEnd={handleStageTouchEnd}
+                  onPointerDown={handleStagePointerDown}
+                  onPointerUp={handleStagePointerUp}
+                  onPointerLeave={handleStagePointerUp}
+                  onPointerCancel={handleStagePointerUp}
                   className="relative w-full max-w-[410px] flex items-center justify-center"
                 >
-                  {settings.spatialAmbientGlow && (
+                  {settings.spatialAmbientGlow && !extraPrefs.dataSaverMode && (
                     <div
                       aria-hidden="true"
                       className={`pointer-events-none absolute -inset-3 rounded-[2rem] bg-gradient-to-br ${activeFilterMeta.glowClass} blur-2xl opacity-80`}
@@ -1219,6 +1377,10 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
                     {currentPost ? (
                       <div
                         onClick={handleStageTap}
+                        style={{
+                          transform: `${flipStage ? 'scaleX(-1) ' : ''}${zoomStage ? 'scale(1.2)' : 'scale(1)'}`,
+                          transition: 'transform 220ms ease-out',
+                        }}
                         className="w-full h-full bg-black flex items-center justify-center cursor-pointer"
                       >
                         <UniversalVideoPlayer
@@ -1253,7 +1415,7 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
                           videoFilterCss={activeFilterCss}
                           objectFit={settings.aspectFitMode}
                           hideBuiltInControls
-                          autoPlayOnReady
+                          autoPlayOnReady={!extraPrefs.dataSaverMode}
                           onProgressChange={(c, t, playing) => {
                             setCurTime(c);
                             setTotalTime(t);
@@ -1315,6 +1477,50 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
                         <div className="w-24 h-24 rounded-full bg-rose-500/30 backdrop-blur-sm flex items-center justify-center animate-bounce">
                           <Heart className="w-14 h-14 text-rose-400 fill-rose-500 drop-shadow-lg" />
                         </div>
+                      </div>
+                    )}
+
+                    {/* Floating Emoji Reaction Bursts */}
+                    {burstEmojis.map((item) => (
+                      <span
+                        key={item.id}
+                        style={{ right: `${item.rightPct}%` }}
+                        className="pointer-events-none absolute bottom-24 z-30 text-3xl animate-bounce drop-shadow-xl"
+                      >
+                        {item.emoji}
+                      </span>
+                    ))}
+
+                    {/* Hold-for-2x Temporary Speed Badge */}
+                    {holding2x && (
+                      <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-30 px-3 py-1 rounded-full bg-amber-400 text-slate-950 text-xs font-black shadow-xl">
+                        ⚡ 2x تسريع فوري
+                      </div>
+                    )}
+
+                    {/* Live Auto-Captions Subtitle Overlay (when enabled) */}
+                    {extraPrefs.autoCaptionsEnabled && currentItem && (
+                      <div className="pointer-events-none absolute inset-x-4 bottom-28 z-20 flex justify-center">
+                        <div className="px-3 py-1.5 rounded-xl bg-black/75 border border-white/20 text-center text-xs font-bold text-amber-100 max-w-full shadow-lg">
+                          {(currentPost ? currentPost.content : currentShowcase?.caption || '')
+                            .split(/[.،!\n]+/)
+                            .filter(Boolean)[
+                            Math.floor(curTime / 4) %
+                              Math.max(
+                                1,
+                                (currentPost ? currentPost.content : currentShowcase?.caption || '')
+                                  .split(/[.،!\n]+/)
+                                  .filter(Boolean).length
+                              )
+                          ] || ''}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Data Saver Indicator */}
+                    {extraPrefs.dataSaverMode && (
+                      <div className="pointer-events-none absolute top-14 right-3 z-20 px-2 py-0.5 rounded-full bg-emerald-600/80 text-white text-[9.5px] font-black">
+                        توفير البيانات نشط
                       </div>
                     )}
 
@@ -1562,6 +1768,23 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
                           <Mic className="w-4 h-4" />
                         </button>
 
+                        {/* Creator Duet / Video Reply */}
+                        {currentPost && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setCreateCaption(`ردّ / دويتو مع @${currentPost.author}: `);
+                              setWorkspace('create');
+                              onToast(`جاهز لتصوير رد فيديو على «${currentPost.author}»!`);
+                            }}
+                            title="دويتو / رد بفيديو"
+                            className="w-10 h-10 rounded-full flex items-center justify-center backdrop-blur-md bg-black/70 hover:bg-fuchsia-500/40 text-amber-200 border border-amber-300/40 cursor-pointer"
+                          >
+                            <Video className="w-4 h-4" />
+                          </button>
+                        )}
+
                         {/* Share */}
                         <button
                           type="button"
@@ -1581,6 +1804,16 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
                         >
                           <Share2 className="w-4 h-4" />
                         </button>
+
+                        {/* Spinning Audio Disc Visualizer */}
+                        <div
+                          title={isPlaying ? 'الصوت يعمل' : 'متوقف مؤقتاً'}
+                          className={`w-9 h-9 rounded-full border-2 border-cyan-400/60 bg-gradient-to-br from-slate-800 via-cyan-950 to-fuchsia-950 flex items-center justify-center shadow-lg ${
+                            isPlaying ? 'animate-spin' : ''
+                          }`}
+                        >
+                          <span className="w-2.5 h-2.5 rounded-full bg-amber-300" />
+                        </div>
                       </div>
                     )}
 
@@ -1696,9 +1929,49 @@ export const Reels2050Studio: React.FC<Reels2050StudioProps> = ({
                   </div>
                 </div>
 
-                {/* Live 6-Reaction Bar + Volume + Swipe Hint under stage */}
+                {/* Live 6-Reaction Bar + Emoji Burst + Volume + Swipe Hint under stage */}
                 {!settings.cleanCinemaHud && (
                   <div className="w-full max-w-[410px] space-y-2">
+                    {/* Quick Floating Emoji Burst Bar */}
+                    <div className="rounded-xl bg-slate-950/85 border border-white/10 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[10.5px] font-bold text-slate-300">تفاعل فوري:</span>
+                      <div className="flex items-center gap-1">
+                        {['🔥', '❤️', '😂', '🤯', '👏', '✨'].map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => {
+                              launchEmojiBurst(em);
+                              if (em === '❤️' && !currentIsLiked) handleToggleLikeCurrent();
+                            }}
+                            className="w-7 h-7 rounded-lg bg-white/5 hover:bg-white/20 text-base flex items-center justify-center transition-transform hover:scale-110 cursor-pointer"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Reels Pro Mini Analytics Strip */}
+                    <div className="grid grid-cols-4 gap-1.5 text-center text-[10px] font-bold">
+                      <div className="rounded-lg bg-slate-950/80 border border-white/10 py-1.5">
+                        <p className="text-cyan-300 tabular-nums">{stats.totalWatchedCount}</p>
+                        <p className="text-slate-400">مشاهدة</p>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/80 border border-white/10 py-1.5">
+                        <p className="text-amber-300 tabular-nums">{Object.keys(reelFolderMap).length}</p>
+                        <p className="text-slate-400">مصنّف</p>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/80 border border-white/10 py-1.5">
+                        <p className="text-emerald-300 tabular-nums">{stats.capturedSnapshots}</p>
+                        <p className="text-slate-400">لقطة</p>
+                      </div>
+                      <div className="rounded-lg bg-slate-950/80 border border-white/10 py-1.5">
+                        <p className="text-fuchsia-300 tabular-nums">{stats.creatorReelsPublished}</p>
+                        <p className="text-slate-400">نشرتَ</p>
+                      </div>
+                    </div>
+
                     {currentPost && onReactPost && (
                       <div className="rounded-xl bg-slate-950/85 border border-white/10 px-3 py-2 flex items-center justify-between gap-2">
                         <PostReactionsBar post={currentPost} onReact={onReactPost} compact />

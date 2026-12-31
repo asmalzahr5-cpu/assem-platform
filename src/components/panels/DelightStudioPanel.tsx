@@ -29,6 +29,15 @@ import {
   SecretNotebookTab,
   TravelAndBackupTab,
 } from './PlatformPlusTabs';
+import {
+  AMBIENT_SCENES,
+  type AmbientSceneId,
+} from '../../utils/experienceProStore';
+import {
+  OasisBreathingCoach,
+  OasisCustomMixesBar,
+  OasisJournalTab,
+} from './OasisProExtras';
 
 interface DelightStudioPanelProps {
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
@@ -89,10 +98,11 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
   onToast,
 }) => {
   const [section, setSection] = useState<
-    'quotes' | 'focus' | 'highlights' | 'vault' | 'travel' | 'activity'
+    'quotes' | 'focus' | 'journal' | 'highlights' | 'vault' | 'travel' | 'activity'
   >('quotes');
   const [groupRoomTitle, setGroupRoomTitle] = useState('غرفة القراءة الهادئة المسائية');
   const [groupRoomJoined, setGroupRoomJoined] = useState(false);
+  const [ambientScene, setAmbientScene] = useState<AmbientSceneId>('none');
 
   const isWA = variant === 'whatsapp';
   const isFB = variant === 'facebook';
@@ -332,6 +342,7 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
           {[
             { id: 'quotes' as const, label: 'استوديو الاقتباسات 2050', Icon: Feather },
             { id: 'focus' as const, label: 'غرفة القراءة والتركيز', Icon: Headphones },
+            { id: 'journal' as const, label: 'دفتر التأملات اليومي', Icon: BookOpen },
             { id: 'highlights' as const, label: 'خزنة التظليلات', Icon: Highlighter },
             { id: 'vault' as const, label: 'الدفتر السري', Icon: Lock },
             { id: 'travel' as const, label: 'السفر والنسخ الاحتياطي', Icon: CloudOff },
@@ -371,7 +382,43 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
 
       {/* SECTION 2: GROUP READING ROOM, POMODORO TIMER & SOUNDSCAPE MIXER */}
       {section === 'focus' && (
-        <div className="space-y-4">
+        <div
+          className={`space-y-4 rounded-2xl p-2 sm:p-3 bg-gradient-to-br transition-all duration-700 ${
+            (AMBIENT_SCENES.find((s) => s.id === ambientScene) || AMBIENT_SCENES[0]).bgClass
+          }`}
+        >
+          {/* Ambient Scene Mood Selector */}
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <span className="text-xs font-extrabold text-cyan-200">
+              المشهد الجوي المتناغم مع الجلسة:
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {AMBIENT_SCENES.map((sc) => (
+                <button
+                  key={sc.id}
+                  type="button"
+                  onClick={() => {
+                    setAmbientScene(sc.id);
+                    if (sc.id === 'rain') { setVolRain(75); setVolOcean(15); }
+                    if (sc.id === 'ocean') { setVolOcean(85); setVolRain(15); }
+                    if (sc.id === 'night') { setVolCosmic(80); setVolChimes(45); }
+                    if (sc.id === 'library') { setVolRain(45); setVolCosmic(35); }
+                    if (sc.id === 'fireplace') { setVolCosmic(55); setVolChimes(20); }
+                    onToast(`تم تفعيل مشهد: ${sc.label} ${sc.emoji}`);
+                  }}
+                  title={sc.hint}
+                  className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold cursor-pointer transition-all ${
+                    ambientScene === sc.id
+                      ? 'bg-amber-400/25 border-amber-300 text-amber-100'
+                      : 'bg-slate-950/60 border-white/10 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {sc.emoji} {sc.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 ${cardSurface}`}>
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center text-cyan-300 shrink-0">
@@ -598,9 +645,36 @@ export const DelightStudioPanel: React.FC<DelightStudioPanelProps> = ({
                 </button>
               ))}
             </div>
+
+            <OasisCustomMixesBar
+              volRain={volRain}
+              volCosmic={volCosmic}
+              volOcean={volOcean}
+              volChimes={volChimes}
+              onApplyMix={(mix) => {
+                setVolRain(mix.rain);
+                setVolCosmic(mix.cosmic);
+                setVolOcean(mix.ocean);
+                setVolChimes(mix.chimes);
+                if (!mixerActive) startSoundscape();
+                onToast(`تم تشغيل خلطة: ${mix.name}`);
+              }}
+              onToast={onToast}
+            />
           </div>
           </div>
+
+          <OasisBreathingCoach cardSurface={cardSurface} innerSurface={innerSurface} />
         </div>
+      )}
+
+      {/* SECTION: DAILY REFLECTION JOURNAL & SAVED QUOTE REMINDER */}
+      {section === 'journal' && (
+        <OasisJournalTab
+          cardSurface={cardSurface}
+          innerSurface={innerSurface}
+          onToast={onToast}
+        />
       )}
 
       {/* SECTION: COLORED HIGHLIGHTS & NOTES VAULT */}
