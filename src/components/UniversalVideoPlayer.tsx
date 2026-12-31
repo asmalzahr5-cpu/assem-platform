@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
   Camera,
   CheckCircle2,
   Download,
+  Eye,
+  EyeOff,
   Film,
   Loader2,
   Maximize2,
@@ -34,6 +37,7 @@ import {
   saveVideoResumeTime,
 } from '../utils/cloudVideoSync';
 import { loadLocalMediaBlob } from '../utils/mediaStorage';
+import { loadVideoPlaylists, toggleVideoInPlaylist } from '../utils/superSuiteStore';
 
 const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
@@ -162,6 +166,13 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
   const [theaterOpen, setTheaterOpen] = useState(false);
   const [snapshotNotice, setSnapshotNotice] = useState(false);
   const [resumePromptSec, setResumePromptSec] = useState(0);
+  const [cleanView, setCleanView] = useState(false);
+  const [hold2x, setHold2x] = useState(false);
+  const [seekBadge, setSeekBadge] = useState<string | null>(null);
+  const [qualityMode, setQualityMode] = useState<'تلقائي' | '1080p' | '720p' | '480p' | 'توفير'>('تلقائي');
+  const [inWatchLater, setInWatchLater] = useState<boolean>(() =>
+    loadVideoPlaylists().some((p) => p.id === 'watch_later' && p.videoKeys.includes(cacheKey))
+  );
 
   const objectUrlRef = useRef<string | null>(null);
   const triedDataUrlFallbackRef = useRef(false);
@@ -169,6 +180,9 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
   const theaterVideoRef = useRef<HTMLVideoElement | null>(null);
   const shouldAutoPlayAfterLoadRef = useRef(false);
   const appliedInitialResumeRef = useRef(false);
+  const holdTimerRef = useRef<number | null>(null);
+  const preHoldSpeedRef = useRef<number>(1);
+  const lastTapRef = useRef<{ time: number; side: 'left' | 'right' }>({ time: 0, side: 'right' });
 
   const revokeOwnedObjectUrl = useCallback(() => {
     if (objectUrlRef.current) {
@@ -683,7 +697,57 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
             playsInline
             preload="metadata"
             style={videoFilterCss ? { filter: videoFilterCss } : undefined}
-            onClick={compact || hideBuiltInControls ? undefined : togglePlay}
+            onPointerDown={() => {
+              if (compact || hideBuiltInControls) return;
+              if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
+              holdTimerRef.current = window.setTimeout(() => {
+                const v = videoRef.current;
+                if (!v || v.paused) return;
+                preHoldSpeedRef.current = v.playbackRate;
+                v.playbackRate = 2;
+                setHold2x(true);
+              }, 420);
+            }}
+            onPointerUp={() => {
+              if (holdTimerRef.current) {
+                window.clearTimeout(holdTimerRef.current);
+                holdTimerRef.current = null;
+              }
+              if (hold2x && videoRef.current) {
+                videoRef.current.playbackRate = preHoldSpeedRef.current || speed;
+                setHold2x(false);
+              }
+            }}
+            onPointerLeave={() => {
+              if (holdTimerRef.current) {
+                window.clearTimeout(holdTimerRef.current);
+                holdTimerRef.current = null;
+              }
+              if (hold2x && videoRef.current) {
+                videoRef.current.playbackRate = preHoldSpeedRef.current || speed;
+                setHold2x(false);
+              }
+            }}
+            onClick={
+              compact || hideBuiltInControls
+                ? undefined
+                : (e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const side: 'left' | 'right' =
+                      e.clientX < rect.left + rect.width / 2 ? 'left' : 'right';
+                    const now = Date.now();
+                    if (now - lastTapRef.current.time < 280 && lastTapRef.current.side === side) {
+                      const delta = side === 'right' ? 10 : -10;
+                      seekBy(delta, e);
+                      setSeekBadge(delta > 0 ? '+10ث »' : '« -10ث');
+                      window.setTimeout(() => setSeekBadge(null), 700);
+                      lastTapRef.current = { time: 0, side };
+                      return;
+                    }
+                    lastTapRef.current = { time: now, side };
+                    togglePlay();
+                  }
+            }
             onPlay={() => {
               setIsPlaying(true);
               onProgressChange?.(videoRef.current?.currentTime || 0, videoRef.current?.duration || 0, true);
@@ -785,7 +849,7 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
           )}
 
           {/* Rich Custom Controls Bar */}
-          {!compact && !hideBuiltInControls && (
+          {!compact && !hideBuiltInControls && !cleanView && (
             <div className="bg-gradient-to-t from-slate-950 via-slate-950/95 to-slate-900/75 px-2.5 pt-2 pb-2 space-y-1.5 border-t border-white/10">
               {/* Scrub Timeline */}
               <div className="flex items-center gap-2">
@@ -810,6 +874,18 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
                   {formatClock(duration)}
                 </span>
               </div>
+
+              {/* Pro Gesture Badges */}
+              {hold2x && (
+                <div className="absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-amber-400 text-slate-950 text-[11px] font-extrabold shadow-lg pointer-events-none">
+                  » 2x تسريع مؤقت
+                </div>
+              )}
+              {seekBadge && (
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 px-3 py-1.5 rounded-2xl bg-black/75 border border-cyan-400/50 text-cyan-200 text-sm font-extrabold pointer-events-none">
+                  {seekBadge}
+                </div>
+              )}
 
               {/* Action Buttons Row */}
               <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -893,6 +969,46 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => {
+                      const opts: Array<'تلقائي' | '1080p' | '720p' | '480p' | 'توفير'> = [
+                        'تلقائي',
+                        '1080p',
+                        '720p',
+                        '480p',
+                        'توفير',
+                      ];
+                      setQualityMode((q) => opts[(opts.indexOf(q) + 1) % opts.length]);
+                    }}
+                    title="جودة التشغيل"
+                    className="px-1.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[10px] font-bold text-cyan-200 cursor-pointer"
+                  >
+                    {qualityMode}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const added = toggleVideoInPlaylist(cacheKey, 'watch_later');
+                      setInWatchLater(added);
+                    }}
+                    title={inWatchLater ? 'إزالة من المشاهدة لاحقاً' : 'حفظ في المشاهدة لاحقاً'}
+                    className={`p-1.5 rounded-lg cursor-pointer ${
+                      inWatchLater
+                        ? 'bg-amber-400/25 text-amber-200 border border-amber-400/40'
+                        : 'bg-white/5 hover:bg-white/15 text-slate-200'
+                    }`}
+                  >
+                    <Bookmark className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCleanView((v) => !v)}
+                    title={cleanView ? 'إظهار الأزرار' : 'مشاهدة صافية'}
+                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-slate-200 cursor-pointer"
+                  >
+                    {cleanView ? <Eye className="w-3.5 h-3.5 text-amber-300" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleOpenTheater}
                     title="عرض سينمائي مكبّر"
                     className="p-1.5 rounded-lg bg-white/10 hover:bg-cyan-500/30 text-cyan-200 cursor-pointer"
@@ -902,6 +1018,16 @@ export const UniversalVideoPlayer: React.FC<UniversalVideoPlayerProps> = ({
                 </div>
               </div>
             </div>
+          )}
+          {cleanView && !compact && !hideBuiltInControls && (
+            <button
+              type="button"
+              onClick={() => setCleanView(false)}
+              title="إظهار أدوات المشغّل"
+              className="absolute bottom-2 left-2 p-1.5 rounded-lg bg-black/55 text-white/80 hover:text-white cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+            </button>
           )}
         </div>
 

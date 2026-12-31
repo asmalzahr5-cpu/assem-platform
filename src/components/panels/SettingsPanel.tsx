@@ -17,6 +17,7 @@ import {
   HardDrive,
   KeyRound,
   Keyboard,
+  Languages,
   Layers,
   Lock,
   LogOut,
@@ -79,6 +80,24 @@ import {
 } from '../../utils/soundEngine';
 import { UserAvatar } from '../Artwork';
 import { PWAInstallButton } from '../PWAInstallButton';
+import {
+  POPULAR_WORLD_LANGUAGES,
+  WORLD_LANGUAGES,
+  findWorldLanguage,
+  getLanguageDirection,
+  searchWorldLanguages,
+} from '../../data/worldLanguages';
+import {
+  clearI18nCache,
+  getI18nCacheCount,
+  subscribeI18nState,
+} from '../../utils/i18nEngine';
+import {
+  CallsAndLiveProSettingsCards,
+  ChatsPlusSettingsCard,
+  SmoothnessProSettingsCard,
+  VideosAndAudioProSettingsCards,
+} from './SettingsSuperSuiteSections';
 
 interface SettingsPanelProps {
   settings: AppSettings;
@@ -99,6 +118,7 @@ interface SettingsPanelProps {
 
 type SettingsTab =
   | 'account'
+  | 'language'
   | 'appearance'
   | 'ai_studio'
   | 'reader'
@@ -132,8 +152,34 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('account');
   const [tabSearch, setTabSearch] = useState('');
+  const [langSearch, setLangSearch] = useState('');
+  const [i18nTranslating, setI18nTranslating] = useState(false);
+  const [i18nCacheCount, setI18nCacheCount] = useState(0);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const importSettingsInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeWorldLang = findWorldLanguage(settings.appLanguage || 'ar');
+  const effectiveAppDir =
+    settings.appDirOverride && settings.appDirOverride !== 'auto'
+      ? settings.appDirOverride
+      : getLanguageDirection(activeWorldLang.code);
+  const filteredWorldLangs = searchWorldLanguages(langSearch);
+
+  useEffect(() => {
+    const unsub = subscribeI18nState((s) => {
+      setI18nTranslating(s.translating);
+      setI18nCacheCount(getI18nCacheCount(s.lang === 'ar' ? undefined : s.lang));
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'language') {
+      setI18nCacheCount(
+        getI18nCacheCount(activeWorldLang.code === 'ar' ? undefined : activeWorldLang.code)
+      );
+    }
+  }, [activeTab, activeWorldLang.code]);
 
   // Audio / Video Hardware Enumeration & Self-Test
   const [mics, setMics] = useState<MediaDeviceInfo[]>([]);
@@ -590,6 +636,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     icon: React.FC<{ className?: string }>;
   }[] = [
     { id: 'account', label: 'الحساب والملف الشخصي', keywords: 'حساب ملف صورة اسم سيرة تبديل', icon: User },
+    { id: 'language', label: 'اللغة والترجمة', keywords: 'لغة لغات ترجمة عربي انجليزي فرنسي اسباني صيني ياباني عالم language translate rtl ltr', icon: Languages },
     { id: 'appearance', label: 'مصمم الواجهة والسمات والألوان', keywords: 'واجهة الوان نجوم سطوع شفافية كوني عاصم 2 عاصم 3 تصميم خطوط خلفية', icon: Palette },
     { id: 'ai_studio', label: 'الذكاء الاصطناعي و3D والاستوديو', keywords: 'ذكاء نموذج صوت ترجمة تفكير مشهد ثلاثي sql', icon: Bot },
     { id: 'reader', label: 'الروايات والمكتبة والقراءة', keywords: 'قارئ خط ثيم مسطرة تمرير هدف قراءة حفظ', icon: BookOpen },
@@ -639,7 +686,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   );
 
   return (
-    <div className="max-w-5xl mx-auto space-y-5">
+    <div dir={effectiveAppDir} className="max-w-5xl mx-auto space-y-5">
       {resetConfirmOpen && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
           <div className="cosmic-panel cosmic-panel-purple rounded-2xl max-w-md w-full p-5 space-y-4">
@@ -717,7 +764,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 دليل الاستخدام
               </button>
             )}
-            <PWAInstallButton />
+            <PWAInstallButton alwaysShowInBrowser showInstalledBadge />
           </div>
 
           <div className="flex flex-wrap gap-1.5 w-full sm:w-auto sm:max-w-[520px] justify-end">
@@ -896,6 +943,39 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </p>
             )}
           </div>
+
+          <div className="pt-2.5 mt-2 border-t border-white/10 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('account')}
+              className={`flex items-center gap-2 min-w-0 flex-1 px-2 py-1.5 rounded-xl border transition cursor-pointer ${
+                activeTab === 'account'
+                  ? 'bg-cyan-500/20 border-amber-300/60'
+                  : 'bg-slate-950/70 border-white/10 hover:border-cyan-400/40'
+              }`}
+              title="الملف الشخصي"
+            >
+              <UserAvatar
+                size="sm"
+                withCrown={settings.showCrown !== false}
+                photoUrl={settings.photoUrl}
+              />
+              <div className="min-w-0 text-start">
+                <p className="font-display font-bold text-xs text-white truncate">
+                  {settings.userName}
+                </p>
+                <p className="text-[10px] text-sky-300/80 truncate">
+                  الملف الشخصي
+                </p>
+              </div>
+            </button>
+            <PWAInstallButton
+              compact
+              alwaysShowInBrowser
+              showInstalledBadge
+              className="shrink-0"
+            />
+          </div>
         </aside>
 
         {/* Active Settings Content */}
@@ -942,7 +1022,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   withCrown={settings.showCrown !== false}
                   photoUrl={settings.photoUrl}
                 />
-                <div className="space-y-1">
+                <div className="space-y-1 flex-1 min-w-0">
                   <p className="font-display font-extrabold text-base text-white">
                     {settings.userName}
                   </p>
@@ -956,6 +1036,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                     </p>
                   )}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('language')}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950/80 hover:bg-cyan-500/20 border border-cyan-400/40 text-cyan-100 text-xs font-bold cursor-pointer transition"
+                  title="تغيير اللغة"
+                >
+                  <Languages className="w-3.5 h-3.5 text-amber-300" />
+                  <span data-no-translate>{activeWorldLang.nativeName}</span>
+                </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -1111,16 +1200,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
 
               <div className="pt-2 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-                {onAddAccount && (
-                  <button
-                    type="button"
-                    onClick={onAddAccount}
-                    className="btn-3d-cyan flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-xs font-bold cursor-pointer"
-                  >
-                    <Users className="w-4 h-4" />
-                    <span>إضافة حساب آخر</span>
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {onAddAccount && (
+                    <button
+                      type="button"
+                      onClick={onAddAccount}
+                      className="btn-3d-cyan flex items-center gap-2 px-4 py-2 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/50 text-cyan-100 text-xs font-bold cursor-pointer"
+                    >
+                      <Users className="w-4 h-4" />
+                      <span>إضافة حساب آخر</span>
+                    </button>
+                  )}
+                  <PWAInstallButton alwaysShowInBrowser showInstalledBadge />
+                </div>
                 <button
                   type="button"
                   onClick={onLogout}
@@ -1129,6 +1221,264 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   <LogOut className="w-4 h-4" />
                   <span>تسجيل الخروج</span>
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* 1.5. WORLD LANGUAGES & INSTANT TRANSLATION */}
+          {activeTab === 'language' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-white/10 pb-3">
+                <div>
+                  <h3 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                    <Languages className="w-5 h-5 text-cyan-300" />
+                    <span>اختر لغة التطبيق من جميع لغات العالم</span>
+                  </h3>
+                  <p className="text-xs text-sky-200/80 mt-0.5">
+                    يتوفر {WORLD_LANGUAGES.length}+ لغة عالمية مع ترجمة فورية لواجهة التطبيق وتعديل اتجاه الشاشة تلقائياً (RTL / LTR).
+                  </p>
+                </div>
+                {activeWorldLang.code !== 'ar' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onUpdateSettings({ appLanguage: 'ar', appDirOverride: 'auto' });
+                      onToast('تمت العودة إلى اللغة العربية الأصلية');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-100 text-xs font-bold cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>العودة للعربية الأصلية</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Active Language Summary Card */}
+              <div className="rounded-2xl bg-gradient-to-l from-cyan-500/15 via-slate-900/85 to-purple-500/15 border border-cyan-400/40 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-cyan-500/20 border border-cyan-400/50 flex items-center justify-center shrink-0">
+                    <Globe className="w-5 h-5 text-cyan-300" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        data-no-translate
+                        className="font-display font-extrabold text-base text-white"
+                      >
+                        {activeWorldLang.nativeName}
+                      </span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-950/80 border border-white/15 text-cyan-200 uppercase" data-no-translate>
+                        {activeWorldLang.code}
+                      </span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/40 text-emerald-200" data-no-translate>
+                        {effectiveAppDir.toUpperCase()}
+                      </span>
+                    </div>
+                    <p className="text-xs text-sky-200/80 mt-0.5" data-no-translate>
+                      {activeWorldLang.nameAr} • {activeWorldLang.nameEn}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {i18nTranslating && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-bold">
+                      <RefreshCw className="w-3 h-3 animate-spin" />
+                      <span>جارٍ ترجمة الواجهة...</span>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearI18nCache();
+                      setI18nCacheCount(0);
+                      onToast('تم مسح ذاكرة الترجمة المؤقتة');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950/80 hover:bg-rose-500/20 border border-white/15 hover:border-rose-400/40 text-slate-200 text-xs font-bold cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-rose-300" />
+                    <span>مسح ذاكرة الترجمة</span>
+                    {i18nCacheCount > 0 && (
+                      <span className="text-[10px] text-cyan-300" data-no-translate>
+                        ({i18nCacheCount})
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Direction Override Selector */}
+              <div className="rounded-2xl bg-slate-900/75 border border-white/10 p-3.5 space-y-2.5">
+                <p className="font-display font-bold text-xs sm:text-sm text-white">
+                  اتجاه الواجهة
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'auto', label: 'تلقائي حسب اللغة' },
+                      { id: 'rtl', label: 'من اليمين لليسار (RTL)' },
+                      { id: 'ltr', label: 'من اليسار لليمين (LTR)' },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = (settings.appDirOverride || 'auto') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateSettings({ appDirOverride: opt.id })}
+                        className={`px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer transition ${
+                          selected
+                            ? 'bg-cyan-500/25 border-amber-300/75 text-white'
+                            : 'bg-slate-950/70 border-white/10 text-slate-300 hover:border-cyan-400/40'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Popular World Languages Quick Grid */}
+              <div className="space-y-2">
+                <p className="font-display font-bold text-xs sm:text-sm text-amber-200">
+                  اللغات الأكثر استخداماً
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                  {POPULAR_WORLD_LANGUAGES.map((lang) => {
+                    const isSelected = activeWorldLang.code === lang.code;
+                    return (
+                      <button
+                        key={lang.code}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ appLanguage: lang.code });
+                          onToast(`تم تغيير اللغة إلى ${lang.nativeName} (${lang.nameAr})`);
+                        }}
+                        className={`p-2.5 rounded-xl border text-start transition cursor-pointer flex items-center justify-between gap-2 ${
+                          isSelected
+                            ? 'bg-cyan-500/25 border-amber-300/80 shadow-[0_0_14px_rgba(34,211,238,0.22)]'
+                            : 'bg-slate-900/75 border-white/10 hover:border-cyan-400/50'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p
+                            data-no-translate
+                            className="font-display font-bold text-xs sm:text-sm text-white truncate"
+                          >
+                            {lang.nativeName}
+                          </p>
+                          <p
+                            data-no-translate
+                            className="text-[10.5px] text-sky-200/75 truncate"
+                          >
+                            {lang.nameAr}
+                          </p>
+                        </div>
+                        {isSelected && (
+                          <Check className="w-4 h-4 text-amber-300 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Search & Complete World Languages Directory */}
+              <div className="rounded-2xl bg-slate-950/70 border border-cyan-400/25 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-display font-bold text-xs sm:text-sm text-white">
+                    جميع لغات العالم
+                  </p>
+                  <span className="text-[11px] font-bold text-cyan-300" data-no-translate>
+                    {filteredWorldLangs.length} / {WORLD_LANGUAGES.length}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 px-3 py-2.5 rounded-xl bg-slate-900 border border-cyan-400/35 focus-within:border-amber-300/80">
+                  <Search className="w-4 h-4 text-cyan-300 shrink-0" />
+                  <input
+                    type="text"
+                    value={langSearch}
+                    onChange={(e) => setLangSearch(e.target.value)}
+                    placeholder="ابحث عن أي لغة بالعربية أو الإنجليزية أو اسمها الأصلي..."
+                    className="flex-1 bg-transparent text-xs sm:text-sm text-white placeholder:text-slate-400 outline-none min-w-0"
+                  />
+                  {langSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setLangSearch('')}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                      aria-label="إغلاق"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-[340px] overflow-y-auto cosmic-scroll pl-0.5">
+                  {filteredWorldLangs.map((lang) => {
+                    const isSelected = activeWorldLang.code === lang.code;
+                    return (
+                      <button
+                        key={lang.code}
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({ appLanguage: lang.code });
+                          onToast(`تم تغيير اللغة إلى ${lang.nativeName} (${lang.nameAr})`);
+                        }}
+                        className={`px-3 py-2 rounded-xl border text-start transition cursor-pointer flex items-center justify-between gap-2 ${
+                          isSelected
+                            ? 'bg-cyan-500/25 border-amber-300/80 text-white'
+                            : 'bg-slate-900/65 border-white/10 hover:border-cyan-400/45 text-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              data-no-translate
+                              className="font-display font-bold text-xs sm:text-sm text-white truncate"
+                            >
+                              {lang.nativeName}
+                            </span>
+                            <span
+                              data-no-translate
+                              className="text-[10px] text-slate-400 uppercase shrink-0"
+                            >
+                              {lang.code}
+                            </span>
+                          </div>
+                          <p
+                            data-no-translate
+                            className="text-[10.5px] text-sky-200/70 truncate"
+                          >
+                            {lang.nameAr} • {lang.nameEn}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            data-no-translate
+                            className={`text-[9.5px] px-1.5 py-0.5 rounded font-bold ${
+                              lang.dir === 'rtl'
+                                ? 'bg-amber-500/15 text-amber-200'
+                                : 'bg-cyan-500/15 text-cyan-200'
+                            }`}
+                          >
+                            {lang.dir.toUpperCase()}
+                          </span>
+                          {isSelected && (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                  {filteredWorldLangs.length === 0 && (
+                    <p className="col-span-full text-center text-xs text-slate-400 py-6">
+                      لا توجد لغة مطابقة للبحث «{langSearch}»
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -2262,6 +2612,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   }}
                 />
               </div>
+
+              <SmoothnessProSettingsCard
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                onToast={onToast}
+              />
             </div>
           )}
 
@@ -2964,6 +3320,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 checked={settings.autoSaveCreationsToVault === true}
                 onChange={(v) => onUpdateSettings({ autoSaveCreationsToVault: v })}
               />
+
+              <VideosAndAudioProSettingsCards
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                onToast={onToast}
+              />
             </div>
           )}
 
@@ -3434,6 +3796,143 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   onChange={(v) => onUpdateSettings({ timeFormat24h: v })}
                 />
               </div>
+
+              {/* Pro Chat Features Settings */}
+              <div className="rounded-2xl bg-slate-950/80 border border-cyan-400/35 p-4 space-y-3">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <h4 className="font-display font-extrabold text-sm text-cyan-200">
+                    إعدادات المحادثات المتقدمة
+                  </h4>
+                  <span className="text-[11px] font-bold text-emerald-300">14 خياراً ذكياً</span>
+                </div>
+
+                <ToggleRow
+                  title="مؤشر الكتابة والتسجيل الحي"
+                  desc="إظهار وإرسال حالة «يكتب الآن...» أو «يسجل صوتاً...» داخل المحادثة"
+                  checked={settings.chatTypingIndicatorEnabled !== false}
+                  onChange={(v) => onUpdateSettings({ chatTypingIndicatorEnabled: v })}
+                />
+                <ToggleRow
+                  title="السحب للرد السريع على الرسائل"
+                  desc="سحب أي رسالة أفقياً للرد عليها مباشرة على الهاتف"
+                  checked={settings.chatSwipeToReplyEnabled !== false}
+                  onChange={(v) => onUpdateSettings({ chatSwipeToReplyEnabled: v })}
+                />
+                <ToggleRow
+                  title="الترجمة التلقائية للرسائل الواردة"
+                  desc="ترجمة الرسائل النصية الواردة تلقائياً إلى لغة التطبيق المختارة"
+                  checked={settings.chatAutoTranslateEnabled === true}
+                  onChange={(v) => onUpdateSettings({ chatAutoTranslateEnabled: v })}
+                />
+                <ToggleRow
+                  title="تحويل التسجيل الصوتي إلى نص تلقائياً"
+                  desc="تفريغ الصوت مباشرة إلى نص عربي/مترجم أثناء التسجيل"
+                  checked={settings.chatAutoTranscribeVoice !== false}
+                  onChange={(v) => onUpdateSettings({ chatAutoTranscribeVoice: v })}
+                />
+                <ToggleRow
+                  title="إظهار مجلد الأرشيف وإخفاء المؤرشف من الكل"
+                  desc="فصل المحادثات المؤرشفة في تبويب الأرشيف لتنظيم القائمة"
+                  checked={settings.chatShowArchiveFolder !== false}
+                  onChange={(v) => onUpdateSettings({ chatShowArchiveFolder: v })}
+                />
+                <ToggleRow
+                  title="تمييز الإشارات (@mention) داخل الرسائل"
+                  desc="إبراز الأسماء المذكورة بلون مميز داخل فقاعات الدردشة"
+                  checked={settings.chatHighlightMentions !== false}
+                  onChange={(v) => onUpdateSettings({ chatHighlightMentions: v })}
+                />
+                <ToggleRow
+                  title="اقتراحات الرد السريعة الذكية"
+                  desc="إظهار زر الاقتراحات السريعة في شريط الكتابة"
+                  checked={settings.chatSmartSuggestionsEnabled !== false}
+                  onChange={(v) => onUpdateSettings({ chatSmartSuggestionsEnabled: v })}
+                />
+                <ToggleRow
+                  title="فقاعات المحادثة المدمجة (Compact)"
+                  desc="عرض عدد أكبر من الرسائل في الشاشة بمسافات أقل"
+                  checked={settings.chatCompactBubbles === true}
+                  onChange={(v) => onUpdateSettings({ chatCompactBubbles: v })}
+                />
+                <ToggleRow
+                  title="معاينة الروابط تلقائياً"
+                  desc="تحويل الروابط إلى بطاقات سريعة قابلة للنقر داخل الرسائل"
+                  checked={settings.chatLinkPreviewEnabled !== false}
+                  onChange={(v) => onUpdateSettings({ chatLinkPreviewEnabled: v })}
+                />
+                <ToggleRow
+                  title="تأكيد قبل فتح وسائط المشاهدة لمرة واحدة"
+                  desc="إظهار تنبيه لطيف بأن الوسائط ستُخفى بعد الإغلاق"
+                  checked={settings.chatConfirmBeforeViewOnce !== false}
+                  onChange={(v) => onUpdateSettings({ chatConfirmBeforeViewOnce: v })}
+                />
+                <ToggleRow
+                  title="إظهار شارة «مُعاد توجيهها»"
+                  desc="توضيح مصدر الرسالة عند إعادة توجيهها لمحادثة أخرى"
+                  checked={settings.chatAllowForwardedTag !== false}
+                  onChange={(v) => onUpdateSettings({ chatAllowForwardedTag: v })}
+                />
+
+                <div className="grid sm:grid-cols-3 gap-3 pt-1">
+                  <label className="space-y-1 block">
+                    <span className="text-xs text-sky-200 font-bold">السرعة الافتراضية للصوتيات</span>
+                    <select
+                      value={settings.chatDefaultAudioSpeed ?? 1}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          chatDefaultAudioSpeed: Number(e.target.value) as 1 | 1.5 | 2,
+                        })
+                      }
+                      className="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                    >
+                      <option value={1}>1x (عادي)</option>
+                      <option value={1.5}>1.5x (سريع)</option>
+                      <option value={2}>2x (مضاعف)</option>
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 block">
+                    <span className="text-xs text-sky-200 font-bold">تفاعل النقر المزدوج</span>
+                    <select
+                      value={settings.chatDoubleTapReaction ?? '❤️'}
+                      onChange={(e) =>
+                        onUpdateSettings({ chatDoubleTapReaction: e.target.value })
+                      }
+                      className="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                    >
+                      {['❤️', '🔥', '😂', '👏', '😮', '👍', '✨'].map((em) => (
+                        <option key={em} value={em}>
+                          {em}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="space-y-1 block">
+                    <span className="text-xs text-sky-200 font-bold">اختفاء الرسائل الافتراضي</span>
+                    <select
+                      value={settings.chatDefaultDisappearHours ?? 0}
+                      onChange={(e) =>
+                        onUpdateSettings({
+                          chatDefaultDisappearHours: Number(e.target.value) as 0 | 1 | 24 | 168,
+                        })
+                      }
+                      className="w-full bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                    >
+                      <option value={0}>معطّل (دائم)</option>
+                      <option value={1}>ساعة واحدة</option>
+                      <option value={24}>24 ساعة</option>
+                      <option value={168}>7 أيام</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <ChatsPlusSettingsCard
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                onToast={onToast}
+              />
             </div>
           )}
 
@@ -3734,6 +4233,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   </div>
                 )}
               </div>
+
+              <CallsAndLiveProSettingsCards
+                settings={settings}
+                onUpdateSettings={onUpdateSettings}
+                onToast={onToast}
+              />
             </div>
           )}
 
@@ -4174,6 +4679,43 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
           )}
         </section>
+      </div>
+
+      {/* Persistent Bottom Settings Footer: Profile + Language + Always-Visible Install App */}
+      <div className="cosmic-panel cosmic-panel-cyan rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('account')}
+          className="flex items-center gap-3 min-w-0 hover:opacity-90 transition cursor-pointer"
+          title="الملف الشخصي"
+        >
+          <UserAvatar
+            size="sm"
+            withCrown={settings.showCrown !== false}
+            photoUrl={settings.photoUrl}
+          />
+          <div className="min-w-0 text-start">
+            <p className="font-display font-extrabold text-xs sm:text-sm text-white truncate">
+              {settings.userName}
+            </p>
+            <p className="text-[11px] text-sky-200/80 truncate">
+              {settings.contactValue || settings.role || 'الملف الشخصي'}
+            </p>
+          </div>
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('language')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900/85 hover:bg-cyan-500/20 border border-white/15 hover:border-cyan-400/50 text-slate-100 text-xs font-bold cursor-pointer transition"
+            title="تغيير اللغة"
+          >
+            <Languages className="w-4 h-4 text-amber-300" />
+            <span data-no-translate>{activeWorldLang.nativeName}</span>
+          </button>
+          <PWAInstallButton alwaysShowInBrowser showInstalledBadge />
+        </div>
       </div>
 
       {/* Real Face ID Camera Capture Modal */}

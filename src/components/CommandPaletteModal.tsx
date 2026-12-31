@@ -8,6 +8,8 @@ import {
   Headphones,
   Library,
   MessageCircle,
+  Phone,
+  Radio,
   Search,
   Settings,
   Sparkles,
@@ -33,6 +35,7 @@ interface CommandPaletteModalProps {
   onNavigatePanel: (panelId: PanelId) => void;
   onOpenNovel: (novelId: string) => void;
   onOpenSettings: () => void;
+  onOpenLiveStream?: () => void;
 }
 
 export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
@@ -42,6 +45,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onNavigatePanel,
   onOpenNovel,
   onOpenSettings,
+  onOpenLiveStream,
 }) => {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -175,6 +179,32 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         },
       },
       {
+        id: 'go-live',
+        title: 'استوديو البث المباشر (فيديو • صوت • قراءة)',
+        subtitle: 'بث مباشر مع استطلاعات، هدف إعجابات، ضيوف، تذكيرات وأرشيف إعادات',
+        category: 'بث مباشر',
+        icon: Radio,
+        onSelect: () => {
+          if (onOpenLiveStream) {
+            onOpenLiveStream();
+          } else {
+            onNavigatePanel('mega_hub');
+          }
+          onClose();
+        },
+      },
+      {
+        id: 'go-calls-settings',
+        title: 'إعدادات المكالمات والبث والسلاسة المتقدمة',
+        subtitle: 'سجل المكالمات، روابط الدعوة، الجدولة، الصوتيات والانتقالات السلسة',
+        category: 'الإعدادات',
+        icon: Phone,
+        onSelect: () => {
+          onOpenSettings();
+          onClose();
+        },
+      },
+      {
         id: 'go-settings',
         title: 'مركز الإعدادات الكاملة والمفصلة (15 قسماً)',
         subtitle: 'تخصيص الواجهة، الذكاء، التخزين، إمكانية الوصول، الأمان، القفل والمزيد',
@@ -202,7 +232,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     });
 
     return base;
-  }, [novels, onClose, onNavigatePanel, onOpenNovel, onOpenSettings]);
+  }, [novels, onClose, onNavigatePanel, onOpenLiveStream, onOpenNovel, onOpenSettings]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

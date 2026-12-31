@@ -3,6 +3,7 @@ import {
   AlignCenter,
   AlignLeft,
   AlignRight,
+  Award,
   BarChart3,
   BookOpen,
   Bookmark,
@@ -19,6 +20,7 @@ import {
   Lock,
   MapPin,
   MessageSquare,
+  Mic,
   Music,
   Pause,
   Play,
@@ -30,6 +32,7 @@ import {
   Share2,
   Shield,
   Sparkles,
+  Square,
   Timer,
   Trash2,
   Type,
@@ -87,19 +90,35 @@ import {
 import {
   canUserViewCloudStory,
   deleteCloudStory,
+  markStoryCompleted,
+  markStoryViewOnceSeen,
   markStoryViewed,
   publishCloudStory,
   reactToCloudStory,
+  recordStoryLinkClick,
   replyToCloudStory,
   submitCloudStoryQuestion,
   subscribeCloudStories,
   subscribeFriendships,
   updateCloudStoryPrivacy,
   voteCloudStoryPoll,
+  voteCloudStoryQuiz,
   type CloudStoryDoc,
   type CloudStoryViewer,
   type FriendshipDoc,
 } from '../../utils/superFeaturesCloud';
+import {
+  loadScheduledStories,
+  saveScheduledStories,
+  startLiveVoiceTranscript,
+  type ScheduledStoryItem,
+} from '../../utils/chatProHelpers';
+import { ChatAudioMessage } from './ChatAudioMessage';
+import {
+  PostPublishPrivacyModal,
+  ScheduledStoriesQueue,
+  StoryInsightsProModal,
+} from './StoriesProExtras';
 import { StorySettingsModal } from './StorySettingsModal';
 
 interface StoriesBarProps {
@@ -168,10 +187,15 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   const [draftProtect, setDraftProtect] = useState(settings.protectContent);
   const [draftPinned, setDraftPinned] = useState(false);
   const [draftAlbum, setDraftAlbum] = useState(settings.defaultHighlightAlbum);
-  const [stickerMode, setStickerMode] = useState<'none' | 'poll' | 'question' | 'countdown' | 'meta'>('none');
+  const [stickerMode, setStickerMode] = useState<'none' | 'poll' | 'quiz' | 'question' | 'countdown' | 'meta'>('none');
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOpt1, setPollOpt1] = useState('');
   const [pollOpt2, setPollOpt2] = useState('');
+  const [quizQuestion, setQuizQuestion] = useState('');
+  const [quizOpt1, setQuizOpt1] = useState('');
+  const [quizOpt2, setQuizOpt2] = useState('');
+  const [quizOpt3, setQuizOpt3] = useState('');
+  const [quizCorrectIndex, setQuizCorrectIndex] = useState(0);
   const [questionPrompt, setQuestionPrompt] = useState('');
   const [questionAnon, setQuestionAnon] = useState(settings.allowAnonymousQuestions);
   const [countdownTitle, setCountdownTitle] = useState('');
@@ -180,8 +204,28 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   const [locationLabel, setLocationLabel] = useState('');
   const [musicLabel, setMusicLabel] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
+  const [draftViewOnce, setDraftViewOnce] = useState(Boolean(settings.defaultViewOnce));
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState('');
+  const [scheduledStories, setScheduledStories] = useState<ScheduledStoryItem[]>([]);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceAudioUrl, setVoiceAudioUrl] = useState<string | null>(null);
+  const [voiceDurationSec, setVoiceDurationSec] = useState(0);
+  const [voiceTranscript, setVoiceTranscript] = useState('');
   const [aiPolishing, setAiPolishing] = useState(false);
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [insightsProOpen, setInsightsProOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<BlobPart[]>([]);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceStartMsRef = useRef<number>(0);
+  const voiceStopTranscriptRef = useRef<(() => void) | null>(null);
+  const voiceLiveTranscriptRef = useRef<string>('');
+  const viewerSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const completedSentRef = useRef<Set<string>>(new Set());
 
   // Viewer state
   const [progress, setProgress] = useState(0);
@@ -224,6 +268,44 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   }, [currentUid]);
 
   useEffect(() => subscribeStorySettingsEvent(setSettings), []);
+
+  // Load scheduled stories queue & auto-publish due items
+  useEffect(() => {
+    if (!currentUid) {
+      setScheduledStories([]);
+      return;
+    }
+    setScheduledStories(loadScheduledStories(currentUid));
+  }, [currentUid]);
+
+  useEffect(() => {
+    if (!currentUid || scheduledStories.length === 0) return;
+    const flushDue = async () => {
+      if (!navigator.onLine) return;
+      const now = Date.now();
+      const due = scheduledStories.filter((item) => item.publishAtMs <= now);
+      if (due.length === 0) return;
+      const remaining = scheduledStories.filter((item) => item.publishAtMs > now);
+      setScheduledStories(remaining);
+      saveScheduledStories(currentUid, remaining);
+      for (const item of due) {
+        try {
+          await publishCloudStory({
+            authorId: currentUid,
+            authorName: currentUserName || 'عضو عاصم',
+            authorPhoto: currentUserPhoto,
+            ...item.payload,
+          });
+        } catch {
+          // ignore transient error
+        }
+      }
+      notify(`تم نشر ${due.length} قصة مجدولة بنجاح`);
+    };
+    void flushDue();
+    const timer = window.setInterval(() => void flushDue(), 15000);
+    return () => window.clearInterval(timer);
+  }, [currentUid, currentUserName, currentUserPhoto, scheduledStories, notify]);
 
   const updateSettings = useCallback(
     (patch: Partial<StorySettings>) => {
@@ -351,6 +433,16 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         cs.countdownTitle && typeof cs.countdownTargetMs === 'number'
           ? { title: cs.countdownTitle, targetMs: cs.countdownTargetMs }
           : undefined;
+      const quizVotes = cs.quizVotes || {};
+      const quiz =
+        cs.quizQuestion && cs.quizOptions && cs.quizOptions.length >= 2
+          ? {
+              question: cs.quizQuestion,
+              options: cs.quizOptions,
+              correctIndex: typeof cs.quizCorrectIndex === 'number' ? cs.quizCorrectIndex : 0,
+              votes: quizVotes,
+            }
+          : undefined;
       const isViewed = Boolean(
         locallyViewedIds[cs.id] || (currentUid && cs.viewerIds.includes(currentUid))
       );
@@ -359,9 +451,18 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         authorName: cs.authorName,
         authorPhoto: cs.authorPhoto,
         isOwn: Boolean(currentUid && cs.authorId === currentUid),
-        kind: cs.kind === 'image' ? 'image' : 'text',
+        kind: cs.kind === 'image' ? 'image' : cs.kind === 'voice' ? 'voice' : 'text',
         text: cs.text,
         mediaUrl: cs.mediaUrl,
+        audioUrl: cs.audioUrl,
+        audioDurationSec: cs.audioDurationSec,
+        subtitleText: cs.subtitleText,
+        viewOnce: Boolean(cs.viewOnce),
+        quiz,
+        mentions: cs.mentions,
+        hashtags: cs.hashtags,
+        linkClicks: cs.linkClicks,
+        completedViewerIds: cs.completedViewerIds,
         themeId: resolvedThemeId,
         fontId: (cs.fontId as StoryFontId) || 'cairo',
         bgEffect: (cs.bgEffect as StoryBgEffect) || 'stars',
@@ -489,6 +590,9 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       if (raw && currentUid && !settings.stealthView) {
         void markStoryViewed(raw, currentUid, currentUserName || 'عضو عاصم');
       }
+      if (raw && currentUid && raw.viewOnce && raw.authorId !== currentUid) {
+        void markStoryViewOnceSeen(raw, currentUid);
+      }
     },
     [visibleStories, cloudById, currentUid, settings.stealthView, currentUserName]
   );
@@ -511,6 +615,18 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     const tick = window.setInterval(() => {
       const pct = Math.min(100, ((Date.now() - startedAt) / durationMs) * 100);
       setProgress(pct);
+      if (
+        pct >= 95 &&
+        settings.trackCompletionRate !== false &&
+        currentUid &&
+        !completedSentRef.current.has(activeStory.id)
+      ) {
+        const raw = cloudById.get(activeStory.id);
+        if (raw && raw.authorId !== currentUid) {
+          completedSentRef.current.add(activeStory.id);
+          void markStoryCompleted(raw, currentUid);
+        }
+      }
       if (pct >= 100) {
         window.clearInterval(tick);
         if (viewerIndex < visibleStories.length - 1) {
@@ -572,11 +688,17 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     setDraftExpiryHours(settings.defaultExpiryHours);
     setDraftReplyPolicy(settings.replyPolicy);
     setDraftProtect(settings.protectContent);
+    setDraftViewOnce(Boolean(settings.defaultViewOnce));
     setDraftPinned(settings.defaultExpiryHours === 0);
     setDraftAlbum(settings.defaultHighlightAlbum);
     setQuestionAnon(settings.allowAnonymousQuestions);
     setStickerMode('none');
     setDraftMediaUrl(null);
+    setVoiceAudioUrl(null);
+    setVoiceDurationSec(0);
+    setVoiceTranscript('');
+    setScheduleEnabled(false);
+    setScheduleAt('');
     setCreateOpen(true);
   };
 
@@ -646,6 +768,77 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     }
   };
 
+  const stopVoiceStoryRecording = () => {
+    if (voiceRecorderRef.current && voiceRecorderRef.current.state === 'recording') {
+      voiceRecorderRef.current.stop();
+    }
+  };
+
+  const startVoiceStoryRecording = async () => {
+    if (isRecordingVoice) {
+      stopVoiceStoryRecording();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
+      voiceChunksRef.current = [];
+      voiceLiveTranscriptRef.current = '';
+      setVoiceTranscript('');
+      const rec = new MediaRecorder(stream);
+      voiceRecorderRef.current = rec;
+      voiceStartMsRef.current = Date.now();
+      setVoiceSeconds(0);
+      setIsRecordingVoice(true);
+      setDraftKind('voice');
+
+      if (settings.autoTranscribeVoiceStory !== false) {
+        voiceStopTranscriptRef.current = startLiveVoiceTranscript(
+          'ar-SA',
+          (txt) => {
+            voiceLiveTranscriptRef.current = txt;
+            setVoiceTranscript(txt);
+          }
+        );
+      }
+
+      voiceTimerRef.current = window.setInterval(() => {
+        setVoiceSeconds(Math.floor((Date.now() - voiceStartMsRef.current) / 1000));
+      }, 400);
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        if (voiceTimerRef.current) window.clearInterval(voiceTimerRef.current);
+        voiceStopTranscriptRef.current?.();
+        voiceStopTranscriptRef.current = null;
+        voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+        setIsRecordingVoice(false);
+        const dur = Math.max(1, Math.round((Date.now() - voiceStartMsRef.current) / 1000));
+        setVoiceDurationSec(dur);
+        const blob = new Blob(voiceChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === 'string') {
+            if (reader.result.length > 480000) {
+              notify('التسجيل الصوتي طويل جداً — حاول تسجيل مقطع أقصر (أقل من 25 ثانية)');
+              setVoiceAudioUrl(null);
+            } else {
+              setVoiceAudioUrl(reader.result);
+              notify('تم تسجيل القصة الصوتية وجاهزة للنشر');
+            }
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      rec.start();
+    } catch {
+      notify('تعذر الوصول للميكروفون لتسجيل القصة الصوتية');
+      setIsRecordingVoice(false);
+    }
+  };
+
   const handlePublishStory = async () => {
     if (publishing) return;
     if (!currentUid) {
@@ -658,11 +851,15 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       return;
     }
     if (draftKind === 'video') {
-      notify('القصص السحابية الحقيقية تدعم النص والصور حالياً (الفيديو يتطلب تخزيناً سحابياً)');
+      notify('القصص السحابية الحقيقية تدعم النص والصور والصوت حالياً');
       return;
     }
     if (draftKind === 'image' && !draftMediaUrl) {
       notify('اختر صورة لنشر الحالة');
+      return;
+    }
+    if (draftKind === 'voice' && !voiceAudioUrl) {
+      notify('سجّل مقطعاً صوتياً أولاً لنشر قصة صوتية');
       return;
     }
     if (draftKind === 'image' && draftMediaUrl && draftMediaUrl.length > 430000) {
@@ -677,6 +874,13 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         : undefined;
     const finalPollQuestion =
       pollOptionsList ? pollQuestion.trim() || cleanText || 'ما رأيك؟' : undefined;
+    const quizOptionsList =
+      stickerMode === 'quiz'
+        ? [quizOpt1.trim(), quizOpt2.trim(), quizOpt3.trim()].filter(Boolean)
+        : [];
+    const finalQuizOptions = quizOptionsList.length >= 2 ? quizOptionsList : undefined;
+    const finalQuizQuestion =
+      finalQuizOptions ? quizQuestion.trim() || cleanText || 'اختبر معلوماتك!' : undefined;
     const finalQuestionPrompt =
       stickerMode === 'question' && questionPrompt.trim() ? questionPrompt.trim() : undefined;
     const finalCountdownTitle =
@@ -686,7 +890,20 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
       : undefined;
 
     const finalText =
-      cleanText || finalPollQuestion || finalQuestionPrompt || finalCountdownTitle || 'حالة جديدة';
+      cleanText ||
+      voiceTranscript.trim() ||
+      finalPollQuestion ||
+      finalQuizQuestion ||
+      finalQuestionPrompt ||
+      finalCountdownTitle ||
+      (draftKind === 'voice' ? 'قصة صوتية جديدة' : 'حالة جديدة');
+
+    const mentions = Array.from(
+      new Set((finalText.match(/@[\p{L}\p{N}_]+/gu) || []).map((m) => m.slice(1)))
+    ).slice(0, 8);
+    const hashtags = Array.from(
+      new Set((finalText.match(/#[\p{L}\p{N}_]+/gu) || []).map((h) => h.slice(1)))
+    ).slice(0, 8);
 
     const targetViewerIds =
       draftAudience === 'close_friends'
@@ -697,62 +914,113 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     const excludedViewerIds =
       draftAudience === 'except' ? settings.excludedUserIds : undefined;
 
+    const publishPayload = {
+      kind: (draftKind === 'image' && draftMediaUrl
+        ? 'image'
+        : draftKind === 'voice' && voiceAudioUrl
+        ? 'voice'
+        : 'text') as 'text' | 'image' | 'voice',
+      text: finalText,
+      themeGradient: getStoryTheme(draftThemeId).gradientClass.replace(/^bg-gradient-to-br\s+/, ''),
+      themeId: draftThemeId,
+      mediaUrl: draftKind === 'image' ? draftMediaUrl || undefined : undefined,
+      audioUrl: draftKind === 'voice' ? voiceAudioUrl || undefined : undefined,
+      audioDurationSec: draftKind === 'voice' ? voiceDurationSec || undefined : undefined,
+      subtitleText: draftKind === 'voice' && voiceTranscript.trim() ? voiceTranscript.trim() : undefined,
+      expiryHours: draftExpiryHours,
+      audience: draftAudience,
+      targetViewerIds,
+      excludedViewerIds,
+      replyPolicy: draftReplyPolicy,
+      allowReactions: settings.allowReactions,
+      allowReshare: settings.allowReshare,
+      protectContent: draftProtect,
+      showWatermark: settings.showAuthorWatermark,
+      viewOnce: draftViewOnce,
+      bgEffect: draftBgEffect,
+      fontId: draftFontId,
+      textAlign: draftTextAlign,
+      textSize: draftTextSize,
+      textAnim: settings.defaultTextAnimation,
+      filter: draftFilter,
+      moodEmoji: draftMood?.emoji,
+      moodLabel: draftMood?.label,
+      highlightAlbum: draftPinned || draftExpiryHours === 0 ? draftAlbum : undefined,
+      pinnedHighlight: draftPinned || draftExpiryHours === 0,
+      pollQuestion: finalPollQuestion,
+      pollOptions: pollOptionsList,
+      quizQuestion: finalQuizQuestion,
+      quizOptions: finalQuizOptions,
+      quizCorrectIndex: finalQuizOptions
+        ? Math.min(quizCorrectIndex, finalQuizOptions.length - 1)
+        : undefined,
+      questionPrompt: finalQuestionPrompt,
+      questionAllowAnon: questionAnon,
+      countdownTitle: finalCountdownTitle,
+      countdownTargetMs: finalCountdownTargetMs,
+      mentions,
+      hashtags,
+      locationLabel: locationLabel.trim() || undefined,
+      bookLabel: bookLabel.trim() || undefined,
+      musicLabel: musicLabel.trim() || undefined,
+      linkUrl: /^https?:\/\//i.test(linkUrl.trim()) ? linkUrl.trim() : undefined,
+      durationSec: draftKind === 'voice' ? Math.max(7, voiceDurationSec + 2) : settings.slideDurationSec,
+    };
+
+    if (scheduleEnabled && scheduleAt && settings.allowScheduledStories !== false) {
+      const targetMs = new Date(scheduleAt).getTime();
+      if (Number.isFinite(targetMs) && targetMs > Date.now() + 15000) {
+        const item: ScheduledStoryItem = {
+          id: `sch_st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          publishAtMs: targetMs,
+          createdAtMs: Date.now(),
+          payload: publishPayload,
+        };
+        const nextQueue = [...scheduledStories, item].sort((a, b) => a.publishAtMs - b.publishAtMs);
+        setScheduledStories(nextQueue);
+        saveScheduledStories(currentUid, nextQueue);
+        setCreateOpen(false);
+        setDraftText('');
+        setVoiceAudioUrl(null);
+        setVoiceTranscript('');
+        setScheduleEnabled(false);
+        setScheduleAt('');
+        notify('تمت جدولة القصة للنشر التلقائي في الموعد المحدد');
+        return;
+      }
+    }
+
     setPublishing(true);
     try {
       await publishCloudStory({
         authorId: currentUid,
         authorName: currentUserName || 'عضو عاصم',
         authorPhoto: currentUserPhoto,
-        kind: draftKind === 'image' && draftMediaUrl ? 'image' : 'text',
-        text: finalText,
-        themeGradient: getStoryTheme(draftThemeId).gradientClass.replace(/^bg-gradient-to-br\s+/, ''),
-        themeId: draftThemeId,
-        mediaUrl: draftKind === 'image' ? draftMediaUrl || undefined : undefined,
-        expiryHours: draftExpiryHours,
-        audience: draftAudience,
-        targetViewerIds,
-        excludedViewerIds,
-        replyPolicy: draftReplyPolicy,
-        allowReactions: settings.allowReactions,
-        allowReshare: settings.allowReshare,
-        protectContent: draftProtect,
-        showWatermark: settings.showAuthorWatermark,
-        bgEffect: draftBgEffect,
-        fontId: draftFontId,
-        textAlign: draftTextAlign,
-        textSize: draftTextSize,
-        textAnim: settings.defaultTextAnimation,
-        filter: draftFilter,
-        moodEmoji: draftMood?.emoji,
-        moodLabel: draftMood?.label,
-        highlightAlbum: draftPinned || draftExpiryHours === 0 ? draftAlbum : undefined,
-        pinnedHighlight: draftPinned || draftExpiryHours === 0,
-        pollQuestion: finalPollQuestion,
-        pollOptions: pollOptionsList,
-        questionPrompt: finalQuestionPrompt,
-        questionAllowAnon: questionAnon,
-        countdownTitle: finalCountdownTitle,
-        countdownTargetMs: finalCountdownTargetMs,
-        locationLabel: locationLabel.trim() || undefined,
-        bookLabel: bookLabel.trim() || undefined,
-        musicLabel: musicLabel.trim() || undefined,
-        linkUrl: /^https?:\/\//i.test(linkUrl.trim()) ? linkUrl.trim() : undefined,
-        durationSec: settings.slideDurationSec,
+        ...publishPayload,
       });
 
       saveStoryDraft(null);
       setCreateOpen(false);
       setDraftText('');
       setDraftMediaUrl(null);
+      setVoiceAudioUrl(null);
+      setVoiceDurationSec(0);
+      setVoiceTranscript('');
       setPollQuestion('');
       setPollOpt1('');
       setPollOpt2('');
+      setQuizQuestion('');
+      setQuizOpt1('');
+      setQuizOpt2('');
+      setQuizOpt3('');
+      setQuizCorrectIndex(0);
       setQuestionPrompt('');
       setCountdownTitle('');
       setBookLabel('');
       setLocationLabel('');
       setMusicLabel('');
       setLinkUrl('');
+      setDraftViewOnce(Boolean(settings.defaultViewOnce));
       triggerHaptic(settings.hapticFeedback, 18);
       notify(
         draftPinned || draftExpiryHours === 0
@@ -764,6 +1032,47 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
     } finally {
       setPublishing(false);
     }
+  };
+
+  const handleVoteQuiz = async (optionIdx: number) => {
+    if (!activeCloudStory || !currentUid) {
+      notify('سجّل الدخول أولاً للمشاركة في الاختبار');
+      return;
+    }
+    try {
+      await voteCloudStoryQuiz(activeCloudStory, currentUid, optionIdx);
+      const isRight = optionIdx === (activeCloudStory.quizCorrectIndex ?? 0);
+      triggerHaptic(settings.hapticFeedback, isRight ? 18 : 10);
+      notify(isRight ? 'إجابة صحيحة! أحسنت' : 'إجابة خاطئة — حاول في الاختبار القادم');
+    } catch {
+      notify('تعذر تسجيل إجابتك الآن');
+    }
+  };
+
+  const handlePublishScheduledStoryNow = async (item: ScheduledStoryItem) => {
+    if (!currentUid) return;
+    try {
+      await publishCloudStory({
+        authorId: currentUid,
+        authorName: currentUserName || 'عضو عاصم',
+        authorPhoto: currentUserPhoto,
+        ...item.payload,
+      });
+      const next = scheduledStories.filter((s) => s.id !== item.id);
+      setScheduledStories(next);
+      saveScheduledStories(currentUid, next);
+      notify('تم نشر القصة المجدولة الآن');
+    } catch {
+      notify('تعذر نشر القصة المجدولة الآن');
+    }
+  };
+
+  const handleCancelScheduledStory = (id: string) => {
+    if (!currentUid) return;
+    const next = scheduledStories.filter((s) => s.id !== id);
+    setScheduledStories(next);
+    saveScheduledStories(currentUid, next);
+    notify('تم إلغاء القصة المجدولة');
   };
 
   const handleReact = async (emoji: string) => {
@@ -958,6 +1267,32 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
         onToast={notify}
       />
 
+      <PostPublishPrivacyModal
+        open={privacyModalOpen}
+        story={activeCloudStory || null}
+        onClose={() => setPrivacyModalOpen(false)}
+        onSave={async (patch) => {
+          if (!activeCloudStory) return;
+          try {
+            await updateCloudStoryPrivacy(activeCloudStory.id, patch);
+            notify('تم تحديث خصوصية القصة بنجاح');
+          } catch {
+            notify('تعذر تحديث الخصوصية الآن');
+          }
+        }}
+      />
+
+      <StoryInsightsProModal
+        open={insightsProOpen}
+        story={activeCloudStory || null}
+        onClose={() => setInsightsProOpen(false)}
+        onReshareAnswer={(answerText, prompt) => {
+          setInsightsProOpen(false);
+          setViewerIndex(null);
+          openCreateModal(`«${answerText}»\n— رداً على: ${prompt}`, 'golden-phoenix');
+        }}
+      />
+
       <input
         ref={fileInputRef}
         type="file"
@@ -1014,26 +1349,26 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
             </div>
 
             {/* Kind Tabs */}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setDraftKind('text');
                   setDraftMediaUrl(null);
                 }}
-                className={`min-h-[40px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border cursor-pointer ${
+                className={`min-h-[40px] rounded-xl text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 border cursor-pointer ${
                   draftKind === 'text'
                     ? 'bg-cyan-500 border-cyan-300 text-slate-950'
                     : 'bg-slate-900 border-white/10 text-slate-300'
                 }`}
               >
                 <Type className="w-3.5 h-3.5" />
-                <span>نصية فنية</span>
+                <span>نصية</span>
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className={`min-h-[40px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border cursor-pointer ${
+                className={`min-h-[40px] rounded-xl text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 border cursor-pointer ${
                   draftKind === 'image'
                     ? 'bg-cyan-500 border-cyan-300 text-slate-950'
                     : 'bg-slate-900 border-white/10 text-slate-300'
@@ -1044,8 +1379,20 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => void startVoiceStoryRecording()}
+                className={`min-h-[40px] rounded-xl text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 border cursor-pointer ${
+                  draftKind === 'voice' || isRecordingVoice
+                    ? 'bg-emerald-500 border-emerald-300 text-slate-950'
+                    : 'bg-slate-900 border-white/10 text-slate-300'
+                }`}
+              >
+                {isRecordingVoice ? <Square className="w-3 h-3 fill-current" /> : <Mic className="w-3.5 h-3.5" />}
+                <span>{isRecordingVoice ? `إيقاف ${voiceSeconds}ث` : 'صوتية'}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className={`min-h-[40px] rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 border cursor-pointer ${
+                className={`min-h-[40px] rounded-xl text-[11px] sm:text-xs font-extrabold flex items-center justify-center gap-1 border cursor-pointer ${
                   draftKind === 'video'
                     ? 'bg-amber-400 border-amber-200 text-slate-950'
                     : 'bg-slate-900 border-white/10 text-slate-300'
@@ -1095,6 +1442,44 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     </div>
                   )}
                 </>
+              ) : draftKind === 'voice' ? (
+                <div className="relative z-10 w-full max-w-sm space-y-2.5 text-center">
+                  {isRecordingVoice ? (
+                    <div className="rounded-2xl bg-emerald-500/20 border border-emerald-400/50 p-3 space-y-1">
+                      <p className="text-xs font-extrabold text-emerald-200 animate-pulse">
+                        جاري تسجيل قصتك الصوتية... {voiceSeconds} ثانية
+                      </p>
+                      {voiceTranscript && (
+                        <p className="text-[11px] text-white/90">«{voiceTranscript}»</p>
+                      )}
+                    </div>
+                  ) : voiceAudioUrl ? (
+                    <div className="space-y-2">
+                      <ChatAudioMessage
+                        src={voiceAudioUrl}
+                        durationSec={voiceDurationSec}
+                        isMine={true}
+                        transcript={voiceTranscript || undefined}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void startVoiceStoryRecording()}
+                        className="text-[11px] font-bold text-amber-200 hover:underline cursor-pointer"
+                      >
+                        إعادة التسجيل الصوتي
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void startVoiceStoryRecording()}
+                      className="mx-auto px-4 py-2.5 rounded-2xl bg-emerald-500 text-slate-950 text-xs font-extrabold flex items-center gap-2 cursor-pointer"
+                    >
+                      <Mic className="w-4 h-4" />
+                      <span>اضغط لبدء التسجيل الصوتي</span>
+                    </button>
+                  )}
+                </div>
               ) : draftKind === 'video' && draftMediaUrl ? (
                 <video
                   src={draftMediaUrl}
@@ -1154,6 +1539,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   [
                     ['none', 'بدون ملصق', Sparkles],
                     ['poll', 'استطلاع رأي', BarChart3],
+                    ['quiz', 'اختبار Quiz', Award],
                     ['question', 'صندوق أسئلة', HelpCircle],
                     ['countdown', 'عد تنازلي', Timer],
                     ['meta', 'كتاب / مكان / رابط', BookOpen],
@@ -1195,6 +1581,40 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     placeholder="الخيار الثاني (مثلاً: لا)"
                     className="sm:col-span-2 rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-xs text-white outline-none"
                   />
+                </div>
+              )}
+
+              {stickerMode === 'quiz' && (
+                <div className="rounded-2xl bg-slate-900/75 border border-amber-400/25 p-3 space-y-2">
+                  <input
+                    value={quizQuestion}
+                    onChange={(e) => setQuizQuestion(e.target.value)}
+                    placeholder="سؤال الاختبار التفاعلي (Quiz)..."
+                    className="w-full rounded-xl bg-slate-950 border border-white/15 px-3 py-2 text-xs text-white outline-none"
+                  />
+                  {[
+                    [quizOpt1, setQuizOpt1, 'الخيار الأول'],
+                    [quizOpt2, setQuizOpt2, 'الخيار الثاني'],
+                    [quizOpt3, setQuizOpt3, 'الخيار الثالث (اختياري)'],
+                  ].map(([val, setter, ph], idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="quizCorrect"
+                        checked={quizCorrectIndex === idx}
+                        onChange={() => setQuizCorrectIndex(idx)}
+                        className="accent-emerald-400 shrink-0"
+                        title="الإجابة الصحيحة"
+                      />
+                      <input
+                        value={val as string}
+                        onChange={(e) => (setter as React.Dispatch<React.SetStateAction<string>>)(e.target.value)}
+                        placeholder={ph as string}
+                        className="flex-1 rounded-xl bg-slate-950 border border-white/15 px-3 py-1.5 text-xs text-white outline-none"
+                      />
+                    </div>
+                  ))}
+                  <p className="text-[10px] text-emerald-300">اختر الدائرة بجانب الإجابة الصحيحة.</p>
                 </div>
               )}
 
@@ -1466,6 +1886,43 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
               })}
             </div>
 
+            {/* View-Once & Schedule Publish Bar */}
+            <div className="rounded-2xl bg-slate-900/70 border border-white/10 p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+              <label className="flex items-center gap-2 text-amber-200 font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draftViewOnce}
+                  onChange={(e) => setDraftViewOnce(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>مشاهدة لمرة واحدة فقط</span>
+              </label>
+
+              {settings.allowScheduledStories !== false && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-purple-200 font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={scheduleEnabled}
+                      onChange={(e) => setScheduleEnabled(e.target.checked)}
+                      className="accent-purple-400"
+                    />
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>جدولة النشر</span>
+                  </label>
+                  {scheduleEnabled && (
+                    <input
+                      type="datetime-local"
+                      value={scheduleAt}
+                      onChange={(e) => setScheduleAt(e.target.value)}
+                      className="rounded-xl bg-slate-950 border border-purple-400/40 px-2.5 py-1 text-[11px] text-white outline-none"
+                    />
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Publish Footer */}
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
@@ -1482,7 +1939,13 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 className="min-h-[42px] px-5 rounded-xl bg-gradient-to-r from-fuchsia-500 via-purple-500 to-cyan-400 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>{publishing ? 'جاري النشر...' : 'نشر القصة الآن'}</span>
+                <span>
+                  {publishing
+                    ? 'جاري النشر...'
+                    : scheduleEnabled && scheduleAt
+                    ? 'جدولة القصة'
+                    : 'نشر القصة الآن'}
+                </span>
               </button>
             </div>
           </div>
@@ -1507,6 +1970,27 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
             onClick={(e) => e.stopPropagation()}
             onPointerDown={() => settings.holdToPause && setPaused(true)}
             onPointerUp={() => settings.holdToPause && setPaused(false)}
+            onTouchStart={(e) => {
+              if (settings.enableSwipeGestures === false) return;
+              const t = e.touches[0];
+              if (t) viewerSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={(e) => {
+              if (settings.enableSwipeGestures === false || !viewerSwipeStartRef.current) return;
+              const t = e.changedTouches[0];
+              if (!t) return;
+              const dx = t.clientX - viewerSwipeStartRef.current.x;
+              const dy = Math.abs(t.clientY - viewerSwipeStartRef.current.y);
+              viewerSwipeStartRef.current = null;
+              if (Math.abs(dx) > 55 && dy < 45) {
+                if (dx > 0) {
+                  if (viewerIndex < visibleStories.length - 1) openStory(viewerIndex + 1);
+                  else setViewerIndex(null);
+                } else if (viewerIndex > 0) {
+                  openStory(viewerIndex - 1);
+                }
+              }
+            }}
           >
             {/* Floating Reactions */}
             <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden">
@@ -1628,6 +2112,28 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 >
                   <Settings className="w-3.5 h-3.5" />
                 </button>
+                {activeStory.isOwn && settings.allowPostPublishPrivacyEdit !== false && (
+                  <button
+                    type="button"
+                    onClick={() => setPrivacyModalOpen(true)}
+                    className="w-8 h-8 rounded-full bg-black/40 text-emerald-300 flex items-center justify-center cursor-pointer"
+                    aria-label="تعديل الخصوصية"
+                    title="تعديل خصوصية القصة بعد النشر"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {activeStory.isOwn && (
+                  <button
+                    type="button"
+                    onClick={() => setInsightsProOpen(true)}
+                    className="w-8 h-8 rounded-full bg-black/40 text-amber-300 flex items-center justify-center cursor-pointer"
+                    aria-label="التحليلات التفصيلية"
+                    title="التحليلات التفصيلية ونسبة الإكمال"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 {activeStory.isOwn && (
                   <button
                     type="button"
@@ -1714,6 +2220,30 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                     </div>
                   )}
                 </>
+              ) : activeStory.kind === 'voice' && activeStory.audioUrl ? (
+                <div className="relative z-20 w-full max-w-xs space-y-2.5">
+                  <div className="rounded-3xl bg-black/55 backdrop-blur-md border border-emerald-400/35 p-4 space-y-2.5">
+                    <div className="flex items-center justify-center gap-1.5 text-xs font-extrabold text-emerald-300">
+                      <Mic className="w-4 h-4" />
+                      <span>قصة صوتية</span>
+                    </div>
+                    <ChatAudioMessage
+                      src={activeStory.audioUrl}
+                      durationSec={activeStory.audioDurationSec || 0}
+                      isMine={Boolean(activeStory.isOwn)}
+                      transcript={
+                        settings.showSubtitlesByDefault !== false
+                          ? activeStory.subtitleText
+                          : undefined
+                      }
+                    />
+                  </div>
+                  {activeStory.text && activeStory.text !== 'قصة صوتية جديدة' && (
+                    <p className="text-xs font-bold text-white bg-black/45 rounded-xl p-2">
+                      {activeStory.text}
+                    </p>
+                  )}
+                </div>
               ) : activeStory.kind === 'video' && activeStory.mediaUrl ? (
                 <div className="relative z-20 w-full space-y-2">
                   <video
@@ -1784,6 +2314,43 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                 </div>
               )}
 
+              {/* Interactive Quiz Sticker */}
+              {activeStory.quiz && (
+                <div className="relative z-20 w-full max-w-xs rounded-2xl bg-black/60 backdrop-blur-md border border-amber-300/35 p-3 space-y-2 text-right">
+                  <p className="text-xs font-extrabold text-amber-200 flex items-center gap-1.5">
+                    <Award className="w-3.5 h-3.5" />
+                    <span>{activeStory.quiz.question}</span>
+                  </p>
+                  {(() => {
+                    const userChoice = currentUid ? activeStory.quiz?.votes[currentUid] : undefined;
+                    const answered = typeof userChoice === 'number';
+                    return activeStory.quiz.options.map((opt, idx) => {
+                      const isCorrect = idx === activeStory.quiz?.correctIndex;
+                      const isPicked = userChoice === idx;
+                      const cls = answered
+                        ? isCorrect
+                          ? 'bg-emerald-500/40 border-emerald-300 text-white'
+                          : isPicked
+                          ? 'bg-rose-500/40 border-rose-300 text-white'
+                          : 'bg-white/10 border-white/15 text-white/75'
+                        : 'bg-white/10 hover:bg-white/20 border-white/20 text-white';
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => void handleVoteQuiz(idx)}
+                          className={`w-full rounded-xl border px-3 py-2 text-xs font-bold flex items-center justify-between cursor-pointer ${cls}`}
+                        >
+                          <span>{opt}</span>
+                          {answered && isCorrect && <span>✓</span>}
+                          {answered && isPicked && !isCorrect && <span>✗</span>}
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
+              )}
+
               {/* Interactive Question Box Sticker */}
               {activeStory.questionBox && (
                 <form
@@ -1840,6 +2407,7 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
                   href={activeStory.linkUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => void recordStoryLinkClick(activeStory.id)}
                   className="relative z-20 px-3.5 py-2 rounded-xl bg-white/95 text-slate-950 text-xs font-extrabold flex items-center gap-1.5"
                 >
                   <Link2 className="w-3.5 h-3.5" />
@@ -2118,6 +2686,11 @@ export const StoriesBar: React.FC<StoriesBarProps> = ({
   return (
     <div className="space-y-3">
       {modals}
+      <ScheduledStoriesQueue
+        items={scheduledStories}
+        onPublishNow={handlePublishScheduledStoryNow}
+        onCancel={handleCancelScheduledStory}
+      />
 
       <div className={`rounded-2xl border p-3 sm:p-4 space-y-3 ${surfaceCls}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">

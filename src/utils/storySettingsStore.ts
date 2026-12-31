@@ -115,6 +115,17 @@ export interface StorySettings {
   notifyOnPollVote: boolean;
   saveDraftOnClose: boolean;
   confirmBeforeDelete: boolean;
+  // 7. Pro 2050 Story Features (Voice, Quiz, Subtitles, Schedule, Analytics)
+  defaultViewOnce?: boolean;
+  enableSwipeGestures?: boolean;
+  showSubtitlesByDefault?: boolean;
+  autoTranscribeVoiceStory?: boolean;
+  notifyOnQuizAnswer?: boolean;
+  notifyOnMention?: boolean;
+  allowScheduledStories?: boolean;
+  trackCompletionRate?: boolean;
+  allowPostPublishPrivacyEdit?: boolean;
+  autoShareBestAnswers?: boolean;
   updatedAtMs: number;
 }
 
@@ -184,6 +195,16 @@ export const DEFAULT_STORY_SETTINGS: StorySettings = {
   notifyOnPollVote: true,
   saveDraftOnClose: true,
   confirmBeforeDelete: false,
+  defaultViewOnce: false,
+  enableSwipeGestures: true,
+  showSubtitlesByDefault: true,
+  autoTranscribeVoiceStory: true,
+  notifyOnQuizAnswer: true,
+  notifyOnMention: true,
+  allowScheduledStories: true,
+  trackCompletionRate: true,
+  allowPostPublishPrivacyEdit: true,
+  autoShareBestAnswers: false,
   updatedAtMs: 0,
 };
 

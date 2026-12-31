@@ -109,11 +109,14 @@ export interface CloudStoryDoc {
   authorId: string;
   authorName: string;
   authorPhoto?: string;
-  kind: 'text' | 'image';
+  kind: 'text' | 'image' | 'voice';
   text: string;
   themeGradient: string;
   themeId?: string;
   mediaUrl?: string;
+  audioUrl?: string;
+  audioDurationSec?: number;
+  subtitleText?: string;
   audience?: 'everyone' | 'friends' | 'close_friends' | 'except' | 'only_selected' | 'only_me';
   targetViewerIds?: string[];
   excludedViewerIds?: string[];
@@ -122,6 +125,8 @@ export interface CloudStoryDoc {
   allowReshare?: boolean;
   protectContent?: boolean;
   showWatermark?: boolean;
+  viewOnce?: boolean;
+  viewOnceViewedIds?: string[];
   bgEffect?: string;
   fontId?: string;
   textAlign?: 'right' | 'center' | 'left';
@@ -135,20 +140,28 @@ export interface CloudStoryDoc {
   pollQuestion?: string;
   pollOptions?: string[];
   pollVotes?: Record<string, number>;
+  quizQuestion?: string;
+  quizOptions?: string[];
+  quizCorrectIndex?: number;
+  quizVotes?: Record<string, number>;
   questionPrompt?: string;
   questionAllowAnon?: boolean;
   questionResponses?: Array<{ uid: string; name: string; text: string; atMs: number; anonymous?: boolean }>;
   countdownTitle?: string;
   countdownTargetMs?: number;
+  mentions?: string[];
+  hashtags?: string[];
   locationLabel?: string;
   bookLabel?: string;
   musicLabel?: string;
   linkUrl?: string;
+  linkClicks?: number;
   durationSec?: number;
   createdAtMs: number;
   expiresAtMs: number;
   viewerIds: string[];
   viewerProfiles: CloudStoryViewer[];
+  completedViewerIds?: string[];
   viewsCount: number;
   reactions: Array<{ uid: string; name: string; emoji: string }>;
   replies: Array<{ uid: string; name: string; text: string; atMs: number }>;
@@ -169,11 +182,14 @@ export async function publishCloudStory(params: {
   authorId: string;
   authorName: string;
   authorPhoto?: string;
-  kind: 'text' | 'image';
+  kind: 'text' | 'image' | 'voice';
   text: string;
   themeGradient: string;
   themeId?: string;
   mediaUrl?: string;
+  audioUrl?: string;
+  audioDurationSec?: number;
+  subtitleText?: string;
   expiryHours?: number;
   audience?: CloudStoryDoc['audience'];
   targetViewerIds?: string[];
@@ -183,6 +199,7 @@ export async function publishCloudStory(params: {
   allowReshare?: boolean;
   protectContent?: boolean;
   showWatermark?: boolean;
+  viewOnce?: boolean;
   bgEffect?: string;
   fontId?: string;
   textAlign?: 'right' | 'center' | 'left';
@@ -195,10 +212,15 @@ export async function publishCloudStory(params: {
   pinnedHighlight?: boolean;
   pollQuestion?: string;
   pollOptions?: string[];
+  quizQuestion?: string;
+  quizOptions?: string[];
+  quizCorrectIndex?: number;
   questionPrompt?: string;
   questionAllowAnon?: boolean;
   countdownTitle?: string;
   countdownTargetMs?: number;
+  mentions?: string[];
+  hashtags?: string[];
   locationLabel?: string;
   bookLabel?: string;
   musicLabel?: string;
@@ -222,12 +244,16 @@ export async function publishCloudStory(params: {
     allowReshare: params.allowReshare ?? true,
     protectContent: params.protectContent ?? false,
     showWatermark: params.showWatermark ?? false,
+    viewOnce: Boolean(params.viewOnce),
+    viewOnceViewedIds: [],
     pinnedHighlight: Boolean(params.pinnedHighlight),
     createdAtMs: now,
     expiresAtMs,
     viewerIds: [],
     viewerProfiles: [],
+    completedViewerIds: [],
     viewsCount: 0,
+    linkClicks: 0,
     reactions: [],
     replies: [],
     createdAt: serverTimestamp(),
@@ -245,6 +271,15 @@ export async function publishCloudStory(params: {
   if (params.mediaUrl && params.mediaUrl.length <= 450000) {
     payload.mediaUrl = params.mediaUrl;
   }
+  if (params.audioUrl && params.audioUrl.length <= 480000) {
+    payload.audioUrl = params.audioUrl;
+  }
+  if (typeof params.audioDurationSec === 'number') {
+    payload.audioDurationSec = Math.max(1, Math.min(90, Math.round(params.audioDurationSec)));
+  }
+  if (params.subtitleText?.trim()) {
+    payload.subtitleText = params.subtitleText.trim().slice(0, 320);
+  }
   if (params.bgEffect) payload.bgEffect = params.bgEffect;
   if (params.fontId) payload.fontId = params.fontId;
   if (params.textAlign) payload.textAlign = params.textAlign;
@@ -258,11 +293,26 @@ export async function publishCloudStory(params: {
   if (params.bookLabel) payload.bookLabel = params.bookLabel.slice(0, 80);
   if (params.musicLabel) payload.musicLabel = params.musicLabel.slice(0, 80);
   if (params.linkUrl && /^https?:\/\//i.test(params.linkUrl)) payload.linkUrl = params.linkUrl.slice(0, 240);
-  if (typeof params.durationSec === 'number') payload.durationSec = Math.max(3, Math.min(15, params.durationSec));
+  if (typeof params.durationSec === 'number') payload.durationSec = Math.max(3, Math.min(60, params.durationSec));
+  const autoTags = extractHashtags(params.text);
+  const autoMentions = extractMentions(params.text);
+  const mergedTags = Array.from(new Set([...(params.hashtags ?? []), ...autoTags])).slice(0, 12);
+  const mergedMentions = Array.from(new Set([...(params.mentions ?? []), ...autoMentions])).slice(0, 10);
+  if (mergedTags.length > 0) payload.hashtags = mergedTags;
+  if (mergedMentions.length > 0) payload.mentions = mergedMentions;
   if (params.pollQuestion?.trim() && Array.isArray(params.pollOptions) && params.pollOptions.length >= 2) {
     payload.pollQuestion = params.pollQuestion.trim().slice(0, 120);
     payload.pollOptions = params.pollOptions.map((o) => o.trim().slice(0, 60)).filter(Boolean).slice(0, 4);
     payload.pollVotes = {};
+  }
+  if (params.quizQuestion?.trim() && Array.isArray(params.quizOptions) && params.quizOptions.length >= 2) {
+    const cleanOpts = params.quizOptions.map((o) => o.trim().slice(0, 60)).filter(Boolean).slice(0, 4);
+    if (cleanOpts.length >= 2) {
+      payload.quizQuestion = params.quizQuestion.trim().slice(0, 120);
+      payload.quizOptions = cleanOpts;
+      payload.quizCorrectIndex = Math.max(0, Math.min(cleanOpts.length - 1, params.quizCorrectIndex ?? 0));
+      payload.quizVotes = {};
+    }
   }
   if (params.questionPrompt?.trim()) {
     payload.questionPrompt = params.questionPrompt.trim().slice(0, 120);
@@ -345,11 +395,19 @@ export function subscribeCloudStories(onData: (items: CloudStoryDoc[]) => void):
               authorId: String(data.authorId || ''),
               authorName: String(data.authorName || 'عضو'),
               authorPhoto: typeof data.authorPhoto === 'string' ? data.authorPhoto : undefined,
-              kind: data.kind === 'image' ? ('image' as const) : ('text' as const),
+              kind:
+                data.kind === 'image'
+                  ? ('image' as const)
+                  : data.kind === 'voice'
+                  ? ('voice' as const)
+                  : ('text' as const),
               text: String(data.text || ''),
               themeGradient: String(data.themeGradient || STORY_GRADIENTS[0].css),
               themeId: typeof data.themeId === 'string' ? data.themeId : undefined,
               mediaUrl: typeof data.mediaUrl === 'string' ? data.mediaUrl : undefined,
+              audioUrl: typeof data.audioUrl === 'string' ? data.audioUrl : undefined,
+              audioDurationSec: typeof data.audioDurationSec === 'number' ? data.audioDurationSec : undefined,
+              subtitleText: typeof data.subtitleText === 'string' ? data.subtitleText : undefined,
               audience: (data.audience as CloudStoryDoc['audience']) || 'everyone',
               targetViewerIds: Array.isArray(data.targetViewerIds)
                 ? data.targetViewerIds.map((x) => String(x))
@@ -362,6 +420,10 @@ export function subscribeCloudStories(onData: (items: CloudStoryDoc[]) => void):
               allowReshare: data.allowReshare !== false,
               protectContent: Boolean(data.protectContent),
               showWatermark: Boolean(data.showWatermark),
+              viewOnce: Boolean(data.viewOnce),
+              viewOnceViewedIds: Array.isArray(data.viewOnceViewedIds)
+                ? data.viewOnceViewedIds.map((x) => String(x))
+                : [],
               bgEffect: typeof data.bgEffect === 'string' ? data.bgEffect : undefined,
               fontId: typeof data.fontId === 'string' ? data.fontId : undefined,
               textAlign:
@@ -384,21 +446,34 @@ export function subscribeCloudStories(onData: (items: CloudStoryDoc[]) => void):
                 data.pollVotes && typeof data.pollVotes === 'object'
                   ? (data.pollVotes as Record<string, number>)
                   : {},
+              quizQuestion: typeof data.quizQuestion === 'string' ? data.quizQuestion : undefined,
+              quizOptions: Array.isArray(data.quizOptions) ? data.quizOptions : undefined,
+              quizCorrectIndex: typeof data.quizCorrectIndex === 'number' ? data.quizCorrectIndex : 0,
+              quizVotes:
+                data.quizVotes && typeof data.quizVotes === 'object'
+                  ? (data.quizVotes as Record<string, number>)
+                  : {},
               questionPrompt: typeof data.questionPrompt === 'string' ? data.questionPrompt : undefined,
               questionAllowAnon: Boolean(data.questionAllowAnon),
               questionResponses: Array.isArray(data.questionResponses) ? data.questionResponses : [],
               countdownTitle: typeof data.countdownTitle === 'string' ? data.countdownTitle : undefined,
               countdownTargetMs:
                 typeof data.countdownTargetMs === 'number' ? data.countdownTargetMs : undefined,
+              mentions: Array.isArray(data.mentions) ? data.mentions.map((x) => String(x)) : [],
+              hashtags: Array.isArray(data.hashtags) ? data.hashtags.map((x) => String(x)) : [],
               locationLabel: typeof data.locationLabel === 'string' ? data.locationLabel : undefined,
               bookLabel: typeof data.bookLabel === 'string' ? data.bookLabel : undefined,
               musicLabel: typeof data.musicLabel === 'string' ? data.musicLabel : undefined,
               linkUrl: typeof data.linkUrl === 'string' ? data.linkUrl : undefined,
+              linkClicks: typeof data.linkClicks === 'number' ? data.linkClicks : 0,
               durationSec: typeof data.durationSec === 'number' ? data.durationSec : undefined,
               createdAtMs: Number(data.createdAtMs || toMs(data.createdAt)),
               expiresAtMs: Number(data.expiresAtMs || now + 86400000),
               viewerIds,
               viewerProfiles,
+              completedViewerIds: Array.isArray(data.completedViewerIds)
+                ? data.completedViewerIds.map((x) => String(x))
+                : [],
               viewsCount: Math.max(viewerIds.length, Number(data.viewsCount || 0)),
               reactions: Array.isArray(data.reactions) ? data.reactions : [],
               replies: Array.isArray(data.replies) ? data.replies : [],
@@ -451,10 +526,14 @@ export async function updateCloudStoryPrivacy(
     Pick<
       CloudStoryDoc,
       | 'audience'
+      | 'targetViewerIds'
+      | 'excludedViewerIds'
       | 'replyPolicy'
       | 'allowReactions'
       | 'allowReshare'
       | 'protectContent'
+      | 'showWatermark'
+      | 'viewOnce'
       | 'pinnedHighlight'
       | 'highlightAlbum'
       | 'expiresAtMs'
@@ -465,6 +544,62 @@ export async function updateCloudStoryPrivacy(
     ...patch,
     updatedAt: serverTimestamp(),
   });
+}
+
+export async function voteCloudStoryQuiz(
+  story: CloudStoryDoc,
+  voterUid: string,
+  optionIndex: number
+): Promise<void> {
+  if (!voterUid) return;
+  const nextVotes = { ...(story.quizVotes || {}), [voterUid]: optionIndex };
+  await updateDoc(doc(db, 'stories', story.id), {
+    quizVotes: nextVotes,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function markStoryCompleted(
+  story: CloudStoryDoc,
+  viewerUid: string
+): Promise<void> {
+  if (!viewerUid || story.authorId === viewerUid) return;
+  if ((story.completedViewerIds || []).includes(viewerUid)) return;
+  try {
+    await updateDoc(doc(db, 'stories', story.id), {
+      completedViewerIds: arrayUnion(viewerUid),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function recordStoryLinkClick(storyId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'stories', storyId), {
+      linkClicks: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // ignore
+  }
+}
+
+export async function markStoryViewOnceSeen(
+  story: CloudStoryDoc,
+  viewerUid: string
+): Promise<void> {
+  if (!viewerUid || story.authorId === viewerUid || !story.viewOnce) return;
+  if ((story.viewOnceViewedIds || []).includes(viewerUid)) return;
+  try {
+    await updateDoc(doc(db, 'stories', story.id), {
+      viewOnceViewedIds: arrayUnion(viewerUid),
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // ignore
+  }
 }
 
 export async function voteCloudStoryPoll(

@@ -11,7 +11,7 @@ import type {
   StoryThemePresetId,
 } from './storySettingsStore';
 
-export type StoryKind = 'text' | 'image' | 'video';
+export type StoryKind = 'text' | 'image' | 'video' | 'voice';
 
 export type StoryThemeId = StoryThemePresetId;
 
@@ -29,6 +29,13 @@ export interface StoryPollData {
   question: string;
   options: Array<{ id: string; text: string; votes: number }>;
   userVotedId?: string;
+}
+
+export interface StoryQuizData {
+  question: string;
+  options: string[];
+  correctIndex: number;
+  votes: Record<string, number>;
 }
 
 export interface StoryQuestionBoxData {
@@ -50,6 +57,9 @@ export interface UserStory {
   kind: StoryKind;
   text: string;
   mediaUrl?: string;
+  audioUrl?: string;
+  audioDurationSec?: number;
+  subtitleText?: string;
   themeId: StoryThemeId;
   fontId?: StoryFontId;
   bgEffect?: StoryBgEffect;
@@ -65,22 +75,29 @@ export interface UserStory {
   allowReshare?: boolean;
   protectContent?: boolean;
   showWatermark?: boolean;
+  viewOnce?: boolean;
   expiryHours?: StoryExpiryOption;
   expiresAtMs?: number;
+  scheduledForMs?: number;
   durationSec?: number;
   pinnedHighlight?: boolean;
   highlightAlbum?: string;
   archived?: boolean;
   poll?: StoryPollData;
+  quiz?: StoryQuizData;
   questionBox?: StoryQuestionBoxData;
   countdown?: StoryCountdownData;
+  mentions?: string[];
+  hashtags?: string[];
   locationLabel?: string;
   bookLabel?: string;
   musicLabel?: string;
   linkUrl?: string;
+  linkClicks?: number;
   createdAtMs: number;
   views: number;
   viewerNames?: string[];
+  completedViewerIds?: string[];
   reactions: Record<string, number>;
   replies: StoryReply[];
   viewed?: boolean;

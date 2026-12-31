@@ -14,24 +14,36 @@ import {
 } from 'firebase/firestore';
 import {
   ArrowRight,
+  BarChart3,
   Check,
   CheckCheck,
+  CheckCircle2,
   Clock,
   Copy,
   Download,
+  Edit3,
+  EyeOff,
+  Folder,
+  Forward,
   Image as ImageIcon,
+  Languages,
   Lock,
+  MapPin,
   MessageCircle,
+  MessageSquare,
   Mic,
   Phone,
+  Pin,
   RefreshCw,
   Reply,
   Search,
   Send,
+  Settings,
   ShieldAlert,
   Smile,
   Sparkles,
   Square,
+  Star,
   Trash2,
   UserCheck,
   UserMinus,
@@ -80,6 +92,51 @@ import {
 } from '../../utils/offlinePersistence';
 import { EmojiPickerPopover } from './EmojiPickerPopover';
 import { ChatAudioMessage } from './ChatAudioMessage';
+import {
+  ChatQuickSettingsDrawer,
+  CreateChatPollModal,
+  ForwardMessageModal,
+  ScheduleMessageModal,
+  SharedChatGalleryModal,
+  ViewOnceMediaViewer,
+} from './ChatProModals';
+import {
+  QUICK_CHAT_REACTIONS,
+  extractChatMentions,
+  loadScheduledChatMessages,
+  saveScheduledChatMessages,
+  startLiveVoiceTranscript,
+  translateChatText,
+  type ScheduledChatMessage,
+} from '../../utils/chatProHelpers';
+import {
+  AssignChatFolderModal,
+  ChatTasksModal,
+  LockedChatsPinModal,
+  MessageThreadModal,
+  QuickTemplatesModal,
+} from './ChatSuitePlusModals';
+import {
+  CHAT_CUSTOM_FOLDERS,
+  loadChatDraft,
+  loadChatFolderAssignments,
+  loadChatTasks,
+  loadChatThreads,
+  loadLockedChatIds,
+  loadQuickTemplates,
+  parseRichMessageSegments,
+  requestCurrentLocationUrl,
+  saveChatDraft,
+  saveChatFolderAssignments,
+  saveChatTasks,
+  saveChatThreads,
+  saveLockedChatIds,
+  saveQuickTemplates,
+  type ChatCustomFolderId,
+  type ChatTaskItem,
+  type ChatThreadReply,
+  type QuickReplyTemplate,
+} from '../../utils/superSuiteStore';
 import { WritingSuggestionsModal } from './WritingSuggestionsModal';
 import { UniversalVideoPlayer } from '../UniversalVideoPlayer';
 import {
@@ -102,6 +159,7 @@ interface ChatPanelProps {
   onSelectPeer: (peerId: string | null) => void;
   onStartCall: (peer: RegisteredUser, callType: CallType) => void;
   settings: AppSettings;
+  onUpdateSettings?: (patch: Partial<AppSettings>) => void;
   onToast: (msg: string) => void;
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
   pendingAttachment?: CreativeAttachmentPayload | null;
@@ -192,6 +250,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   onSelectPeer,
   onStartCall,
   settings,
+  onUpdateSettings,
   onToast,
   variant = 'cosmic',
   pendingAttachment = null,
@@ -241,9 +300,51 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const recordTimerRef = useRef<number | null>(null);
   const recordingStartMsRef = useRef<number>(0);
   const cancelRecordRef = useRef<boolean>(false);
+  const stopTranscriptRef = useRef<(() => void) | null>(null);
+  const liveTranscriptRef = useRef<string>('');
+  const lastTypingWriteRef = useRef<number>(0);
+  const typingClearTimerRef = useRef<number | null>(null);
+  const swipeStartRef = useRef<{ msgId: string; x: number; y: number } | null>(null);
+  const autoTranslatedIdsRef = useRef<Set<string>>(new Set());
+
+  // Pro chat modals & interactive state
+  const [forwardMsg, setForwardMsg] = useState<DirectChatMessage | null>(null);
+  const [pollModalOpen, setPollModalOpen] = useState(false);
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
+  const [viewOnceMsg, setViewOnceMsg] = useState<DirectChatMessage | null>(null);
+  const [sendAsViewOnce, setSendAsViewOnce] = useState(false);
+  const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
+  const [editingMsg, setEditingMsg] = useState<DirectChatMessage | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [translatedMap, setTranslatedMap] = useState<Record<string, string>>({});
+  const [translatingIds, setTranslatingIds] = useState<Record<string, boolean>>({});
+  const [inChatSearchOpen, setInChatSearchOpen] = useState(false);
+  const [inChatSearchQuery, setInChatSearchQuery] = useState('');
+  const [scheduledMessages, setScheduledMessages] = useState<ScheduledChatMessage[]>([]);
+  const [liveTranscriptPreview, setLiveTranscriptPreview] = useState('');
+  const [archivedLocalIds, setArchivedLocalIds] = useState<string[]>([]);
+  const [peerTypingState, setPeerTypingState] = useState<'idle' | 'typing' | 'recording'>('idle');
+
+  // Chats Pro+ state (folders, locked vault, slash templates, tasks, threads)
+  const [activeFolder, setActiveFolder] = useState<ChatCustomFolderId>(
+    (settings.chatDefaultFolder as ChatCustomFolderId) || 'all'
+  );
+  const [folderMap, setFolderMap] = useState<Record<string, ChatCustomFolderId>>({});
+  const [lockedChatIds, setLockedChatIds] = useState<string[]>([]);
+  const [lockedUnlocked, setLockedUnlocked] = useState(false);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [quickTemplates, setQuickTemplates] = useState<QuickReplyTemplate[]>([]);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [chatTasks, setChatTasks] = useState<ChatTaskItem[]>([]);
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const [threadMsg, setThreadMsg] = useState<DirectChatMessage | null>(null);
+  const [threadsMap, setThreadsMap] = useState<Record<string, ChatThreadReply[]>>({});
 
   const myUid = auth.currentUser?.uid ?? currentUser?.uid ?? '';
-  const [directoryTab, setDirectoryTab] = useState<'all' | 'friends' | 'requests'>('all');
+  const [directoryTab, setDirectoryTab] = useState<'all' | 'friends' | 'requests' | 'archived'>('all');
   const [presenceFilter, setPresenceFilter] = useState<'all' | 'online' | 'offline'>('all');
   const [inviteOpen, setInviteOpen] = useState(false);
   const [refreshingUsers, setRefreshingUsers] = useState(false);
@@ -252,6 +353,130 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   const [socialRequests, setSocialRequests] = useState<
     Record<string, SocialRequestRecord>
   >(() => loadSocialRequestsMap());
+
+  // Load scheduled messages, archived threads, folders, locks, templates & tasks
+  useEffect(() => {
+    if (!myUid) return;
+    setScheduledMessages(loadScheduledChatMessages(myUid));
+    setFolderMap(loadChatFolderAssignments(myUid));
+    setLockedChatIds(loadLockedChatIds(myUid));
+    setQuickTemplates(loadQuickTemplates(myUid));
+    setChatTasks(loadChatTasks(myUid));
+    try {
+      const raw = localStorage.getItem(`assem_archived_chats_${myUid}`);
+      setArchivedLocalIds(raw ? (JSON.parse(raw) as string[]) : []);
+    } catch {
+      setArchivedLocalIds([]);
+    }
+  }, [myUid]);
+
+  // Auto-load & persist draft and message threads per active chat
+  const prevChatIdForDraftRef = useRef<string | null>(null);
+  useEffect(() => {
+    const cid = myUid && selectedPeerId && myUid !== selectedPeerId ? buildChatId(myUid, selectedPeerId) : null;
+    if (prevChatIdForDraftRef.current !== cid) {
+      prevChatIdForDraftRef.current = cid;
+      if (cid) {
+        if (settings.chatAutoSaveDrafts !== false) {
+          setDraft(loadChatDraft(cid));
+        }
+        setThreadsMap(loadChatThreads(cid));
+      } else {
+        setThreadsMap({});
+      }
+    }
+  }, [myUid, selectedPeerId, settings.chatAutoSaveDrafts]);
+
+  useEffect(() => {
+    if (settings.chatAutoSaveDrafts === false) return;
+    const cid = myUid && selectedPeerId && myUid !== selectedPeerId ? buildChatId(myUid, selectedPeerId) : null;
+    if (cid) saveChatDraft(cid, draft);
+  }, [myUid, selectedPeerId, draft, settings.chatAutoSaveDrafts]);
+
+
+  // Auto-dispatch due scheduled messages every 15 seconds when online
+  useEffect(() => {
+    if (!myUid || scheduledMessages.length === 0) return;
+    const flushDue = async () => {
+      if (!auth.currentUser || !navigator.onLine) return;
+      const now = Date.now();
+      const due = scheduledMessages.filter((s) => s.sendAtMs <= now);
+      if (due.length === 0) return;
+      const remaining = scheduledMessages.filter((s) => s.sendAtMs > now);
+      setScheduledMessages(remaining);
+      saveScheduledChatMessages(myUid, remaining);
+      const activeUid = auth.currentUser.uid;
+      const myName = (currentUser?.displayName || settings.userName || 'مستخدم').slice(0, 80);
+      for (const item of due) {
+        try {
+          const cid = buildChatId(activeUid, item.peerId);
+          const mid = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const isA = activeUid < item.peerId;
+          await setDoc(
+            doc(db, 'chats', cid),
+            {
+              chatId: cid,
+              userA: isA ? activeUid : item.peerId,
+              userB: isA ? item.peerId : activeUid,
+              userAName: isA ? myName : item.peerName,
+              userBName: isA ? item.peerName : myName,
+              lastMessageText: item.text.slice(0, 200),
+              lastMessageSenderId: activeUid,
+              lastMessageStatus: 'sent',
+              unreadForA: isA ? 0 : increment(1),
+              unreadForB: isA ? increment(1) : 0,
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+          await setDoc(doc(db, 'chats', cid, 'messages', mid), {
+            id: mid,
+            chatId: cid,
+            senderId: activeUid,
+            recipientId: item.peerId,
+            senderName: myName,
+            text: item.text,
+            messageType: 'text',
+            scheduledForMs: item.sendAtMs,
+            status: 'sent',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // ignore transient failure
+        }
+      }
+      onToast(`تم إرسال ${due.length} رسالة مجدولة بنجاح`);
+    };
+    void flushDue();
+    const timer = window.setInterval(() => void flushDue(), 15000);
+    return () => window.clearInterval(timer);
+  }, [myUid, scheduledMessages, currentUser?.displayName, settings.userName, onToast]);
+
+  // Auto-translate incoming text messages when enabled in settings
+  useEffect(() => {
+    if (!settings.chatAutoTranslateEnabled || !myUid || messages.length === 0) return;
+    const incoming = messages
+      .filter(
+        (m) =>
+          m.senderId !== myUid &&
+          (!m.messageType || m.messageType === 'text') &&
+          m.text.trim().length > 1 &&
+          !autoTranslatedIdsRef.current.has(m.id) &&
+          !translatedMap[m.id]
+      )
+      .slice(-5);
+    if (incoming.length === 0) return;
+    const targetLang = settings.appLanguage || 'ar';
+    incoming.forEach((msg) => {
+      autoTranslatedIdsRef.current.add(msg.id);
+      void translateChatText(msg.text, targetLang).then((res) => {
+        if (res && res !== msg.text.trim()) {
+          setTranslatedMap((prev) => ({ ...prev, [msg.id]: res }));
+        }
+      });
+    });
+  }, [settings.chatAutoTranslateEnabled, settings.appLanguage, myUid, messages, translatedMap]);
 
   // Keep friend/message requests 100% synced from real-time Firestore chatThreads
   useEffect(() => {
@@ -325,10 +550,44 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     [incomingRequests]
   );
 
-  // Filtered directory users for search & presence filter
+  // Filtered directory users for search, archive, custom folders, locked vault & presence filter
   const visibleUsers = useMemo(() => {
     const q = directorySearch.trim().toLowerCase();
-    let base = directoryTab === 'friends' ? friendsList : allKnownUsers;
+    const archivedSet = new Set(archivedLocalIds);
+    const lockedSet = new Set(lockedChatIds);
+    const isUserArchived = (u: RegisteredUser) => {
+      if (!myUid) return false;
+      return archivedSet.has(buildChatId(myUid, u.uid));
+    };
+    const isUserLocked = (u: RegisteredUser) => {
+      if (!myUid) return false;
+      return lockedSet.has(buildChatId(myUid, u.uid));
+    };
+    let base: RegisteredUser[];
+    if (directoryTab === 'friends') {
+      base = friendsList;
+    } else if (directoryTab === 'archived') {
+      base = allKnownUsers.filter(isUserArchived);
+    } else if (activeFolder === 'locked') {
+      base = lockedUnlocked ? allKnownUsers.filter(isUserLocked) : [];
+    } else if (activeFolder === 'unread') {
+      base = allKnownUsers.filter((u) => {
+        if (!myUid) return false;
+        const th = chatThreads.find((t) => t.chatId === buildChatId(myUid, u.uid));
+        if (!th) return false;
+        return (th.userA === myUid ? th.unreadForA : th.unreadForB) > 0;
+      });
+    } else if (activeFolder !== 'all') {
+      base = allKnownUsers.filter((u) => {
+        if (!myUid) return false;
+        const cid = buildChatId(myUid, u.uid);
+        return !isUserLocked(u) && folderMap[cid] === activeFolder;
+      });
+    } else {
+      base = allKnownUsers.filter(
+        (u) => !isUserLocked(u) && (settings.chatShowArchiveFolder === false || !isUserArchived(u))
+      );
+    }
     if (directoryTab === 'all' && presenceFilter !== 'all') {
       base = base.filter((u) =>
         presenceFilter === 'online'
@@ -343,7 +602,21 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         (u.role ?? '').toLowerCase().includes(q) ||
         (u.bio ?? '').toLowerCase().includes(q)
     );
-  }, [allKnownUsers, friendsList, directoryTab, directorySearch, presenceFilter]);
+  }, [
+    allKnownUsers,
+    friendsList,
+    directoryTab,
+    directorySearch,
+    presenceFilter,
+    archivedLocalIds,
+    lockedChatIds,
+    lockedUnlocked,
+    activeFolder,
+    folderMap,
+    chatThreads,
+    myUid,
+    settings.chatShowArchiveFolder,
+  ]);
 
   const handleRefreshUsersDirectory = async () => {
     setRefreshingUsers(true);
@@ -464,6 +737,22 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     if (!myUid || !selectedPeerId || myUid === selectedPeerId) return null;
     return buildChatId(myUid, selectedPeerId);
   }, [myUid, selectedPeerId]);
+
+  // Listen to peer live typing/recording state from active thread
+  useEffect(() => {
+    if (!activeChatId || !selectedPeer || !myUid) {
+      setPeerTypingState('idle');
+      return;
+    }
+    const thread = chatThreads.find((t) => t.chatId === activeChatId);
+    const peerEntry = thread?.typingBy?.[selectedPeer.uid];
+    if (peerEntry && Date.now() - peerEntry.atMs < 9000 && peerEntry.state !== 'idle') {
+      setPeerTypingState(peerEntry.state);
+      const t = window.setTimeout(() => setPeerTypingState('idle'), 9000);
+      return () => window.clearTimeout(t);
+    }
+    setPeerTypingState('idle');
+  }, [activeChatId, selectedPeer, myUid, chatThreads]);
 
   const activeThread = useMemo(() => {
     if (!activeChatId) return null;
@@ -652,7 +941,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           const data = d.data();
           const rawType = data.messageType;
           const messageType: ChatMessageType =
-            rawType === 'image' || rawType === 'audio' || rawType === 'video'
+            rawType === 'image' ||
+            rawType === 'audio' ||
+            rawType === 'video' ||
+            rawType === 'poll'
               ? rawType
               : 'text';
           const rawReply = data.replyTo as Record<string, unknown> | undefined;
@@ -666,7 +958,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   messageType:
                     rawReply.messageType === 'image' ||
                     rawReply.messageType === 'audio' ||
-                    rawReply.messageType === 'video'
+                    rawReply.messageType === 'video' ||
+                    rawReply.messageType === 'poll'
                       ? rawReply.messageType
                       : 'text',
                 }
@@ -696,7 +989,33 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
               typeof data.audioDurationSec === 'number'
                 ? data.audioDurationSec
                 : undefined,
+            audioTranscript:
+              typeof data.audioTranscript === 'string' ? data.audioTranscript : undefined,
             replyTo,
+            reactions:
+              data.reactions && typeof data.reactions === 'object'
+                ? (data.reactions as Record<string, string>)
+                : undefined,
+            pinned: Boolean(data.pinned),
+            starredByIds: Array.isArray(data.starredByIds)
+              ? data.starredByIds.map((x) => String(x))
+              : undefined,
+            forwardedFromName:
+              typeof data.forwardedFromName === 'string' ? data.forwardedFromName : undefined,
+            viewOnce: Boolean(data.viewOnce),
+            viewedByIds: Array.isArray(data.viewedByIds)
+              ? data.viewedByIds.map((x) => String(x))
+              : undefined,
+            poll:
+              data.poll && typeof data.poll === 'object'
+                ? (data.poll as DirectChatMessage['poll'])
+                : undefined,
+            mentions: Array.isArray(data.mentions)
+              ? data.mentions.map((x) => String(x))
+              : undefined,
+            editedAtMs: typeof data.editedAtMs === 'number' ? data.editedAtMs : undefined,
+            disappearAtMs:
+              typeof data.disappearAtMs === 'number' ? data.disappearAtMs : undefined,
             status: (data.status as MessageStatus) ?? 'sent',
             createdAtMs: toMs(data.createdAt),
             deliveredAtMs: data.deliveredAt ? toMs(data.deliveredAt) : undefined,
@@ -799,6 +1118,10 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     mediaChunkCount?: number;
     mediaSizeBytes?: number;
     audioDurationSec?: number;
+    audioTranscript?: string;
+    forwardedFromName?: string;
+    viewOnce?: boolean;
+    poll?: DirectChatMessage['poll'];
   }) => {
     if (!selectedPeer || !myUid) return false;
     // STRICT GATE: Block ALL outgoing messages until the OTHER party accepts the message request
@@ -857,6 +1180,25 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     }
     if (typeof payload.audioDurationSec === 'number') {
       baseMsgDoc.audioDurationSec = Math.max(0, Math.round(payload.audioDurationSec));
+    }
+    if (payload.audioTranscript?.trim()) {
+      baseMsgDoc.audioTranscript = payload.audioTranscript.trim().slice(0, 1200);
+    }
+    if (payload.forwardedFromName && settings.chatAllowForwardedTag !== false) {
+      baseMsgDoc.forwardedFromName = payload.forwardedFromName.slice(0, 80);
+    }
+    if (payload.viewOnce) {
+      baseMsgDoc.viewOnce = true;
+      baseMsgDoc.viewedByIds = [];
+    }
+    if (payload.poll) {
+      baseMsgDoc.poll = payload.poll;
+    }
+    const foundMentions = extractChatMentions(payload.text);
+    if (foundMentions.length > 0) baseMsgDoc.mentions = foundMentions;
+    if ((settings.chatDefaultDisappearHours ?? 0) > 0) {
+      baseMsgDoc.disappearAtMs =
+        nowMs + (settings.chatDefaultDisappearHours ?? 0) * 3600_000;
     }
     if (replyingTo) {
       baseMsgDoc.replyTo = {
@@ -988,10 +1330,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           messageType: 'image',
           mediaDataUrl: compressed,
           mediaName: pendingMedia.file.name || 'image.jpg',
+          viewOnce: sendAsViewOnce,
         });
         if (ok) {
           setDraft('');
           setPendingMedia(null);
+          setSendAsViewOnce(false);
           setEmojiOpen(false);
         }
       } else if (pendingMedia?.kind === 'video') {
@@ -1177,6 +1521,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         );
         const chunks = [...audioChunksRef.current];
         const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+        const finalTranscript = liveTranscriptRef.current.trim();
+        stopTranscriptRef.current?.();
+        stopTranscriptRef.current = null;
+        liveTranscriptRef.current = '';
+        setLiveTranscriptPreview('');
+        emitTypingSignal('idle');
         stopRecordingTracksOnly();
 
         if (wasCancelled || chunks.length === 0) return;
@@ -1200,6 +1550,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
             mediaDataUrl: dataUrl,
             mediaName: `voice_${Date.now()}.webm`,
             audioDurationSec: durationSec,
+            audioTranscript: finalTranscript || undefined,
           });
         } catch {
           onToast('تعذر حفظ المقطع الصوتي وإرساله');
@@ -1212,6 +1563,19 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       setIsRecording(true);
       setRecordingSeconds(0);
       setEmojiOpen(false);
+      liveTranscriptRef.current = '';
+      setLiveTranscriptPreview('');
+      emitTypingSignal('recording');
+
+      if (settings.chatAutoTranscribeVoice !== false) {
+        stopTranscriptRef.current = startLiveVoiceTranscript(
+          settings.appLanguage || 'ar',
+          (t) => {
+            liveTranscriptRef.current = t;
+            setLiveTranscriptPreview(t);
+          }
+        );
+      }
 
       recordTimerRef.current = window.setInterval(() => {
         const elapsed = Math.floor((Date.now() - recordingStartMsRef.current) / 1000);
@@ -1224,6 +1588,238 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
     } catch {
       stopRecordingTracksOnly();
       onToast('تعذر الوصول للميكروفون، يرجى منح الإذن من المتصفح');
+    }
+  };
+
+  // --- Pro Chat Action Handlers ---
+  const emitTypingSignal = (nextState: 'typing' | 'recording' | 'idle') => {
+    if (settings.chatTypingIndicatorEnabled === false) return;
+    if (!activeChatId || !myUid || !auth.currentUser || !navigator.onLine) return;
+    const now = Date.now();
+    if (nextState === 'typing' && now - lastTypingWriteRef.current < 2200) return;
+    lastTypingWriteRef.current = now;
+    void updateDoc(doc(db, 'chats', activeChatId), {
+      [`typingBy.${myUid}`]: { state: nextState, atMs: now },
+    }).catch(() => {});
+  };
+
+  const handleToggleReaction = async (msg: DirectChatMessage, emoji: string) => {
+    setReactionPickerMsgId(null);
+    if (!activeChatId || !myUid) return;
+    const cur = msg.reactions || {};
+    const next = { ...cur };
+    if (next[myUid] === emoji) delete next[myUid];
+    else next[myUid] = emoji;
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, reactions: next } : m)));
+    try {
+      await updateDoc(doc(db, 'chats', activeChatId, 'messages', msg.id), {
+        reactions: next,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // keep optimistic UI
+    }
+  };
+
+  const handleTogglePinMessage = async (msg: DirectChatMessage) => {
+    if (!activeChatId) return;
+    const nextPinned = !msg.pinned;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, pinned: nextPinned } : m))
+    );
+    try {
+      await updateDoc(doc(db, 'chats', activeChatId, 'messages', msg.id), {
+        pinned: nextPinned,
+        updatedAt: serverTimestamp(),
+      });
+      onToast(nextPinned ? 'تم تثبيت الرسالة أعلى المحادثة' : 'تم إلغاء تثبيت الرسالة');
+    } catch {
+      onToast('تعذر تحديث تثبيت الرسالة');
+    }
+  };
+
+  const handleToggleStarMessage = async (msg: DirectChatMessage) => {
+    if (!activeChatId || !myUid) return;
+    const list = msg.starredByIds || [];
+    const next = list.includes(myUid) ? list.filter((x) => x !== myUid) : [...list, myUid];
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, starredByIds: next } : m))
+    );
+    try {
+      await updateDoc(doc(db, 'chats', activeChatId, 'messages', msg.id), {
+        starredByIds: next,
+        updatedAt: serverTimestamp(),
+      });
+      onToast(list.includes(myUid) ? 'أُزيلت النجمة من الرسالة' : 'تم تمييز الرسالة بنجمة ⭐');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveEditedMessage = async () => {
+    if (!editingMsg || !activeChatId || !editDraft.trim()) return;
+    const clean = editDraft.trim().slice(0, 4000);
+    const nowMs = Date.now();
+    setMessages((prev) =>
+      prev.map((m) => (m.id === editingMsg.id ? { ...m, text: clean, editedAtMs: nowMs } : m))
+    );
+    const targetId = editingMsg.id;
+    setEditingMsg(null);
+    setEditDraft('');
+    try {
+      await updateDoc(doc(db, 'chats', activeChatId, 'messages', targetId), {
+        text: clean,
+        editedAtMs: nowMs,
+        updatedAt: serverTimestamp(),
+      });
+      onToast('تم تعديل الرسالة');
+    } catch {
+      onToast('تعذر حفظ تعديل الرسالة');
+    }
+  };
+
+  const handleTranslateMessage = async (msg: DirectChatMessage) => {
+    if (!msg.text.trim()) return;
+    if (translatedMap[msg.id]) {
+      setTranslatedMap((prev) => {
+        const next = { ...prev };
+        delete next[msg.id];
+        return next;
+      });
+      return;
+    }
+    setTranslatingIds((prev) => ({ ...prev, [msg.id]: true }));
+    try {
+      const targetLang = settings.appLanguage || 'en';
+      const result = await translateChatText(msg.text, targetLang === 'ar' ? 'en' : targetLang);
+      if (result) {
+        setTranslatedMap((prev) => ({ ...prev, [msg.id]: result }));
+      } else {
+        onToast('تعذر ترجمة الرسالة الآن');
+      }
+    } finally {
+      setTranslatingIds((prev) => ({ ...prev, [msg.id]: false }));
+    }
+  };
+
+  const handleVoteChatPoll = async (msg: DirectChatMessage, optionIdx: number) => {
+    if (!activeChatId || !myUid || !msg.poll) return;
+    const nextPoll = {
+      ...msg.poll,
+      votes: { ...(msg.poll.votes || {}), [myUid]: optionIdx },
+    };
+    setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, poll: nextPoll } : m)));
+    try {
+      await updateDoc(doc(db, 'chats', activeChatId, 'messages', msg.id), {
+        poll: nextPoll,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleForwardMessageToPeers = async (peerIds: string[], msg: DirectChatMessage) => {
+    if (!auth.currentUser) {
+      onToast('يلزم الاتصال لإعادة التوجيه');
+      return;
+    }
+    const activeUid = auth.currentUser.uid;
+    const myName = (currentUser?.displayName || settings.userName || 'مستخدم').slice(0, 80);
+    for (const peerId of peerIds) {
+      const peer = allKnownUsers.find((u) => u.uid === peerId);
+      if (!peer) continue;
+      const cid = buildChatId(activeUid, peerId);
+      const mid = `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const isA = activeUid < peerId;
+      await setDoc(
+        doc(db, 'chats', cid),
+        {
+          chatId: cid,
+          userA: isA ? activeUid : peerId,
+          userB: isA ? peerId : activeUid,
+          userAName: isA ? myName : peer.displayName,
+          userBName: isA ? peer.displayName : myName,
+          lastMessageText: describeMessagePreview(msg).slice(0, 200),
+          lastMessageSenderId: activeUid,
+          lastMessageStatus: 'sent',
+          unreadForA: isA ? 0 : increment(1),
+          unreadForB: isA ? increment(1) : 0,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      await setDoc(doc(db, 'chats', cid, 'messages', mid), {
+        id: mid,
+        chatId: cid,
+        senderId: activeUid,
+        recipientId: peerId,
+        senderName: myName,
+        text: msg.text,
+        messageType: msg.messageType || 'text',
+        ...(msg.mediaDataUrl ? { mediaDataUrl: msg.mediaDataUrl } : {}),
+        ...(msg.mediaName ? { mediaName: msg.mediaName } : {}),
+        forwardedFromName: msg.senderName,
+        status: 'sent',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    onToast(`تمت إعادة توجيه الرسالة إلى ${peerIds.length} محادثة`);
+  };
+
+  const handleScheduleCurrentDraft = (sendAtMs: number) => {
+    const clean = draft.trim();
+    if (!clean || !selectedPeer || !myUid) {
+      onToast('اكتب نص الرسالة أولاً ثم اختر وقت الجدولة');
+      return;
+    }
+    const item: ScheduledChatMessage = {
+      id: `sch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      peerId: selectedPeer.uid,
+      peerName: selectedPeer.displayName,
+      text: clean,
+      sendAtMs,
+      createdAtMs: Date.now(),
+      messageType: 'text',
+    };
+    const next = [...scheduledMessages, item].sort((a, b) => a.sendAtMs - b.sendAtMs);
+    setScheduledMessages(next);
+    saveScheduledChatMessages(myUid, next);
+    setDraft('');
+    onToast('تمت جدولة الرسالة بنجاح');
+  };
+
+  const handleToggleArchiveActiveChat = () => {
+    if (!activeChatId || !myUid) return;
+    const isArch = archivedLocalIds.includes(activeChatId);
+    const next = isArch
+      ? archivedLocalIds.filter((id) => id !== activeChatId)
+      : [...archivedLocalIds, activeChatId];
+    setArchivedLocalIds(next);
+    try {
+      localStorage.setItem(`assem_archived_chats_${myUid}`, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    onToast(isArch ? 'تم إلغاء أرشفة المحادثة' : 'تم نقل المحادثة إلى الأرشيف');
+  };
+
+  const handleOpenViewOnce = async (msg: DirectChatMessage) => {
+    setViewOnceMsg(msg);
+    if (!activeChatId || !myUid || msg.senderId === myUid) return;
+    if ((msg.viewedByIds || []).includes(myUid)) return;
+    const nextIds = [...(msg.viewedByIds || []), myUid];
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, viewedByIds: nextIds } : m))
+    );
+    try {
+      await updateDoc(doc(db, 'chats', activeChatId, 'messages', msg.id), {
+        viewedByIds: nextIds,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // ignore
     }
   };
 
@@ -1700,6 +2296,61 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                     </span>
                   )}
                 </button>
+                {settings.chatShowArchiveFolder !== false && (
+                  <button
+                    type="button"
+                    onClick={() => setDirectoryTab('archived')}
+                    className={`py-2 px-3 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      directoryTab === 'archived'
+                        ? 'bg-purple-500/25 border-purple-300 text-purple-100'
+                        : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-purple-400/40'
+                    }`}
+                  >
+                    <span>الأرشيف ({archivedLocalIds.length})</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Custom Folders & Locked Vault Strip */}
+              <div className="flex items-center gap-1.5 overflow-x-auto cosmic-scroll pb-0.5 shrink-0">
+                {CHAT_CUSTOM_FOLDERS.map((f) => {
+                  const isActive = directoryTab === 'all' && activeFolder === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        setDirectoryTab('all');
+                        if (f.id === 'locked' && !lockedUnlocked) {
+                          setPinModalOpen(true);
+                          return;
+                        }
+                        setActiveFolder(f.id);
+                      }}
+                      className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0 flex items-center gap-1 ${
+                        isActive
+                          ? 'bg-amber-400/25 border-amber-300 text-amber-100'
+                          : 'bg-slate-950/60 border-white/10 text-slate-300 hover:border-white/25'
+                      }`}
+                    >
+                      <span>{f.emoji}</span>
+                      <span>{f.label}</span>
+                      {f.id === 'locked' && lockedChatIds.length > 0 && (
+                        <span className="text-[10px] tabular-nums opacity-80">({lockedChatIds.length})</span>
+                      )}
+                    </button>
+                  );
+                })}
+                {settings.chatTaskRemindersEnabled !== false && (
+                  <button
+                    type="button"
+                    onClick={() => setTasksOpen(true)}
+                    className="px-2.5 py-1 rounded-xl border border-emerald-400/40 bg-emerald-500/15 text-emerald-200 text-[11px] font-bold whitespace-nowrap cursor-pointer shrink-0 flex items-center gap-1"
+                  >
+                    <CheckCircle2 className="w-3 h-3" />
+                    <span>المهام ({chatTasks.filter((t) => !t.done).length})</span>
+                  </button>
+                )}
               </div>
 
               {/* Presence filter chips inside the All Users tab (easily inspect offline/old members) */}
@@ -2156,8 +2807,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                   <h3 className="font-display font-extrabold text-sm sm:text-base text-white truncate">
                     {selectedPeer.displayName}
                   </h3>
-                  <p className={`text-xs truncate ${getPresenceBadge(selectedPeer).textClass}`}>
-                    {getPresenceBadge(selectedPeer).active
+                  <p className={`text-xs truncate ${
+                    peerTypingState !== 'idle'
+                      ? 'text-emerald-300 font-bold animate-pulse'
+                      : getPresenceBadge(selectedPeer).textClass
+                  }`}>
+                    {peerTypingState === 'recording'
+                      ? '● يسجّل رسالة صوتية الآن...'
+                      : peerTypingState === 'typing'
+                      ? '● يكتب الآن...'
+                      : getPresenceBadge(selectedPeer).active
                       ? `● ${getPresenceBadge(selectedPeer).label}`
                       : selectedPeer.lastSeenMs
                       ? `● غير نشط • آخر ظهور ${formatArabicTime(selectedPeer.lastSeenMs)}`
@@ -2220,8 +2879,129 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                     <Video className="w-4 h-4" />
                     <span className="hidden sm:inline">مكالمة فيديو</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setInChatSearchOpen((v) => !v)}
+                    title="بحث داخل المحادثة"
+                    className="p-2 rounded-xl bg-slate-900/95 hover:bg-white/10 border border-white/15 text-slate-200 cursor-pointer"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setGalleryOpen(true)}
+                    title="الوسائط والروابط والمثبتة"
+                    className="p-2 rounded-xl bg-slate-900/95 hover:bg-cyan-500/20 border border-cyan-400/35 text-cyan-200 cursor-pointer"
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleArchiveActiveChat}
+                    title="أرشفة / إلغاء أرشفة المحادثة"
+                    className={`p-2 rounded-xl border cursor-pointer ${
+                      activeChatId && archivedLocalIds.includes(activeChatId)
+                        ? 'bg-purple-500/25 border-purple-300 text-purple-100'
+                        : 'bg-slate-900/95 hover:bg-white/10 border-white/15 text-slate-200'
+                    }`}
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setFolderModalOpen(true)}
+                    title="تنظيم المجلد / قفل المحادثة"
+                    className={`p-2 rounded-xl border cursor-pointer ${
+                      activeChatId && lockedChatIds.includes(activeChatId)
+                        ? 'bg-amber-500/25 border-amber-300 text-amber-100'
+                        : 'bg-slate-900/95 hover:bg-white/10 border-white/15 text-slate-200'
+                    }`}
+                  >
+                    <Folder className="w-3.5 h-3.5" />
+                  </button>
+
+                  {onUpdateSettings && (
+                    <button
+                      type="button"
+                      onClick={() => setQuickSettingsOpen(true)}
+                      title="إعدادات المحادثة المتقدمة"
+                      className="p-2 rounded-xl bg-slate-900/95 hover:bg-amber-500/20 border border-amber-400/35 text-amber-200 cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {/* In-chat Search Bar & Pinned Banner */}
+              {inChatSearchOpen && (
+                <div className="px-3 py-2 bg-slate-950/90 border-b border-white/10 flex items-center gap-2 shrink-0">
+                  <Search className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <input
+                    type="text"
+                    value={inChatSearchQuery}
+                    onChange={(e) => setInChatSearchQuery(e.target.value)}
+                    placeholder="ابحث داخل هذه المحادثة..."
+                    className="flex-1 bg-transparent text-xs text-white outline-none placeholder:text-slate-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInChatSearchQuery('');
+                      setInChatSearchOpen(false);
+                    }}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {messages.some((m) => m.pinned) && (
+                <div className="px-3 py-1.5 bg-amber-500/10 border-b border-amber-400/30 flex items-center justify-between gap-2 text-[11px] text-amber-100 shrink-0">
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <Pin className="w-3 h-3 text-amber-300 shrink-0" />
+                    <span className="font-bold">مثبتة:</span>
+                    <span className="truncate">
+                      {messages.find((m) => m.pinned)?.text || 'رسالة وسائط'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setGalleryOpen(true)}
+                    className="text-amber-300 font-bold shrink-0 cursor-pointer"
+                  >
+                    الكل
+                  </button>
+                </div>
+              )}
+
+              {scheduledMessages.filter((s) => s.peerId === selectedPeer.uid).length > 0 && (
+                <div className="px-3 py-1.5 bg-purple-500/15 border-b border-purple-400/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-purple-100 shrink-0">
+                  <span className="inline-flex items-center gap-1.5 font-bold">
+                    <Clock className="w-3 h-3 text-purple-300" />
+                    <span>
+                      {scheduledMessages.filter((s) => s.peerId === selectedPeer.uid).length} رسالة مجدولة لهذه المحادثة
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = scheduledMessages.filter((s) => s.peerId !== selectedPeer.uid);
+                      setScheduledMessages(next);
+                      saveScheduledChatMessages(myUid, next);
+                      onToast('تم إلغاء الرسائل المجدولة لهذه المحادثة');
+                    }}
+                    className="text-rose-300 font-bold cursor-pointer"
+                  >
+                    إلغاء الكل
+                  </button>
+                </div>
+              )}
 
               {/* Chronological Persistent Messages Area */}
               <div
@@ -2247,7 +3027,13 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                     </p>
                   </div>
                 ) : (
-                  messages.map((msg) => {
+                  messages
+                    .filter((m) => {
+                      if (!inChatSearchQuery.trim()) return true;
+                      return m.text.toLowerCase().includes(inChatSearchQuery.trim().toLowerCase());
+                    })
+                    .filter((m) => !m.disappearAtMs || m.disappearAtMs > Date.now())
+                    .map((msg) => {
                     const isMine = msg.senderId === myUid;
                     const isHighlighted = highlightedMsgId === msg.id;
                     const isCopied = copiedMsgId === msg.id;
@@ -2263,23 +3049,56 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                       ? 'bg-gradient-to-br from-cyan-900/75 via-indigo-900/75 to-slate-950/90 border-cyan-400/55 text-white rounded-tr-sm'
                       : 'bg-gradient-to-br from-purple-950/80 via-slate-900/90 to-slate-950/95 border-purple-400/45 text-slate-100 rounded-tl-sm';
 
+                    const rxEntries = Object.entries(msg.reactions || {});
+                    const isStarred = (msg.starredByIds || []).includes(myUid);
+                    const isViewOnceLocked =
+                      Boolean(msg.viewOnce) &&
+                      !isMine &&
+                      (msg.viewedByIds || []).includes(myUid);
+
                     return (
                       <div
                         key={msg.id}
                         ref={(el) => {
                           msgRefsMap.current[msg.id] = el;
                         }}
+                        onTouchStart={(e) => {
+                          if (settings.chatSwipeToReplyEnabled === false) return;
+                          const t = e.touches[0];
+                          swipeStartRef.current = { msgId: msg.id, x: t.clientX, y: t.clientY };
+                        }}
+                        onTouchEnd={(e) => {
+                          if (!swipeStartRef.current || swipeStartRef.current.msgId !== msg.id) return;
+                          const t = e.changedTouches[0];
+                          const dx = Math.abs(t.clientX - swipeStartRef.current.x);
+                          const dy = Math.abs(t.clientY - swipeStartRef.current.y);
+                          swipeStartRef.current = null;
+                          if (dx > 58 && dy < 40) handleQuoteMessage(msg);
+                        }}
+                        onDoubleClick={() =>
+                          void handleToggleReaction(msg, settings.chatDoubleTapReaction || '❤️')
+                        }
                         className={`flex flex-col ${
                           isMine ? 'items-start' : 'items-end'
                         }`}
                       >
                         <div
-                          className={`group relative max-w-[85%] sm:max-w-[74%] rounded-2xl px-3.5 py-2.5 border shadow-lg transition-all duration-300 ${bubbleClass} ${
+                          className={`group relative max-w-[85%] sm:max-w-[74%] rounded-2xl border shadow-lg transition-all duration-300 ${
+                            settings.chatCompactBubbles ? 'px-2.5 py-1.5' : 'px-3.5 py-2.5'
+                          } ${bubbleClass} ${
                             isHighlighted
                               ? 'ring-2 ring-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.55)] scale-[1.01]'
                               : ''
                           }`}
                         >
+                          {/* Forwarded tag */}
+                          {msg.forwardedFromName && settings.chatAllowForwardedTag !== false && (
+                            <p className="inline-flex items-center gap-1 text-[10px] font-bold text-cyan-300/90 mb-1">
+                              <Forward className="w-3 h-3" />
+                              <span>مُعاد توجيهها من {msg.forwardedFromName}</span>
+                            </p>
+                          )}
+
                           {/* Quoted Original Message Block */}
                           {msg.replyTo && (
                             <button
@@ -2298,12 +3117,70 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                             </button>
                           )}
 
-                          {/* Image Attachment */}
+                          {/* In-Chat Poll Block */}
+                          {msg.messageType === 'poll' && msg.poll && (() => {
+                            const totalVotes = Object.keys(msg.poll.votes || {}).length;
+                            const myVote = msg.poll.votes?.[myUid];
+                            return (
+                              <div className="mb-1.5 rounded-xl bg-black/25 border border-amber-400/35 p-2.5 space-y-2 min-w-[210px]">
+                                <p className="text-xs font-extrabold text-amber-200 flex items-center gap-1.5">
+                                  <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{msg.poll.question}</span>
+                                </p>
+                                <div className="space-y-1.5">
+                                  {msg.poll.options.map((opt, idx) => {
+                                    const count = Object.values(msg.poll!.votes || {}).filter((v) => v === idx).length;
+                                    const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+                                    const selected = myVote === idx;
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => void handleVoteChatPoll(msg, idx)}
+                                        className={`relative overflow-hidden w-full text-start px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                                          selected ? 'border-amber-300 text-white' : 'border-white/15 text-slate-200'
+                                        }`}
+                                      >
+                                        <span
+                                          className="absolute inset-y-0 right-0 bg-cyan-500/30 transition-all"
+                                          style={{ width: `${pct}%` }}
+                                        />
+                                        <span className="relative flex items-center justify-between gap-2">
+                                          <span>{opt}</span>
+                                          <span className="text-[10px] tabular-nums">{pct}%</span>
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                <p className="text-[10px] text-slate-300">{totalVotes} صوت</p>
+                              </div>
+                            );
+                          })()}
+
+                          {/* Image Attachment (with View-Once Support) */}
                           {msg.messageType === 'image' && msg.mediaDataUrl && (
                             <div className="mb-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
+                              {msg.viewOnce ? (
+                                isViewOnceLocked ? (
+                                  <div className="px-3 py-2 rounded-xl bg-black/35 border border-white/15 text-[11px] text-slate-300 inline-flex items-center gap-1.5">
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                    <span>تمت مشاهدة الصورة وإغلاقها</span>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleOpenViewOnce(msg)}
+                                    className="px-3.5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 text-amber-100 text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <EyeOff className="w-4 h-4" />
+                                    <span>صورة للمشاهدة لمرة واحدة — اضغط للفتح</span>
+                                  </button>
+                                )
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
                                   setLightboxImage({
                                     src: msg.mediaDataUrl!,
                                     name: msg.mediaName,
@@ -2317,6 +3194,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                                   className="max-h-64 w-auto max-w-full object-cover"
                                 />
                               </button>
+                              )}
                             </div>
                           )}
 
@@ -2327,6 +3205,8 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                               durationSec={msg.audioDurationSec}
                               isMine={isMine}
                               variant={variant}
+                              defaultSpeed={settings.chatDefaultAudioSpeed || 1}
+                              transcript={msg.audioTranscript}
                             />
                           )}
 
@@ -2353,34 +3233,214 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                             </div>
                           )}
 
-                          {/* Text / Caption */}
+                          {/* Text / Caption + Rich Markdown + Live Translation */}
                           {msg.text.trim() !== '' && (
-                            <p
-                              className="leading-relaxed whitespace-pre-wrap break-words"
-                              style={{ fontSize: `${settings.chatFontSize}px` }}
-                            >
-                              {msg.text}
-                            </p>
+                            <>
+                              <p
+                                className="leading-relaxed whitespace-pre-wrap break-words"
+                                style={{ fontSize: `${settings.chatFontSize}px` }}
+                              >
+                                {settings.chatMarkdownEnabled !== false
+                                  ? parseRichMessageSegments(msg.text).map((seg, si) => {
+                                      if (seg.kind === 'bold') return <strong key={si} className="font-extrabold">{seg.value}</strong>;
+                                      if (seg.kind === 'italic') return <em key={si} className="italic">{seg.value}</em>;
+                                      if (seg.kind === 'code') return <code key={si} className="px-1 py-0.5 rounded bg-black/35 text-amber-200 text-[0.9em]">{seg.value}</code>;
+                                      if (seg.kind === 'mention') return <span key={si} className="text-cyan-300 font-bold">{seg.value}</span>;
+                                      if (seg.kind === 'link') {
+                                        return (
+                                          <a
+                                            key={si}
+                                            href={seg.value}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="underline text-cyan-200 hover:text-amber-200 break-all"
+                                          >
+                                            {seg.value}
+                                          </a>
+                                        );
+                                      }
+                                      return <React.Fragment key={si}>{seg.value}</React.Fragment>;
+                                    })
+                                  : msg.text}
+                              </p>
+                              {translatedMap[msg.id] && (
+                                <p className="mt-1 pt-1 border-t border-white/15 text-[11.5px] leading-relaxed text-cyan-200 italic">
+                                  {translatedMap[msg.id]}
+                                </p>
+                              )}
+                            </>
                           )}
 
-                          {/* Footer: Timestamp, Status Badge & Quick Actions (Reply / Copy / Delete) */}
-                          <div className="flex items-center justify-between gap-4 mt-1.5 pt-1 border-t border-white/10">
-                            <span className="text-[10px] text-slate-200/80 tabular-nums">
+                          {/* Reaction Badges */}
+                          {rxEntries.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {Array.from(new Set(rxEntries.map(([, e]) => e))).map((emoji) => {
+                                const count = rxEntries.filter(([, e]) => e === emoji).length;
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => void handleToggleReaction(msg, emoji)}
+                                    className="px-1.5 py-0.5 rounded-full bg-black/30 border border-white/15 text-[10.5px] font-bold cursor-pointer inline-flex items-center gap-0.5"
+                                  >
+                                    <span>{emoji}</span>
+                                    {count > 1 && <span className="tabular-nums">{count}</span>}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Reaction Picker Popover */}
+                          {reactionPickerMsgId === msg.id && (
+                            <div className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-slate-950/95 border border-cyan-400/45 px-2 py-1 shadow-xl">
+                              {QUICK_CHAT_REACTIONS.map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() => void handleToggleReaction(msg, emoji)}
+                                  className="text-sm hover:scale-125 transition-transform cursor-pointer px-0.5"
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {/* Footer: Timestamp, Status Badge & Quick Actions */}
+                          <div className="flex items-center justify-between gap-3 mt-1.5 pt-1 border-t border-white/10">
+                            <span className="text-[10px] text-slate-200/80 tabular-nums inline-flex items-center gap-1">
                               {formatArabicTime(msg.createdAtMs)}
+                              {msg.editedAtMs && <span className="opacity-75">• مُعدّلة</span>}
+                              {msg.pinned && <Pin className="w-2.5 h-2.5 text-amber-300" />}
+                              {isStarred && <Star className="w-2.5 h-2.5 text-yellow-300 fill-yellow-300" />}
                             </span>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-1.5">
                               {isMine && renderStatusBadge(msg.status)}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setReactionPickerMsgId((p) => (p === msg.id ? null : msg.id))
+                                }
+                                title="تفاعل"
+                                className="opacity-70 group-hover:opacity-100 hover:text-amber-300 text-slate-200 cursor-pointer"
+                              >
+                                <Smile className="w-3.5 h-3.5" />
+                              </button>
 
                               <button
                                 type="button"
                                 onClick={() => handleQuoteMessage(msg)}
                                 title="رد مقتبس"
                                 aria-label="رد مقتبس"
-                                className="opacity-70 group-hover:opacity-100 hover:text-amber-300 text-slate-200 transition-opacity cursor-pointer"
+                                className="opacity-70 group-hover:opacity-100 hover:text-amber-300 text-slate-200 cursor-pointer"
                               >
                                 <Reply className="w-3.5 h-3.5" />
                               </button>
+
+                              {msg.text.trim() !== '' && (
+                                <button
+                                  type="button"
+                                  disabled={Boolean(translatingIds[msg.id])}
+                                  onClick={() => void handleTranslateMessage(msg)}
+                                  title="ترجمة الرسالة"
+                                  className="opacity-70 group-hover:opacity-100 hover:text-cyan-300 text-slate-200 cursor-pointer disabled:opacity-35"
+                                >
+                                  <Languages className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
+                              {settings.chatThreadsEnabled !== false && (
+                                <button
+                                  type="button"
+                                  onClick={() => setThreadMsg(msg)}
+                                  title="فتح سلسلة ردود منظمة"
+                                  className="opacity-70 group-hover:opacity-100 hover:text-purple-300 text-slate-200 cursor-pointer inline-flex items-center gap-0.5"
+                                >
+                                  <MessageSquare className="w-3.5 h-3.5" />
+                                  {(threadsMap[msg.id]?.length || 0) > 0 && (
+                                    <span className="text-[9px] tabular-nums">{threadsMap[msg.id].length}</span>
+                                  )}
+                                </button>
+                              )}
+
+                              {settings.chatTaskRemindersEnabled !== false && msg.text.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next: ChatTaskItem[] = [
+                                      {
+                                        id: `tsk_${Date.now()}`,
+                                        text: msg.text.slice(0, 180),
+                                        peerName: msg.senderName,
+                                        done: false,
+                                        createdAtMs: Date.now(),
+                                      },
+                                      ...chatTasks,
+                                    ];
+                                    setChatTasks(next);
+                                    if (myUid) saveChatTasks(myUid, next);
+                                    onToast('تم حفظ الرسالة كمهمة وتذكير');
+                                  }}
+                                  title="حفظ كمهمة / تذكير"
+                                  className="opacity-70 group-hover:opacity-100 hover:text-emerald-300 text-slate-200 cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (settings.chatPreventForwardingDefault && isMine) {
+                                    onToast('إعادة توجيه رسائلك معطّلة في الإعدادات');
+                                    return;
+                                  }
+                                  setForwardMsg(msg);
+                                }}
+                                title="إعادة توجيه"
+                                className="opacity-70 group-hover:opacity-100 hover:text-cyan-300 text-slate-200 cursor-pointer"
+                              >
+                                <Forward className="w-3.5 h-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleTogglePinMessage(msg)}
+                                title={msg.pinned ? 'إلغاء التثبيت' : 'تثبيت الرسالة'}
+                                className={`opacity-70 group-hover:opacity-100 cursor-pointer ${
+                                  msg.pinned ? 'text-amber-300 opacity-100' : 'text-slate-200 hover:text-amber-300'
+                                }`}
+                              >
+                                <Pin className="w-3.5 h-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleToggleStarMessage(msg)}
+                                title={isStarred ? 'إزالة النجمة' : 'تمييز بنجمة'}
+                                className={`opacity-70 group-hover:opacity-100 cursor-pointer ${
+                                  isStarred ? 'text-yellow-300 opacity-100' : 'text-slate-200 hover:text-yellow-300'
+                                }`}
+                              >
+                                <Star className="w-3.5 h-3.5" />
+                              </button>
+
+                              {isMine && msg.messageType === 'text' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMsg(msg);
+                                    setEditDraft(msg.text);
+                                  }}
+                                  title="تعديل الرسالة"
+                                  className="opacity-70 group-hover:opacity-100 hover:text-emerald-300 text-slate-200 cursor-pointer"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
 
                               <button
                                 type="button"
@@ -2398,18 +3458,6 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                                 ) : (
                                   <Copy className="w-3.5 h-3.5" />
                                 )}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setWaShareText(msg.text.trim() || describeMessagePreview(msg))
-                                }
-                                title="إرسال إلى واتساب"
-                                aria-label="إرسال إلى واتساب"
-                                className="opacity-65 group-hover:opacity-100 hover:text-emerald-300 text-slate-200 transition-opacity cursor-pointer"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" />
                               </button>
 
                               <button
@@ -2706,9 +3754,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                       <span className="text-xs sm:text-sm font-bold text-rose-200 tabular-nums">
                         جاري التسجيل... {formatDurationClock(recordingSeconds)}
                       </span>
-                      <span className="hidden sm:inline text-[11px] text-slate-400">
-                        (الحد الأقصى 01:30)
-                      </span>
+                      {liveTranscriptPreview && (
+                        <span className="hidden sm:inline text-[11px] text-cyan-200 truncate max-w-[200px]">
+                          «{liveTranscriptPreview}»
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -2786,6 +3836,77 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
                       <button
                         type="button"
+                        onClick={() => setPollModalOpen(true)}
+                        title="استطلاع رأي"
+                        className="h-8 px-2.5 rounded-xl bg-slate-900/90 border border-white/15 hover:border-amber-400/60 text-amber-200 flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                        <span className="text-[11px] font-bold">استطلاع</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setScheduleModalOpen(true)}
+                        title="جدولة رسالة"
+                        className="h-8 px-2.5 rounded-xl bg-slate-900/90 border border-white/15 hover:border-purple-400/60 text-purple-200 flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        <span className="text-[11px] font-bold">جدولة</span>
+                      </button>
+
+                      {settings.chatQuickTemplatesEnabled !== false && (
+                        <button
+                          type="button"
+                          onClick={() => setTemplatesOpen(true)}
+                          title="ردود سريعة (/)"
+                          className="h-8 px-2.5 rounded-xl bg-slate-900/90 border border-white/15 hover:border-cyan-400/60 text-cyan-200 flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span className="text-[11px] font-bold">ردود /</span>
+                        </button>
+                      )}
+
+                      {settings.chatLiveLocationEnabled !== false && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const loc = await requestCurrentLocationUrl();
+                              await sendChatPayload({
+                                text: `📍 موقعي الحالي: ${loc.url}`,
+                                messageType: 'text',
+                              });
+                              onToast('تم إرسال موقعك الحالي بنجاح');
+                            } catch (err) {
+                              onToast(err instanceof Error ? err.message : 'تعذر مشاركة الموقع');
+                            }
+                          }}
+                          title="إرسال موقعي الحالي"
+                          className="h-8 px-2.5 rounded-xl bg-slate-900/90 border border-white/15 hover:border-emerald-400/60 text-emerald-200 flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <MapPin className="w-3.5 h-3.5" />
+                          <span className="text-[11px] font-bold">موقع</span>
+                        </button>
+                      )}
+
+                      {pendingMedia?.kind === 'image' && (
+                        <button
+                          type="button"
+                          onClick={() => setSendAsViewOnce((v) => !v)}
+                          title="إرسال الصورة للمشاهدة لمرة واحدة فقط"
+                          className={`h-8 px-2.5 rounded-xl border flex items-center gap-1 cursor-pointer text-[11px] font-bold ${
+                            sendAsViewOnce
+                              ? 'bg-amber-500/25 border-amber-300 text-amber-100'
+                              : 'bg-slate-900/90 border-white/15 text-slate-300'
+                          }`}
+                        >
+                          <EyeOff className="w-3.5 h-3.5" />
+                          <span>مرة واحدة</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
                         onClick={() => setMessageSuggestionsOpen(true)}
                         title="اقتراحات رسائل مصنفة"
                         aria-label="اقتراحات رسائل"
@@ -2824,13 +3945,39 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
                       </button>
                     </div>
 
+                    {/* Slash Command Quick Templates Popup */}
+                    {settings.chatQuickTemplatesEnabled !== false &&
+                      draft.startsWith('/') &&
+                      quickTemplates.some((t) => t.command.includes(draft.slice(1).trim())) && (
+                        <div className="rounded-xl bg-slate-950 border border-cyan-400/45 p-1.5 space-y-1 max-h-32 overflow-y-auto cosmic-scroll">
+                          {quickTemplates
+                            .filter((t) => t.command.includes(draft.slice(1).trim()))
+                            .map((t) => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => setDraft(t.text)}
+                                className="w-full text-right px-2.5 py-1.5 rounded-lg hover:bg-cyan-500/20 text-xs cursor-pointer flex items-center gap-2"
+                              >
+                                <span className="font-extrabold text-cyan-300 shrink-0">/{t.command}</span>
+                                <span className="text-slate-200 truncate">{t.text}</span>
+                              </button>
+                            ))}
+                        </div>
+                      )}
+
                     {/* Input + Send Row */}
                     <div className="flex items-end gap-2">
                       <textarea
                         ref={textareaRef}
                         rows={1}
                         value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
+                        onChange={(e) => {
+                          setDraft(e.target.value);
+                          emitTypingSignal(e.target.value.trim() ? 'typing' : 'idle');
+                          if (typingClearTimerRef.current) window.clearTimeout(typingClearTimerRef.current);
+                          typingClearTimerRef.current = window.setTimeout(() => emitTypingSignal('idle'), 3500);
+                        }}
                         onKeyDown={(e) => {
                           if (
                             settings.enterToSend &&
@@ -2888,6 +4035,171 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         title="إرسال الرسالة إلى واتساب"
         onClose={() => setWaShareText(null)}
       />
+
+      {/* Pro Chat Modals */}
+      <ForwardMessageModal
+        message={forwardMsg}
+        users={allKnownUsers}
+        currentUid={myUid}
+        onClose={() => setForwardMsg(null)}
+        onForward={handleForwardMessageToPeers}
+      />
+
+      <CreateChatPollModal
+        open={pollModalOpen}
+        onClose={() => setPollModalOpen(false)}
+        onCreate={async (question, options) => {
+          await sendChatPayload({
+            text: `📊 ${question}`,
+            messageType: 'poll',
+            poll: { question, options, votes: {} },
+          });
+        }}
+      />
+
+      <ScheduleMessageModal
+        open={scheduleModalOpen}
+        draftText={draft}
+        onClose={() => setScheduleModalOpen(false)}
+        onSchedule={handleScheduleCurrentDraft}
+      />
+
+      <SharedChatGalleryModal
+        open={galleryOpen}
+        peerName={selectedPeer?.displayName || 'المحادثة'}
+        messages={messages}
+        currentUid={myUid}
+        onClose={() => setGalleryOpen(false)}
+      />
+
+      <ViewOnceMediaViewer
+        message={viewOnceMsg}
+        onClose={() => setViewOnceMsg(null)}
+      />
+
+      <ChatQuickSettingsDrawer
+        open={quickSettingsOpen}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onClose={() => setQuickSettingsOpen(false)}
+      />
+
+      <LockedChatsPinModal
+        open={pinModalOpen}
+        expectedPin={settings.chatLockedFoldersPin || '1234'}
+        onUnlock={() => {
+          setLockedUnlocked(true);
+          setActiveFolder('locked');
+          onToast('تم فتح مجلد المحادثات المقفلة');
+        }}
+        onClose={() => setPinModalOpen(false)}
+      />
+
+      <QuickTemplatesModal
+        open={templatesOpen}
+        templates={quickTemplates}
+        onClose={() => setTemplatesOpen(false)}
+        onInsert={(txt) => setDraft((prev) => (prev ? `${prev} ${txt}` : txt))}
+        onSaveTemplates={(items) => {
+          setQuickTemplates(items);
+          if (myUid) saveQuickTemplates(myUid, items);
+        }}
+      />
+
+      <ChatTasksModal
+        open={tasksOpen}
+        tasks={chatTasks}
+        onClose={() => setTasksOpen(false)}
+        onSaveTasks={(items) => {
+          setChatTasks(items);
+          if (myUid) saveChatTasks(myUid, items);
+        }}
+      />
+
+      <MessageThreadModal
+        open={Boolean(threadMsg)}
+        parentText={threadMsg?.text || ''}
+        parentSender={threadMsg?.senderName || ''}
+        replies={threadMsg ? threadsMap[threadMsg.id] || [] : []}
+        onClose={() => setThreadMsg(null)}
+        onAddReply={(txt) => {
+          if (!threadMsg || !activeChatId) return;
+          const nextReply: ChatThreadReply = {
+            id: `thr_${Date.now()}`,
+            parentMsgId: threadMsg.id,
+            senderName: currentUser?.displayName || settings.userName || 'أنا',
+            text: txt,
+            createdAtMs: Date.now(),
+          };
+          const nextMap = {
+            ...threadsMap,
+            [threadMsg.id]: [...(threadsMap[threadMsg.id] || []), nextReply],
+          };
+          setThreadsMap(nextMap);
+          saveChatThreads(activeChatId, nextMap);
+        }}
+      />
+
+      <AssignChatFolderModal
+        open={folderModalOpen}
+        peerName={selectedPeer?.displayName || ''}
+        currentFolder={activeChatId ? folderMap[activeChatId] || 'all' : 'all'}
+        isLocked={Boolean(activeChatId && lockedChatIds.includes(activeChatId))}
+        onClose={() => setFolderModalOpen(false)}
+        onSelectFolder={(folder) => {
+          if (!activeChatId || !myUid) return;
+          const next = { ...folderMap, [activeChatId]: folder };
+          setFolderMap(next);
+          saveChatFolderAssignments(myUid, next);
+          onToast('تم تحديث مجلد المحادثة');
+        }}
+        onToggleLock={() => {
+          if (!activeChatId || !myUid) return;
+          const isLock = lockedChatIds.includes(activeChatId);
+          const next = isLock
+            ? lockedChatIds.filter((id) => id !== activeChatId)
+            : [...lockedChatIds, activeChatId];
+          setLockedChatIds(next);
+          saveLockedChatIds(myUid, next);
+          onToast(isLock ? 'تم إلغاء قفل المحادثة' : 'تم نقل المحادثة إلى المقفلة 🔒');
+        }}
+      />
+
+      {editingMsg && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          onClick={() => setEditingMsg(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-emerald-400/50 bg-[#07102a] p-4 space-y-3 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h4 className="font-display font-extrabold text-sm text-white">تعديل الرسالة</h4>
+            <textarea
+              rows={3}
+              value={editDraft}
+              onChange={(e) => setEditDraft(e.target.value)}
+              className="w-full rounded-xl bg-slate-900 border border-white/20 p-3 text-sm text-white outline-none focus:border-emerald-400"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingMsg(null)}
+                className="flex-1 py-2 rounded-xl bg-slate-900 border border-white/15 text-xs font-bold text-slate-200 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveEditedMessage()}
+                className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+              >
+                حفظ التعديل
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

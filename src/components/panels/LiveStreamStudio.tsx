@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   BarChart2,
   Bell,
+  BookOpen,
+  CalendarClock,
   Camera,
   CameraOff,
   Check,
@@ -87,6 +89,14 @@ import {
   type LiveStreamSettings,
   type WebRTCSignalDoc,
 } from '../../utils/liveStreamEngine';
+import {
+  loadLiveReminders,
+  loadLiveReplays,
+  saveLiveReminders,
+  saveLiveReplays,
+  type LiveReminderItem,
+  type LiveReplayEntry,
+} from '../../utils/superSuiteStore';
 
 interface LiveStreamStudioProps {
   currentUid: string;
@@ -234,6 +244,14 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
   // Guest request mode selector
   const [guestJoinMode, setGuestJoinMode] = useState<'video' | 'audio'>('video');
   const [showGuestPrompt, setShowGuestPrompt] = useState(false);
+
+  // Super Suite Live upgrades: 3rd mode (reading), goal bar, reminders & replays
+  const [streamFlavor, setStreamFlavor] = useState<'video' | 'audio' | 'reading'>('video');
+  const [liveGoalTarget, setLiveGoalTarget] = useState<number>(100);
+  const [liveReminders, setLiveReminders] = useState<LiveReminderItem[]>(() => loadLiveReminders());
+  const [liveReplays, setLiveReplays] = useState<LiveReplayEntry[]>(() => loadLiveReplays());
+  const [reminderTitle, setReminderTitle] = useState('');
+  const [reminderMinutes, setReminderMinutes] = useState(60);
 
   // Media / WebRTC refs
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -1143,8 +1161,13 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
   };
 
   // Open pre-live setup
-  const openSetup = async (targetMode: 'video' | 'audio') => {
+  const openSetup = async (targetMode: 'video' | 'audio', flavor?: 'video' | 'audio' | 'reading') => {
     setMode(targetMode);
+    setStreamFlavor(flavor ?? targetMode);
+    if (flavor === 'reading') {
+      setCategory('روايات وأدب');
+      setTitle((prev) => prev || `جلسة قراءة تفاعلية مع ${userName}`);
+    }
     setSetupToolTab(targetMode === 'audio' ? 'audio' : 'framing');
     setCamEnabled(targetMode === 'video');
     setMicEnabled(true);
@@ -1294,6 +1317,10 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
   const leaveOrEndLive = async () => {
     const id = activeStreamId;
     const wasHost = isHost;
+    const snapshotTitle = activeStream?.title || title || 'بث مباشر';
+    const snapshotViewers = activeStream?.viewersCount || 1;
+    const snapshotDuration = liveSeconds;
+    const snapshotFlavor: 'video' | 'audio' | 'reading' = streamFlavor;
     if (activeStream && isActiveCoHost) {
       void removeCoHost(activeStream, currentUid).catch(() => {});
     }
@@ -1305,7 +1332,19 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
     setStage('lobby');
     if (wasHost && id) {
       await endLiveStream(id);
-      onToast('تم إنهاء البث المباشر بنجاح.');
+      const nextReplay: LiveReplayEntry = {
+        id: `replay_${Date.now()}`,
+        title: snapshotTitle,
+        hostName: userName,
+        mode: snapshotFlavor,
+        durationSec: snapshotDuration,
+        peakViewers: snapshotViewers,
+        savedAtMs: Date.now(),
+      };
+      const updatedReplays = [nextReplay, ...loadLiveReplays()].slice(0, 40);
+      saveLiveReplays(updatedReplays);
+      setLiveReplays(updatedReplays);
+      onToast('تم إنهاء البث وحفظ ملخّص الإعادة في الأرشيف بنجاح.');
     }
   };
 
@@ -2012,6 +2051,19 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
             <option value="closed">مغلق مؤقتاً</option>
           </select>
         </label>
+
+        <label className="block bg-white/5 rounded-xl p-2 border border-white/10">
+          <span className="block text-[10px] text-slate-300 mb-1">هدف الإعجابات بالبث</span>
+          <input
+            type="number"
+            min={10}
+            max={100000}
+            step={10}
+            value={liveGoalTarget}
+            onChange={(e) => setLiveGoalTarget(Math.max(10, Number(e.target.value) || 100))}
+            className="w-full bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-white outline-none"
+          />
+        </label>
       </div>
 
       {settings.chatMode === 'slow' && (
@@ -2185,22 +2237,30 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
                 تحكم كامل بحجم الكاميرا والزووم الحر، إشعار تلقائي لأصدقائك فور الاتصال، استضافة ضيوف مباشرين بشاشة مقسّمة، 18 فلتراً و14 عدسة، استطلاعات فورية، هدايا ونجوم، وتسجيل البث.
               </p>
             </div>
-            <div className="flex flex-col sm:flex-row gap-2 shrink-0">
+            <div className="flex flex-col sm:flex-row gap-2 shrink-0 flex-wrap">
               <button
                 type="button"
-                onClick={() => void openSetup('video')}
+                onClick={() => void openSetup('video', 'video')}
                 className="px-4 py-3 rounded-xl bg-gradient-to-l from-rose-500 via-fuchsia-500 to-indigo-500 hover:brightness-110 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
               >
                 <Video className="w-4 h-4" />
-                ابدأ بث فيديو مباشر
+                ابدأ بث فيديو
               </button>
               <button
                 type="button"
-                onClick={() => void openSetup('audio')}
+                onClick={() => void openSetup('audio', 'audio')}
                 className="px-4 py-3 rounded-xl bg-gradient-to-l from-cyan-600 to-teal-500 hover:brightness-110 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
               >
                 <Radio className="w-4 h-4" />
-                ابدأ بث صوتي مباشر
+                مساحة صوتية
+              </button>
+              <button
+                type="button"
+                onClick={() => void openSetup('video', 'reading')}
+                className="px-4 py-3 rounded-xl bg-gradient-to-l from-amber-500 to-orange-500 hover:brightness-110 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer"
+              >
+                <BookOpen className="w-4 h-4" />
+                قراءة تفاعلية
               </button>
             </div>
           </div>
@@ -2313,6 +2373,138 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
             })}
           </div>
         )}
+
+        {/* Upcoming Reminders & Saved Replays */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2">
+          <div className="rounded-2xl bg-slate-950/75 border border-cyan-400/25 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-black text-cyan-200 flex items-center gap-1.5">
+                <CalendarClock className="w-4 h-4" />
+                تذكيرات البث القادمة ({liveReminders.length})
+              </h4>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={reminderTitle}
+                onChange={(e) => setReminderTitle(e.target.value)}
+                placeholder="عنوان بث قادم (مثل: أمسية قراءة)..."
+                className="flex-1 min-w-0 rounded-xl bg-slate-900 border border-white/15 px-2.5 py-1.5 text-xs text-white placeholder:text-slate-400 outline-none focus:border-cyan-400"
+              />
+              <select
+                value={reminderMinutes}
+                onChange={(e) => setReminderMinutes(Number(e.target.value))}
+                className="rounded-xl bg-slate-900 border border-white/15 px-2 py-1.5 text-[11px] text-white outline-none"
+              >
+                <option value={30}>بعد 30د</option>
+                <option value={60}>بعد ساعة</option>
+                <option value={180}>بعد 3س</option>
+                <option value={1440}>غداً</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const trimmed = reminderTitle.trim();
+                  if (!trimmed) return;
+                  const nextItem: LiveReminderItem = {
+                    id: `rem_${Date.now()}`,
+                    streamTitle: trimmed,
+                    hostName: userName,
+                    startsAtMs: Date.now() + reminderMinutes * 60 * 1000,
+                    reminded: false,
+                  };
+                  const nextList = [nextItem, ...liveReminders].slice(0, 40);
+                  setLiveReminders(nextList);
+                  saveLiveReminders(nextList);
+                  setReminderTitle('');
+                  onToast('تمت إضافة تذكير «ذكّرني» للبث القادم');
+                }}
+                className="px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-black cursor-pointer shrink-0"
+              >
+                ذكّرني
+              </button>
+            </div>
+            {liveReminders.length === 0 ? (
+              <p className="text-[11px] text-slate-400">لا توجد تذكيرات حالياً — أضف موعد بثك القادم.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-36 overflow-y-auto cosmic-scroll">
+                {liveReminders.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-white truncate">{r.streamTitle}</p>
+                      <p className="text-[10px] text-slate-400">
+                        {new Date(r.startsAtMs).toLocaleString('ar', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          month: 'short',
+                          day: 'numeric',
+                        })}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextList = liveReminders.filter((x) => x.id !== r.id);
+                        setLiveReminders(nextList);
+                        saveLiveReminders(nextList);
+                      }}
+                      className="text-slate-400 hover:text-rose-300 cursor-pointer shrink-0"
+                      title="حذف التذكير"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-2xl bg-slate-950/75 border border-amber-400/25 p-3.5 space-y-2.5">
+            <h4 className="text-xs font-black text-amber-200 flex items-center gap-1.5">
+              <Film className="w-4 h-4" />
+              أرشيف الإعادات المحفوظة ({liveReplays.length})
+            </h4>
+            {liveReplays.length === 0 ? (
+              <p className="text-[11px] text-slate-400">
+                عند إنهاء أي بث تستضيفه سيُحفظ ملخّص الإعادة تلقائياً هنا مع المدة وعدد المشاهدين.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-44 overflow-y-auto cosmic-scroll">
+                {liveReplays.map((rp) => (
+                  <div
+                    key={rp.id}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-white/5 border border-white/10 px-2.5 py-2 text-[11px]"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-bold text-white truncate">
+                        {rp.mode === 'reading' ? '📚 ' : rp.mode === 'audio' ? '🎙️ ' : '🎥 '}
+                        {rp.title}
+                      </p>
+                      <p className="text-[10px] text-slate-300">
+                        {rp.hostName} • {formatTimer(rp.durationSec)} • {rp.peakViewers} مشاهد
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextList = liveReplays.filter((x) => x.id !== rp.id);
+                        setLiveReplays(nextList);
+                        saveLiveReplays(nextList);
+                      }}
+                      className="text-slate-400 hover:text-rose-300 cursor-pointer shrink-0"
+                      title="إزالة من الأرشيف"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -2349,21 +2541,30 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => void openSetup('video')}
+              onClick={() => void openSetup('video', 'video')}
               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${
-                mode === 'video' ? 'bg-rose-500/30 border-rose-400 text-white' : 'bg-white/5 border-white/10 text-slate-300'
+                streamFlavor === 'video' ? 'bg-rose-500/30 border-rose-400 text-white' : 'bg-white/5 border-white/10 text-slate-300'
               }`}
             >
               فيديو
             </button>
             <button
               type="button"
-              onClick={() => void openSetup('audio')}
+              onClick={() => void openSetup('audio', 'audio')}
               className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${
-                mode === 'audio' ? 'bg-cyan-500/30 border-cyan-400 text-white' : 'bg-white/5 border-white/10 text-slate-300'
+                streamFlavor === 'audio' ? 'bg-cyan-500/30 border-cyan-400 text-white' : 'bg-white/5 border-white/10 text-slate-300'
               }`}
             >
               صوت فقط
+            </button>
+            <button
+              type="button"
+              onClick={() => void openSetup('video', 'reading')}
+              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                streamFlavor === 'reading' ? 'bg-amber-500/30 border-amber-400 text-white' : 'bg-white/5 border-white/10 text-slate-300'
+              }`}
+            >
+              قراءة
             </button>
           </div>
         </div>
@@ -2744,7 +2945,9 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <p className="text-xs font-black text-white truncate">{displayHost}</p>
-              <span className="px-1.5 py-0.5 rounded bg-rose-600 text-[9px] font-black text-white shrink-0">مباشر</span>
+              <span className="px-1.5 py-0.5 rounded bg-rose-600 text-[9px] font-black text-white shrink-0">
+                {streamFlavor === 'reading' ? 'قراءة مباشرة' : mode === 'audio' ? 'صوت مباشر' : 'مباشر'}
+              </span>
             </div>
             <p className="text-[10px] text-slate-200 truncate">{displayTitle}</p>
           </div>
@@ -2787,6 +2990,31 @@ export const LiveStreamStudio: React.FC<LiveStreamStudioProps> = ({
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-600/35 backdrop-blur-md border border-emerald-400/50 text-emerald-100 text-[10px] font-bold">
             <Bell className="w-3 h-3" /> تم إشعار {notifiedCount} من أصدقائك بأنك متصل
           </div>
+        )}
+        {/* Live Hearts Goal Bar */}
+        <div className="rounded-xl bg-black/55 backdrop-blur-md border border-rose-400/35 px-2.5 py-1.5 space-y-1 max-w-[260px]">
+          <div className="flex items-center justify-between gap-2 text-[10px] font-black">
+            <span className="text-rose-200">🎯 هدف الإعجابات</span>
+            <span className="text-white tabular-nums">
+              {totalHearts} / {liveGoalTarget}
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-l from-amber-400 via-rose-500 to-fuchsia-500 transition-all duration-300"
+              style={{ width: `${Math.min(100, Math.round((totalHearts / Math.max(1, liveGoalTarget)) * 100))}%` }}
+            />
+          </div>
+        </div>
+        {isHost && !activePoll && (
+          <button
+            type="button"
+            onClick={() => setLiveDrawer('poll')}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cyan-600/75 hover:bg-cyan-500 backdrop-blur-md border border-cyan-200/40 text-white text-[10px] font-black cursor-pointer"
+          >
+            <BarChart2 className="w-3 h-3" />
+            أطلق استطلاعاً سريعاً
+          </button>
         )}
         {displayTopic && (
           <div className="px-3 py-1 rounded-xl bg-indigo-600/45 backdrop-blur-md border border-indigo-300/50 text-indigo-50 text-[11px] font-bold">

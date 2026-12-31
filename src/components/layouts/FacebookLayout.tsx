@@ -1659,6 +1659,7 @@ export const FacebookLayout: React.FC<FacebookLayoutProps> = (props) => {
                 setActiveTab('calls');
               }}
               settings={props.settings}
+              onUpdateSettings={props.onUpdateSettings}
               onToast={props.onToast}
             />
           </div>

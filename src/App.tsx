@@ -63,6 +63,7 @@ import {
   testConnection,
 } from './firebase';
 import { DEFAULT_SETTINGS } from './data/initialData';
+import { applyAppLanguage } from './utils/i18nEngine';
 import {
   enqueueOfflineAction,
   flushOfflineSyncQueue,
@@ -143,6 +144,7 @@ import { FileReaderModal } from './components/panels/FileReaderModal';
 import { CreativeStudioPanel } from './components/panels/CreativeStudioPanel';
 import { DelightStudioPanel } from './components/panels/DelightStudioPanel';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { GlobalMiniAudioPlayer } from './components/GlobalMiniAudioPlayer';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { MegaHubPanel, type MegaHubTabId } from './components/panels/MegaHubPanel';
 import { UniverseHubModal } from './components/panels/UniverseHubModal';
@@ -382,15 +384,18 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const shortcut = settings.uiCommandPaletteShortcut ?? 'ctrl+k';
+    if (shortcut === 'off') return;
+    const targetKey = shortcut === 'ctrl+p' ? 'p' : 'k';
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === targetKey) {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [settings.uiCommandPaletteShortcut]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -403,6 +408,8 @@ export default function App() {
     root.classList.toggle('no-3d-tilt', settings.panelTilt3d === false);
     root.classList.toggle('calm-motion-mode', settings.calmMotionMode === true);
     root.classList.toggle('high-contrast-mode', settings.highContrastMode === true);
+    root.dataset.uiLite = settings.uiUltraSmoothLiteMode ? '1' : '0';
+    root.dataset.uiSpring = settings.uiSpringPhysicsEnabled === false ? '0' : '1';
     root.classList.remove('palette-emerald', 'palette-phoenix', 'palette-amethyst');
     if (settings.accentPalette === 'emerald-jade') root.classList.add('palette-emerald');
     if (settings.accentPalette === 'crimson-phoenix') root.classList.add('palette-phoenix');
@@ -415,6 +422,10 @@ export default function App() {
     settings.highContrastMode,
     settings.accentPalette,
   ]);
+
+  useEffect(() => {
+    applyAppLanguage(settings.appLanguage || 'ar', settings.appDirOverride || 'auto');
+  }, [settings.appLanguage, settings.appDirOverride]);
 
   useEffect(() => {
     if (!settings.appLockEnabled) {
@@ -5448,6 +5459,7 @@ export default function App() {
             onSelectPeer={setSelectedChatPeerId}
             onStartCall={(peer, type) => void handleStartDirectCall(peer, type)}
             settings={settings}
+            onUpdateSettings={handleUpdateSettings}
             onToast={showToast}
           />
         )}
@@ -5592,6 +5604,19 @@ export default function App() {
           openFlyingPanel('novels');
         }}
         onOpenSettings={() => openFlyingPanel('settings')}
+        onOpenLiveStream={() => {
+          setMegaHubInitialTab('live');
+          openFlyingPanel('mega_hub');
+        }}
+      />
+
+      {/* Persistent Global Mini Audio Player */}
+      <GlobalMiniAudioPlayer
+        enabled={settings.audioMiniPlayerEnabled !== false}
+        defaultSleepMinutes={settings.audioDefaultSleepMinutes ?? 0}
+        defaultVoiceEffect={settings.audioVoiceEffect ?? 'natural'}
+        pitchPreserve={settings.audioPitchPreserve !== false}
+        onToast={showToast}
       />
 
       {/* Interactive First-Time User Onboarding Tutorial (Skippable & Replayable) */}

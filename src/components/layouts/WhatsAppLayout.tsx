@@ -488,6 +488,7 @@ export const WhatsAppLayout: React.FC<WhatsAppLayoutProps> = (props) => {
                   setActiveTab('calls');
                 }}
                 settings={props.settings}
+                onUpdateSettings={props.onUpdateSettings}
                 onToast={props.onToast}
               />
             </div>

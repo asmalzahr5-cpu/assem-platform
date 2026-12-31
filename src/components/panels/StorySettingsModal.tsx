@@ -1320,6 +1320,69 @@ export const StorySettingsModal: React.FC<StorySettingsModalProps> = ({
                   onChange={(v) => onUpdate({ confirmBeforeDelete: v })}
                   accent="amber"
                 />
+                <ToggleCard
+                  title="قصص المشاهدة لمرة واحدة افتراضياً"
+                  description="إخفاء القصة تلقائياً عن المشاهد فور إغلاقها بعد الفتح الأول."
+                  checked={settings.defaultViewOnce === true}
+                  onChange={(v) => onUpdate({ defaultViewOnce: v })}
+                  accent="amber"
+                />
+                <ToggleCard
+                  title="السحب الأفقي للتنقل بين القصص"
+                  description="التمرير بإصبعك يميناً أو يساراً للانتقال السريع داخل العارض."
+                  checked={settings.enableSwipeGestures !== false}
+                  onChange={(v) => onUpdate({ enableSwipeGestures: v })}
+                />
+                <ToggleCard
+                  title="إظهار الترجمة النصية للقصص الصوتية"
+                  description="عرض نص التفريغ الصوتي أسفل القصة تلقائياً عند توفره."
+                  checked={settings.showSubtitlesByDefault !== false}
+                  onChange={(v) => onUpdate({ showSubtitlesByDefault: v })}
+                  accent="emerald"
+                />
+                <ToggleCard
+                  title="تحويل القصة الصوتية إلى نص تلقائياً"
+                  description="تفعيل التفريغ المباشر أثناء تسجيل القصص الصوتية."
+                  checked={settings.autoTranscribeVoiceStory !== false}
+                  onChange={(v) => onUpdate({ autoTranscribeVoiceStory: v })}
+                  accent="emerald"
+                />
+                <ToggleCard
+                  title="إشعارات إجابات الاختبار التفاعلي (Quiz)"
+                  description="تنبيهك عندما يجيب الأصدقاء على سؤال الاختبار في قصتك."
+                  checked={settings.notifyOnQuizAnswer !== false}
+                  onChange={(v) => onUpdate({ notifyOnQuizAnswer: v })}
+                />
+                <ToggleCard
+                  title="إشعارات الإشارات (@mention)"
+                  description="إبلاغك فوراً عند ذكرك في قصة أحد المستخدمين."
+                  checked={settings.notifyOnMention !== false}
+                  onChange={(v) => onUpdate({ notifyOnMention: v })}
+                />
+                <ToggleCard
+                  title="السماح بجدولة القصص للنشر لاحقاً"
+                  description="إضافة زر جدولة وقت النشر داخل محرر القصة."
+                  checked={settings.allowScheduledStories !== false}
+                  onChange={(v) => onUpdate({ allowScheduledStories: v })}
+                />
+                <ToggleCard
+                  title="قياس نسبة إكمال مشاهدة القصة"
+                  description="حساب عدد المشاهدين الذين أتمّوا القصة حتى نهايتها."
+                  checked={settings.trackCompletionRate !== false}
+                  onChange={(v) => onUpdate({ trackCompletionRate: v })}
+                />
+                <ToggleCard
+                  title="تعديل الخصوصية بعد النشر"
+                  description="تغيير الجمهور أو الردود أو العلامة المائية بعد نشر القصة."
+                  checked={settings.allowPostPublishPrivacyEdit !== false}
+                  onChange={(v) => onUpdate({ allowPostPublishPrivacyEdit: v })}
+                />
+                <ToggleCard
+                  title="إعادة مشاركة أفضل إجابة كقصة بضغطة واحدة"
+                  description="إظهار زر مشاركة الإجابات داخل لوحة تحليلات القصة."
+                  checked={settings.autoShareBestAnswers !== false}
+                  onChange={(v) => onUpdate({ autoShareBestAnswers: v })}
+                />
               </div>
 
               {/* Backup & Reset */}

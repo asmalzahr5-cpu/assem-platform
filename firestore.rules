@@ -95,7 +95,35 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow read: if isSignedIn() && (request.auth.uid in chatId.split('_') || (resource != null && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid)));
         allow create: if isSignedIn() && request.resource.data.senderId == request.auth.uid;
-        allow update: if isSignedIn() && resource.data.recipientId == request.auth.uid;
+        allow update: if isSignedIn() && (
+          resource.data.recipientId == request.auth.uid ||
+          (
+            resource.data.senderId == request.auth.uid &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'text',
+              'editedAtMs',
+              'reactions',
+              'pinned',
+              'starredByIds',
+              'poll',
+              'audioTranscript',
+              'viewedByIds',
+              'updatedAt'
+            ])
+          ) ||
+          (
+            (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'reactions',
+              'pinned',
+              'starredByIds',
+              'poll',
+              'audioTranscript',
+              'viewedByIds',
+              'updatedAt'
+            ])
+          )
+        );
         allow delete: if isSignedIn() && (resource.data.senderId == request.auth.uid || resource.data.recipientId == request.auth.uid);
 
         match /media_chunks/{chunkId} {
@@ -383,7 +411,20 @@ service cloud.firestore {
         && isValidId(storyId)
         && (
           resource.data.authorId == request.auth.uid ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewerIds', 'viewerProfiles', 'viewsCount', 'reactions', 'replies', 'pollVotes', 'questionResponses', 'updatedAt'])
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewerIds',
+            'viewerProfiles',
+            'viewsCount',
+            'completedViewerIds',
+            'linkClicks',
+            'reactions',
+            'replies',
+            'pollVotes',
+            'quizVotes',
+            'questionResponses',
+            'viewOnceViewedIds',
+            'updatedAt'
+          ])
         );
       allow delete: if isSignedIn() && isValidId(storyId) && resource.data.authorId == request.auth.uid;
     }

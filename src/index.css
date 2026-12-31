@@ -756,3 +756,22 @@ html[data-custom-ui="true"][data-ui-anim="bouncy"] button:active {
     animation: none !important;
   }
 }
+
+/* Ultra-Smooth Lite Mode (60fps on weaker devices) */
+html[data-ui-lite="1"] .backdrop-blur-md,
+html[data-ui-lite="1"] .backdrop-blur-lg,
+html[data-ui-lite="1"] .backdrop-blur-xl,
+html[data-ui-lite="1"] .backdrop-blur-2xl {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-ui-lite="1"] .cosmic-panel {
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45) !important;
+}
+
+html[data-ui-spring="0"] *,
+html[data-ui-spring="0"] *::before,
+html[data-ui-spring="0"] *::after {
+  transition-timing-function: ease-out !important;
+}

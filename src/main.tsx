@@ -29,6 +29,9 @@ import '@fontsource/harmattan/arabic-700.css';
 import '@fontsource/mirza/arabic-400.css';
 import '@fontsource/mirza/arabic-700.css';
 import './index.css';
+import { initPWAInstallListener } from './hooks/usePWAInstall';
+
+initPWAInstallListener();
 
 if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout !== 'function') {
   AbortSignal.timeout = (ms: number): AbortSignal => {

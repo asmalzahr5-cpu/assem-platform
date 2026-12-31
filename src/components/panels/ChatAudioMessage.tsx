@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, Pause, Play } from 'lucide-react';
+import { FileText, Headphones, Mic, Pause, Play } from 'lucide-react';
+import { publishGlobalAudioTrack } from '../../utils/superSuiteStore';
 
 interface ChatAudioMessageProps {
   src: string;
   durationSec?: number;
   isMine: boolean;
   variant?: 'cosmic' | 'whatsapp' | 'facebook';
+  defaultSpeed?: 1 | 1.5 | 2;
+  transcript?: string;
 }
 
 function formatClock(sec: number): string {
@@ -22,12 +25,19 @@ export const ChatAudioMessage: React.FC<ChatAudioMessageProps> = ({
   durationSec = 0,
   isMine,
   variant = 'cosmic',
+  defaultSpeed = 1,
+  transcript,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [totalDuration, setTotalDuration] = useState(durationSec);
-  const [speed, setSpeed] = useState<1 | 1.5 | 2>(1);
+  const [speed, setSpeed] = useState<number>(defaultSpeed);
+  const [showTranscript, setShowTranscript] = useState(false);
+
+  useEffect(() => {
+    setSpeed(defaultSpeed);
+  }, [defaultSpeed]);
 
   useEffect(() => {
     setTotalDuration((prev) => (durationSec > 0 ? durationSec : prev));
@@ -57,7 +67,8 @@ export const ChatAudioMessage: React.FC<ChatAudioMessageProps> = ({
   };
 
   const cycleSpeed = () => {
-    setSpeed((prev) => (prev === 1 ? 1.5 : prev === 1.5 ? 2 : 1));
+    const opts = [0.75, 1, 1.25, 1.5, 2, 2.5];
+    setSpeed((prev) => opts[(opts.indexOf(prev) + 1) % opts.length]);
   };
 
   const progress =
@@ -75,99 +86,142 @@ export const ChatAudioMessage: React.FC<ChatAudioMessageProps> = ({
     : 'bg-gradient-to-br from-cyan-400 to-amber-300 text-slate-950 shadow-[0_0_12px_rgba(34,211,238,0.45)]';
 
   return (
-    <div className="flex items-center gap-2.5 min-w-[220px] sm:min-w-[260px] py-1">
-      <audio
-        ref={audioRef}
-        src={src}
-        preload="metadata"
-        onLoadedMetadata={(e) => {
-          const d = e.currentTarget.duration;
-          if (Number.isFinite(d) && d > 0) setTotalDuration(d);
-        }}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onEnded={() => {
-          setPlaying(false);
-          setCurrentTime(0);
-        }}
-        onPause={() => setPlaying(false)}
-      />
-
-      <button
-        type="button"
-        onClick={() => void togglePlay()}
-        aria-label={playing ? 'إيقاف مؤقت' : 'تشغيل المقطع الصوتي'}
-        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-transform hover:scale-105 ${playBtnCls}`}
-      >
-        {playing ? (
-          <Pause className="w-4 h-4 fill-current" />
-        ) : (
-          <Play className="w-4 h-4 fill-current translate-x-[1px]" />
-        )}
-      </button>
-
-      <div className="flex-1 min-w-0 space-y-1">
-        {/* Interactive Waveform Seek Bar */}
-        <div
-          role="slider"
-          aria-label="شريط تقدم الصوت"
-          aria-valuemin={0}
-          aria-valuemax={Math.max(1, Math.round(totalDuration))}
-          aria-valuenow={Math.round(currentTime)}
-          tabIndex={0}
-          onClick={(e) => {
-            const audio = audioRef.current;
-            if (!audio || !totalDuration) return;
-            const rect = e.currentTarget.getBoundingClientRect();
-            // RTL visual direction: right edge is 0%, left edge is 100%
-            const clickRatio = Math.min(
-              1,
-              Math.max(0, (rect.right - e.clientX) / rect.width)
-            );
-            audio.currentTime = clickRatio * totalDuration;
-            setCurrentTime(audio.currentTime);
+    <div className="min-w-[220px] sm:min-w-[260px] py-1 space-y-1.5">
+      <div className="flex items-center gap-2.5">
+        <audio
+          ref={audioRef}
+          src={src}
+          preload="metadata"
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setTotalDuration(d);
           }}
-          className="flex items-center gap-[3px] h-6 cursor-pointer select-none"
-        >
-          {BARS.map((h, i) => {
-            const barPct = ((i + 1) / BARS.length) * 100;
-            const filled = barPct <= progress;
-            return (
-              <span
-                key={i}
-                style={{ height: `${h}%` }}
-                className={`flex-1 rounded-full transition-colors ${
-                  filled
-                    ? isWA
-                      ? 'bg-[#25d366]'
-                      : isFB
-                      ? 'bg-white'
-                      : 'bg-amber-300'
-                    : 'bg-white/30'
-                }`}
-              />
-            );
-          })}
-        </div>
+          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onEnded={() => {
+            setPlaying(false);
+            setCurrentTime(0);
+          }}
+          onPause={() => setPlaying(false)}
+        />
 
-        <div className="flex items-center justify-between text-[10px] text-slate-200/85 tabular-nums">
-          <span className="inline-flex items-center gap-1">
-            <Mic className="w-3 h-3 opacity-80" />
-            <span>
-              {playing || currentTime > 0
-                ? formatClock(currentTime)
-                : formatClock(totalDuration)}
-            </span>
-          </span>
-          <button
-            type="button"
-            onClick={cycleSpeed}
-            title="تغيير سرعة التشغيل"
-            className="px-1.5 py-0.5 rounded bg-black/25 hover:bg-black/40 text-[9.5px] font-bold cursor-pointer"
+        <button
+          type="button"
+          onClick={() => void togglePlay()}
+          aria-label={playing ? 'إيقاف مؤقت' : 'تشغيل المقطع الصوتي'}
+          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-transform hover:scale-105 ${playBtnCls}`}
+        >
+          {playing ? (
+            <Pause className="w-4 h-4 fill-current" />
+          ) : (
+            <Play className="w-4 h-4 fill-current translate-x-[1px]" />
+          )}
+        </button>
+
+        <div className="flex-1 min-w-0 space-y-1">
+          {/* Interactive Waveform Seek Bar */}
+          <div
+            role="slider"
+            aria-label="شريط تقدم الصوت"
+            aria-valuemin={0}
+            aria-valuemax={Math.max(1, Math.round(totalDuration))}
+            aria-valuenow={Math.round(currentTime)}
+            tabIndex={0}
+            onClick={(e) => {
+              const audio = audioRef.current;
+              if (!audio || !totalDuration) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const isRtl =
+                typeof document !== 'undefined' && document.documentElement.dir === 'rtl';
+              const clickRatio = Math.min(
+                1,
+                Math.max(
+                  0,
+                  isRtl ? (rect.right - e.clientX) / rect.width : (e.clientX - rect.left) / rect.width
+                )
+              );
+              audio.currentTime = clickRatio * totalDuration;
+              setCurrentTime(audio.currentTime);
+            }}
+            className="flex items-center gap-[3px] h-6 cursor-pointer select-none"
           >
-            {speed}x
-          </button>
+            {BARS.map((h, i) => {
+              const barPct = ((i + 1) / BARS.length) * 100;
+              const filled = barPct <= progress;
+              return (
+                <span
+                  key={i}
+                  style={{ height: `${h}%` }}
+                  className={`flex-1 rounded-full transition-colors ${
+                    filled
+                      ? isWA
+                        ? 'bg-[#25d366]'
+                        : isFB
+                        ? 'bg-white'
+                        : 'bg-amber-300'
+                      : 'bg-white/30'
+                  }`}
+                />
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[10px] text-slate-200/85 tabular-nums">
+            <span className="inline-flex items-center gap-1">
+              <Mic className="w-3 h-3 opacity-80" />
+              <span>
+                {playing || currentTime > 0
+                  ? formatClock(currentTime)
+                  : formatClock(totalDuration)}
+              </span>
+            </span>
+
+            <div className="flex items-center gap-1">
+              {transcript?.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setShowTranscript((v) => !v)}
+                  title="عرض النص المفرغ"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-cyan-500/25 hover:bg-cyan-500/40 text-cyan-100 text-[9.5px] font-bold cursor-pointer"
+                >
+                  <FileText className="w-2.5 h-2.5" />
+                  <span>{showTranscript ? 'إخفاء النص' : 'نص'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  audioRef.current?.pause();
+                  setPlaying(false);
+                  publishGlobalAudioTrack({
+                    id: `aud_${Date.now()}`,
+                    src,
+                    title: transcript?.trim() ? transcript.trim().slice(0, 36) : 'رسالة صوتية',
+                    durationSec: totalDuration,
+                  });
+                }}
+                title="تشغيل في المشغّل المصغّر للاستمرار أثناء التصفح"
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-500/25 hover:bg-purple-500/40 text-purple-100 text-[9.5px] font-bold cursor-pointer"
+              >
+                <Headphones className="w-2.5 h-2.5" />
+              </button>
+              <button
+                type="button"
+                onClick={cycleSpeed}
+                title="تغيير سرعة التشغيل"
+                className="px-1.5 py-0.5 rounded bg-black/25 hover:bg-black/40 text-[9.5px] font-bold cursor-pointer"
+              >
+                {speed}x
+              </button>
+            </div>
+          </div>
         </div>
       </div>
+
+      {transcript?.trim() && showTranscript && (
+        <div className="rounded-xl bg-black/30 border border-white/15 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-100">
+          {transcript}
+        </div>
+      )}
     </div>
   );
 };

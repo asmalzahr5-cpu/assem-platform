@@ -337,9 +337,20 @@ export interface DirectChatThread {
   friendRequestSenderId?: string;
   messageRequestStatus?: 'none' | 'pending' | 'accepted' | 'rejected';
   messageRequestSenderId?: string;
+  typingBy?: Record<string, { state: 'typing' | 'recording' | 'idle'; atMs: number }>;
+  archivedByIds?: string[];
+  pinnedByIds?: string[];
+  mutedByIds?: string[];
+  disappearingHours?: number;
 }
 
-export type ChatMessageType = 'text' | 'image' | 'audio' | 'video';
+export type ChatMessageType = 'text' | 'image' | 'audio' | 'video' | 'poll';
+
+export interface ChatMessagePollData {
+  question: string;
+  options: string[];
+  votes: Record<string, number>;
+}
 
 export interface CreativeAttachmentPayload {
   id: string;
@@ -373,7 +384,19 @@ export interface DirectChatMessage {
   mediaChunkCount?: number;
   mediaSizeBytes?: number;
   audioDurationSec?: number;
+  audioTranscript?: string;
   replyTo?: DirectChatReplyRef;
+  reactions?: Record<string, string>;
+  pinned?: boolean;
+  starredByIds?: string[];
+  forwardedFromName?: string;
+  viewOnce?: boolean;
+  viewedByIds?: string[];
+  poll?: ChatMessagePollData;
+  mentions?: string[];
+  scheduledForMs?: number;
+  editedAtMs?: number;
+  disappearAtMs?: number;
   status: MessageStatus;
   createdAtMs: number;
   deliveredAtMs?: number;
@@ -476,6 +499,21 @@ export interface AppSettings {
   uiSoundsEnabled: boolean;
   enterToSend: boolean;
   chatFontSize: number;
+  // Pro Chat Features & Controls
+  chatTypingIndicatorEnabled?: boolean;
+  chatSwipeToReplyEnabled?: boolean;
+  chatAutoTranslateEnabled?: boolean;
+  chatDefaultAudioSpeed?: 1 | 1.5 | 2;
+  chatAutoTranscribeVoice?: boolean;
+  chatDefaultDisappearHours?: 0 | 1 | 24 | 168;
+  chatDoubleTapReaction?: string;
+  chatShowArchiveFolder?: boolean;
+  chatHighlightMentions?: boolean;
+  chatSmartSuggestionsEnabled?: boolean;
+  chatCompactBubbles?: boolean;
+  chatLinkPreviewEnabled?: boolean;
+  chatConfirmBeforeViewOnce?: boolean;
+  chatAllowForwardedTag?: boolean;
   // Audio & Video Calls
   videoQuality: 'low' | 'medium' | 'high';
   echoCancellation: boolean;
@@ -619,4 +657,64 @@ export interface AppSettings {
   calmMotionMode?: boolean;
   warmSepiaPercent?: number; // 0..45
   arabicNumerals?: boolean;
+  // Multi-Language & Direction Settings
+  appLanguage?: string;
+  appDirOverride?: 'auto' | 'rtl' | 'ltr';
+  // Chats Pro+ Settings
+  chatLockedFoldersPin?: string;
+  chatQuickTemplatesEnabled?: boolean;
+  chatMarkdownEnabled?: boolean;
+  chatAutoSaveDrafts?: boolean;
+  chatPreventForwardingDefault?: boolean;
+  chatDisableReadReceiptsDefault?: boolean;
+  chatTaskRemindersEnabled?: boolean;
+  chatLiveLocationEnabled?: boolean;
+  chatThreadsEnabled?: boolean;
+  chatDefaultFolder?: 'all' | 'friends' | 'family' | 'readers' | 'work';
+  // Videos & Reels Pro Settings
+  videoAdaptiveQuality?: 'auto' | '1080p' | '720p' | '480p' | 'saver';
+  videoAutoCaptions?: boolean;
+  videoPipEnabled?: boolean;
+  videoDoubleTapSeekSec?: 5 | 10 | 15;
+  videoGestureControlsEnabled?: boolean;
+  videoCleanViewDefault?: boolean;
+  videoRememberPosition?: boolean;
+  videoHoldTo2xSpeed?: boolean;
+  videoAutoPlayNext?: boolean;
+  // Audio Pro Settings
+  audioNoiseFilterEnabled?: boolean;
+  audioVoiceEffect?: 'natural' | 'warm' | 'radio' | 'hall' | 'deep';
+  audioSkipSilence?: boolean;
+  audioDefaultSleepMinutes?: 0 | 15 | 30 | 60;
+  audioMiniPlayerEnabled?: boolean;
+  audioPauseResumeRecording?: boolean;
+  audioAutoPlayQueue?: boolean;
+  audioPitchPreserve?: boolean;
+  // Calls Pro Settings
+  callGroupLayout?: 'grid' | 'speaker';
+  callAutoFallbackAudioOnWeakNet?: boolean;
+  callScreenShareEnabled?: boolean;
+  callWaitingRoomEnabled?: boolean;
+  callRaiseHandEnabled?: boolean;
+  callFloatingReactionsEnabled?: boolean;
+  callAutoRecordHistory?: boolean;
+  callSpeakerTestEnabled?: boolean;
+  // Live Streaming Pro Settings
+  liveDefaultMode?: 'video' | 'audio' | 'reading';
+  liveMaxCoHosts?: 1 | 2 | 3 | 4;
+  liveAutoReplaySave?: boolean;
+  liveGoalMetric?: 'likes' | 'hearts' | 'stars';
+  liveGoalTarget?: number;
+  liveDefaultSlowModeSec?: number;
+  liveReminderEnabled?: boolean;
+  liveModeratorAutoFilter?: boolean;
+  // Smoothness & Navigation Pro Settings
+  uiSpringPhysicsEnabled?: boolean;
+  uiSwipeBackEnabled?: boolean;
+  uiLongPressMenusEnabled?: boolean;
+  uiSkeletonsEnabled?: boolean;
+  uiPreserveScrollEnabled?: boolean;
+  uiUltraSmoothLiteMode?: boolean;
+  uiCommandPaletteShortcut?: 'ctrl+k' | 'ctrl+p' | 'off';
+  uiPinnedNavTabs?: string[];
 }
